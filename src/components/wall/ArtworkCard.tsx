@@ -4,6 +4,7 @@ import type { KeyboardEvent, MouseEvent } from "react";
 
 import type { Layout } from "../../stores/ui";
 import type { ArtworkCard as Card } from "../../types/ipc";
+import { Badge } from "../ui";
 
 interface ArtworkCardProps {
   card: Card;
@@ -32,19 +33,17 @@ function mediaSrc(path: string | null): string | null {
 function Badges({ card }: { card: Card }) {
   return (
     <div className="absolute left-1.5 top-1.5 flex flex-wrap gap-1">
-      {card.pixiv_id < 0 && <span className="badge badge-local">本地</span>}
-      {card.is_r18 && <span className="badge badge-r18">R18</span>}
-      {card.ai_type === 2 && <span className="badge badge-ai">AI</span>}
-      {card.is_gif && <span className="badge badge-gif">GIF</span>}
+      {card.pixiv_id < 0 && <Badge tone="local">本地</Badge>}
+      {card.is_r18 && <Badge tone="r18">R18</Badge>}
+      {card.ai_type === 2 && <Badge tone="ai">AI</Badge>}
+      {card.is_gif && <Badge tone="gif">GIF</Badge>}
       {card.page_count > 1 && (
-        <span className="badge badge-page">
+        <Badge tone="page">
           <Layers size={8} />
           {card.page_count}
-        </span>
+        </Badge>
       )}
-      {card.pixiv_status === "deleted" && (
-        <span className="badge badge-deleted">已隐藏</span>
-      )}
+      {card.pixiv_status === "deleted" && <Badge tone="deleted">已删除</Badge>}
     </div>
   );
 }
@@ -80,7 +79,7 @@ function CardActions({
               aria-label={favorited ? "已收藏" : "收藏"}
               style={
                 favorited
-                  ? { color: "var(--color-accent)", borderColor: "var(--color-accent)" }
+                  ? { color: "var(--color-accent-text)", borderColor: "var(--color-accent)" }
                   : undefined
               }
               onClick={(event) => {
@@ -151,6 +150,8 @@ export function ArtworkCard({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // 事件来自卡片内部的按钮时不要劫持空格/Enter
+    if (event.target !== event.currentTarget) return;
     if (event.key === " ") {
       event.preventDefault();
       onToggle?.(card);

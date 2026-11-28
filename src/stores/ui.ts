@@ -84,6 +84,18 @@ export interface ScanResult {
   cancelled: boolean;
 }
 
+/** 右下角一次性通知 */
+export interface ToastItem {
+  id: number;
+  title: string;
+  detail?: string;
+  tone: "info" | "error";
+}
+
+/** 通知自动消失时间 */
+const TOAST_AUTO_DISMISS_MS = 8000;
+let nextToastId = 1;
+
 interface UiState {
   view: ViewKey;
   layout: Layout;
@@ -165,6 +177,11 @@ interface UiState {
   /** 安全模式：全局模糊所有图片，防止内容外泄 */
   safeMode: boolean;
   settingsOpen: boolean;
+
+  /** 右下角通知堆叠：同步/订阅/校验完成等一次性反馈 */
+  toasts: ToastItem[];
+  pushToast: (toast: Omit<ToastItem, "id">) => void;
+  dismissToast: (id: number) => void;
 
   /** 从查看器跳转时携带的目标，由 Tags / Favorites / Authors 组件消费一次后清空 */
   pendingTag: string | null;
@@ -252,6 +269,7 @@ export const useUi = create<UiState>()(
       onlineDownloads: [],
       safeMode: false,
       settingsOpen: false,
+      toasts: [],
       pendingTag: null,
       pendingFavorite: null,
       pendingAuthor: null,
@@ -338,6 +356,15 @@ export const useUi = create<UiState>()(
         })),
       toggleSafeMode: () => set((s) => ({ safeMode: !s.safeMode })),
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+      pushToast: (toast) => {
+        const id = nextToastId++;
+        set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
+        window.setTimeout(() => {
+          set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
+        }, TOAST_AUTO_DISMISS_MS);
+      },
+      dismissToast: (id) =>
+        set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) })),
 
       // 查看器里点标签/收藏夹：先切视图，再把目标交给对应视图消费
       openTag: (name) =>

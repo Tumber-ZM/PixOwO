@@ -21,6 +21,7 @@ const FOCUSABLE =
 /**
  * 通用确认框。带 `role=dialog` / `aria-modal`、打开时聚焦首个可操作元素、
  * `Esc` 关闭、Tab 焦点锁在面板内（`05-设计系统.md` §7.6）。
+ * 关闭后把焦点还给打开它的元素；该元素已不在 DOM 则跳过。
  */
 export function Dialog({
   open,
@@ -37,6 +38,12 @@ export function Dialog({
 }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // Esc 走 ref 取最新回调，避免父组件每次渲染生成新函数时重跑 effect、反复还焦
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  });
+
   const focusables = useCallback((): HTMLElement[] => {
     const panel = panelRef.current;
     if (!panel) return [];
@@ -46,12 +53,15 @@ export function Dialog({
   useEffect(() => {
     if (!open) return;
 
+    const previous = document.activeElement;
+    const previousElement = previous instanceof HTMLElement ? previous : null;
+
     focusables()[0]?.focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onCancel();
+        onCancelRef.current();
         return;
       }
       if (event.key !== "Tab") return;
@@ -71,8 +81,11 @@ export function Dialog({
     };
 
     document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [open, onCancel, focusables]);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      if (previousElement?.isConnected) previousElement.focus();
+    };
+  }, [open, focusables]);
 
   if (!open) return null;
 

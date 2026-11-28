@@ -71,7 +71,7 @@ select {
 }
 
 a {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   text-decoration: none;
 }
 
@@ -186,7 +186,7 @@ a {
 }
 
 .quiet-link:hover {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   border-bottom-color: var(--color-accent);
 }
 
@@ -243,7 +243,7 @@ a {
 }
 
 .tri-btn[data-active="true"] {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   border-color: var(--color-accent-soft);
 }
 
@@ -296,7 +296,7 @@ a {
 /* 分组小标题 */
 .group-label {
   padding: 0 14px;
-  color: var(--color-text-3);
+  color: var(--color-text-2);
   font-size: var(--text-micro);
   font-weight: var(--fw-micro);
   line-height: var(--lh-micro);
@@ -448,8 +448,8 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--color-scrim-line);
   border-radius: var(--radius-badge);
   background: var(--color-scrim);
@@ -490,8 +490,8 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--color-scrim-line);
   border-radius: var(--radius-badge);
   background: var(--color-scrim);
@@ -596,6 +596,14 @@ a {
   outline-color: var(--color-line-hover);
 }
 
+/* ── 统一键盘焦点 ────────────────────────────────────────
+   放在卡片规则之后，保证覆盖各组件自己的 outline 设定。 */
+:where(.btn, .icon-btn, .nav-item, .tri-btn, .page-btn, .viewer-chip,
+       .ctx-item, .wall-card, .wall-tile, .tag-tile, .author-card):focus-visible {
+  outline: 1px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
 /* ── 右键菜单 ────────────────────────────────────────────
    无阴影，靠 1px 线与底色分层（05-设计系统.md 全局规则）。 */
 .ctx-menu {
@@ -666,7 +674,7 @@ a {
 
 /* 查看器描述里的富文本：段落间距、链接下划线，字重仍守 200/300 */
 .viewer-rich {
-  font-size: var(--text-micro);
+  font-size: var(--text-body);
   line-height: 1.65;
   word-break: break-word;
 }
@@ -676,7 +684,7 @@ a {
 }
 
 .viewer-rich a {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -707,7 +715,7 @@ a {
 }
 
 .viewer-chip:hover {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   border-color: var(--color-accent);
 }
 
@@ -750,7 +758,7 @@ a {
 }
 
 .page-btn[data-active="true"] {
-  color: var(--color-accent);
+  color: var(--color-accent-text);
   border-color: var(--color-accent);
 }
 

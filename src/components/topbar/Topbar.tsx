@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Columns3, LayoutGrid, Search } from "lucide-react";
 
 import { SORT_LABELS, TRI_LABELS, useUi, type SortKey } from "../../stores/ui";
+import { Dropdown, IconButton, TriButton } from "../ui";
 
 const SORT_KEYS = Object.keys(SORT_LABELS) as SortKey[];
 
@@ -21,23 +21,16 @@ export function Topbar() {
   const toggleDeletedOnly = useUi((s) => s.toggleDeletedOnly);
   const toggleLayout = useUi((s) => s.toggleLayout);
 
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [menuOpen]);
+  const sortItems = SORT_KEYS.map((key) => ({
+    key,
+    label: SORT_LABELS[key],
+    hint:
+      sort === key && key !== "random" ? (order === "desc" ? "降序" : "升序") : undefined,
+  }));
 
   return (
     <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-line bg-paper px-6">
-      <div className="flex w-[320px] items-center gap-2">
+      <div className="flex min-w-0 max-w-[320px] flex-1 items-center gap-2">
         <Search size={16} className="shrink-0 text-text-3" />
         <input
           className="line-input"
@@ -47,84 +40,43 @@ export function Topbar() {
         />
       </div>
 
-      <div className="relative" ref={menuRef}>
-        <button
-          type="button"
-          className="tri-btn inline-flex items-center gap-1"
-          onClick={() => setMenuOpen((open) => !open)}
-          aria-expanded={menuOpen}
+      <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
+        <div className="shrink-0">
+          <Dropdown
+            label={
+              <>
+                排序：{SORT_LABELS[sort]}
+                {sort !== "random" &&
+                  (order === "desc" ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
+              </>
+            }
+            items={sortItems}
+            value={sort}
+            onChange={(key) => setSort(key as SortKey)}
+          />
+        </div>
+
+        <TriButton className="shrink-0" active={r18 !== "all"} onClick={() => cycleTri("r18")}>
+          R18：{TRI_LABELS[r18]}
+        </TriButton>
+        <TriButton className="shrink-0" active={ai !== "all"} onClick={() => cycleTri("ai")}>
+          AI：{TRI_LABELS[ai]}
+        </TriButton>
+        <TriButton className="shrink-0" active={gif !== "all"} onClick={() => cycleTri("gif")}>
+          GIF：{TRI_LABELS[gif]}
+        </TriButton>
+        <TriButton className="shrink-0" active={deletedOnly} onClick={toggleDeletedOnly}>
+          已删除
+        </TriButton>
+
+        <IconButton
+          className="ml-1 shrink-0"
+          label={layout === "grid" ? "切换为瀑布流布局" : "切换为网格布局"}
+          onClick={toggleLayout}
         >
-          排序：{SORT_LABELS[sort]}
-          {sort !== "random" &&
-            (order === "desc" ? <ArrowDown size={12} /> : <ArrowUp size={12} />)}
-        </button>
-
-        {menuOpen && (
-          <div className="absolute left-0 top-full z-20 mt-2 w-44 rounded-btn border border-line bg-surface p-1">
-            {SORT_KEYS.map((key) => (
-              <button
-                key={key}
-                type="button"
-                className="flex w-full items-center justify-between rounded-btn px-3 py-2 text-label text-text-2 hover:bg-surface-2"
-                onClick={() => {
-                  setSort(key);
-                  setMenuOpen(false);
-                }}
-              >
-                <span>{SORT_LABELS[key]}</span>
-                {sort === key && key !== "random" && (
-                  <span className="text-micro text-text-3">
-                    {order === "desc" ? "降序" : "升序"}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
+          {layout === "grid" ? <Columns3 size={16} /> : <LayoutGrid size={16} />}
+        </IconButton>
       </div>
-
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={r18 !== "all"}
-        onClick={() => cycleTri("r18")}
-      >
-        R18：{TRI_LABELS[r18]}
-      </button>
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={ai !== "all"}
-        onClick={() => cycleTri("ai")}
-      >
-        AI：{TRI_LABELS[ai]}
-      </button>
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={gif !== "all"}
-        onClick={() => cycleTri("gif")}
-      >
-        GIF：{TRI_LABELS[gif]}
-      </button>
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={deletedOnly}
-        onClick={toggleDeletedOnly}
-      >
-        已隐藏
-      </button>
-
-      <button
-        type="button"
-        className="icon-btn ml-1"
-        onClick={toggleLayout}
-        title={layout === "grid" ? "切换为瀑布流布局" : "切换为网格布局"}
-        aria-label="切换布局"
-      >
-        {layout === "grid" ? <Columns3 size={16} /> : <LayoutGrid size={16} />}
-      </button>
     </header>
   );
 }

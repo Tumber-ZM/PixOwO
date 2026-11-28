@@ -6,6 +6,7 @@ import { CMD, call } from "../../lib/ipc";
 import { sanitizeRichText } from "../../lib/richText";
 import { useUi } from "../../stores/ui";
 import type { ArtworkDetail, FavoriteRef } from "../../types/ipc";
+import { Button, IconButton } from "../ui";
 
 interface ViewerInfoProps {
   detail: ArtworkDetail | null;
@@ -19,6 +20,12 @@ interface ViewerInfoProps {
 
 function formatDate(raw: string | null): string {
   if (!raw) return "—";
+  return raw.replace("T", " ").slice(0, 10);
+}
+
+/** 完整时间戳：只作为列表项的 title，不占版面 */
+function formatDateTime(raw: string | null): string | undefined {
+  if (!raw) return undefined;
   return raw.replace("T", " ").slice(0, 19);
 }
 
@@ -46,15 +53,24 @@ function handleRichLink(event: React.MouseEvent<HTMLDivElement>) {
   if (href) openUrl(href).catch(() => undefined);
 }
 
-function MetaRow({ label, value }: { label: string; value: string }) {
+function MetaRow({
+  label,
+  value,
+  title,
+}: {
+  label: string;
+  value: string;
+  title?: string;
+}) {
   return (
     <div className="flex items-baseline justify-between gap-3 py-0.5">
-      <span className="shrink-0 text-micro" style={{ color: "var(--viewer-text-2)" }}>
+      <span className="shrink-0 text-label" style={{ color: "var(--viewer-text-2)" }}>
         {label}
       </span>
       <span
-        className="truncate-1 text-right text-micro"
+        className="truncate-1 text-right text-label"
         style={{ color: "var(--viewer-text)" }}
+        title={title}
       >
         {value}
       </span>
@@ -140,7 +156,7 @@ export function ViewerInfo({
           {detail.ai_type === 2 && <span className="badge badge-ai">AI</span>}
           {detail.is_gif && <span className="badge badge-gif">GIF</span>}
           {detail.pixiv_status === "deleted" && (
-            <span className="badge badge-deleted">已隐藏</span>
+            <span className="badge badge-deleted">已删除</span>
           )}
         </div>
 
@@ -214,15 +230,35 @@ export function ViewerInfo({
               label="尺寸"
               value={detail.width && detail.height ? `${detail.width}×${detail.height}` : "—"}
             />
-            <MetaRow label="发布" value={formatDate(detail.create_date)} />
+            <MetaRow
+              label="发布"
+              value={formatDate(detail.create_date)}
+              title={formatDateTime(detail.create_date)}
+            />
             <MetaRow
               label="状态"
-              value={detail.pixiv_status === "deleted" ? "已隐藏" : "活跃"}
+              value={detail.pixiv_status === "deleted" ? "已删除" : "正常"}
             />
-            <MetaRow label="首次扫描" value={formatDate(detail.first_seen)} />
-            <MetaRow label="最后同步" value={formatDate(detail.last_synced)} />
-            {detail.sync_error && <MetaRow label="同步失败" value={detail.sync_error} />}
+            <MetaRow
+              label="首次扫描"
+              value={formatDate(detail.first_seen)}
+              title={formatDateTime(detail.first_seen)}
+            />
+            <MetaRow
+              label="最后同步"
+              value={formatDate(detail.last_synced)}
+              title={formatDateTime(detail.last_synced)}
+            />
           </div>
+          {detail.sync_error && (
+            <p
+              className="mt-1 text-micro"
+              style={{ color: "var(--color-danger)" }}
+              title={detail.sync_error}
+            >
+              {detail.sync_error}
+            </p>
+          )}
         </Section>
       </div>
 
@@ -230,55 +266,40 @@ export function ViewerInfo({
         className="flex shrink-0 items-center gap-2 border-t px-6 py-4"
         style={{ borderColor: "var(--viewer-line)" }}
       >
-        <button
-          type="button"
-          className="btn inline-flex items-center gap-2"
+        <Button
+          icon={<Star size={14} fill={isFaved ? "currentColor" : "none"} />}
           style={{
-            color: isFaved ? "var(--color-accent)" : "var(--viewer-text)",
+            color: isFaved ? "var(--color-accent-text)" : "var(--viewer-text)",
             borderColor: isFaved ? "var(--color-accent)" : "var(--viewer-line)",
           }}
           onClick={onFavorite}
           title={isFaved ? "已收藏，点击管理所属本地收藏" : "收藏（F）"}
         >
-          <Star size={14} fill={isFaved ? "currentColor" : "none"} />
           {isFaved ? "已收藏" : "收藏"}
-        </button>
-        <button
-          type="button"
-          className="icon-btn ml-auto"
+        </Button>
+        <IconButton
+          className="ml-auto"
+          active={safeMode}
+          label={safeMode ? "关闭安全模式" : "开启安全模式（模糊所有图片）"}
           style={{ color: safeMode ? "var(--color-accent)" : "var(--viewer-text-2)" }}
           onClick={toggleSafeMode}
-          data-active={safeMode}
-          aria-pressed={safeMode}
-          title={safeMode ? "关闭安全模式" : "开启安全模式（模糊所有图片）"}
-          aria-label={safeMode ? "关闭安全模式" : "开启安全模式"}
         >
           <Lock size={14} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
+        </IconButton>
+        <IconButton
+          label={sourcePath ? "在文件夹中定位" : "该作品没有本地文件"}
           style={{ color: "var(--viewer-text-2)" }}
           disabled={!sourcePath}
-          title={sourcePath ? "在文件夹中定位" : "该作品没有本地文件"}
-          aria-label="在文件夹中定位"
           onClick={() => {
             if (!sourcePath) return;
             call(CMD.openInFolder, { path: sourcePath }).catch(() => undefined);
           }}
         >
           <FolderOpen size={14} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ color: "var(--color-danger)" }}
-          onClick={onDelete}
-          title="删除作品"
-          aria-label="删除作品"
-        >
+        </IconButton>
+        <IconButton label="删除作品" danger onClick={onDelete}>
           <Trash2 size={14} />
-        </button>
+        </IconButton>
       </div>
     </aside>
   );

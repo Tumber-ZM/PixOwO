@@ -10,6 +10,7 @@ import { Tags } from "../../views/Tags";
 import { Sidebar } from "../sidebar/Sidebar";
 import { PageTopbar, isPageSearchView } from "../topbar/PageTopbar";
 import { Topbar } from "../topbar/Topbar";
+import { ToastHost } from "../ui/Toast";
 
 const VIEWS: Record<ViewKey, ComponentType> = {
   gallery: Gallery,
@@ -35,6 +36,7 @@ export function AppShell() {
           <View />
         </main>
       </div>
+      <ToastHost />
     </div>
   );
 }

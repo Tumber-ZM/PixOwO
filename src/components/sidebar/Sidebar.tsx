@@ -66,6 +66,7 @@ export function Sidebar() {
   const setSettingsOpen = useUi((s) => s.setSettingsOpen);
   const setScanOpen = useUi((s) => s.setScanOpen);
   const setMode = useUi((s) => s.setMode);
+  const pushToast = useUi((s) => s.pushToast);
   const statsEpoch = useUi((s) => s.statsEpoch);
   const scanResult = useUi((s) => s.scanResult);
 
@@ -88,14 +89,17 @@ export function Sidebar() {
   const bumpData = useUi((s) => s.bumpData);
 
   const [syncing, setSyncing] = useState(false);
-  const [syncReport, setSyncReport] = useState<SyncReport | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   // 同步元数据：默认只补「没同步过 / 上次失败」的作品；Shift+点击走全量重同步
   const runSync = async (full = false) => {
     if (syncing) return;
     if (scanTask) {
-      setSyncError("扫描任务进行中，请等它结束再同步");
+      pushToast({
+        tone: "info",
+        title: "有任务在运行，请稍候",
+        detail: "扫描任务进行中，请等它结束再同步",
+      });
       return;
     }
     setSyncing(true);
@@ -103,7 +107,13 @@ export function Sidebar() {
     setScanTask({ current: 0, total: 0, imported: 0, message: "准备同步元数据…", kind: "sync" });
     try {
       const report = await call<SyncReport>(CMD.syncMetadata, { full });
-      setSyncReport(report);
+      const stats = `成功 ${report.synced} · 已删除 ${report.deleted} · 失败 ${report.failed}`;
+      pushToast({
+        tone: report.auth_error ? "error" : "info",
+        title: "同步完成",
+        // 授权失败时把原因原文附在统计后面，换行显示
+        detail: report.auth_error ? `${stats}\n${report.auth_error}` : stats,
+      });
       // 同步会补标题/作者/标签，画廊里的卡片要立刻更新
       bumpData();
     } catch (reason: unknown) {
@@ -115,14 +125,17 @@ export function Sidebar() {
   };
 
   const [subRunning, setSubRunning] = useState(false);
-  const [subResults, setSubResults] = useState<SubResult[] | null>(null);
   const [subError, setSubError] = useState<string | null>(null);
 
   // 「订阅更新」：检查所有启用的订阅，发现新作品就下载 → 入库 → 缩略图 → 元数据
   const runSubs = async () => {
     if (subRunning) return;
     if (scanTask) {
-      setSubError("扫描任务进行中，请等它结束再更新订阅");
+      pushToast({
+        tone: "info",
+        title: "有任务在运行，请稍候",
+        detail: "扫描任务进行中，请等它结束再更新订阅",
+      });
       return;
     }
     setSubRunning(true);
@@ -130,7 +143,15 @@ export function Sidebar() {
     setScanTask({ current: 0, total: 0, imported: 0, message: "准备检查订阅…", kind: "subs" });
     try {
       const results = await call<SubResult[]>(CMD.checkAllBookmarkSubs, { full: false });
-      setSubResults(results);
+      const newFound = results.reduce((sum, row) => sum + row.new_found, 0);
+      const downloaded = results.reduce((sum, row) => sum + row.downloaded, 0);
+      // 逐订阅明细只留在控制台，不再弹模态
+      console.info("[订阅更新] 明细", results);
+      pushToast({
+        tone: "info",
+        title: "订阅更新完成",
+        detail: `新增 ${newFound} 件 · 下载 ${downloaded} 件`,
+      });
       bumpData();
     } catch (reason: unknown) {
       setSubError(isAppError(reason) ? reason.message : String(reason));
@@ -141,7 +162,6 @@ export function Sidebar() {
   };
 
   const [repairRunning, setRepairRunning] = useState(false);
-  const [repairReport, setRepairReport] = useState<RepairReport | null>(null);
   const [repairError, setRepairError] = useState<string | null>(null);
 
   // 「校验图片」：全库找图片数少于 page_count 的作品，逐件和远端核对补页。
@@ -149,7 +169,11 @@ export function Sidebar() {
   const runRepair = async () => {
     if (repairRunning) return;
     if (scanTask) {
-      setRepairError("有任务在运行，请等它结束再校验");
+      pushToast({
+        tone: "info",
+        title: "有任务在运行，请稍候",
+        detail: "请等它结束再校验",
+      });
       return;
     }
     setRepairRunning(true);
@@ -163,7 +187,11 @@ export function Sidebar() {
     });
     try {
       const report = await call<RepairReport>(CMD.repairIncompleteImages);
-      setRepairReport(report);
+      pushToast({
+        tone: "info",
+        title: "校验完成",
+        detail: `检查 ${report.checked} · 补齐 ${report.repaired} · 失败 ${report.failed}`,
+      });
       bumpData();
     } catch (reason: unknown) {
       setRepairError(isAppError(reason) ? reason.message : String(reason));
@@ -314,23 +342,6 @@ export function Sidebar() {
       </div>
 
       <Dialog
-        open={syncReport !== null}
-        title="同步完成"
-        confirmLabel="知道了"
-        onCancel={() => setSyncReport(null)}
-        onConfirm={() => setSyncReport(null)}
-      >
-        <p className="text-body text-text">本次待同步 {syncReport?.total ?? 0} 件</p>
-        <p className="mt-2 text-micro text-text-2">
-          成功 {syncReport?.synced ?? 0} · 已隐藏 {syncReport?.deleted ?? 0} · 失败{" "}
-          {syncReport?.failed ?? 0}
-        </p>
-        {syncReport?.auth_error && (
-          <p className="mt-2 text-micro text-danger">{syncReport.auth_error}</p>
-        )}
-      </Dialog>
-
-      <Dialog
         open={syncError !== null}
         title="同步失败"
         confirmLabel="知道了"
@@ -338,30 +349,6 @@ export function Sidebar() {
         onConfirm={() => setSyncError(null)}
       >
         <p className="text-micro text-danger">{syncError}</p>
-      </Dialog>
-    <Dialog
-        open={subResults !== null}
-        title="订阅更新完成"
-        confirmLabel="知道了"
-        onCancel={() => setSubResults(null)}
-        onConfirm={() => setSubResults(null)}
-      >
-        <p className="text-body text-text">
-          新增{" "}
-          {subResults?.reduce((sum, row) => sum + row.new_found, 0) ?? 0} 件 · 下载{" "}
-          {subResults?.reduce((sum, row) => sum + row.downloaded, 0) ?? 0} 件
-        </p>
-        <div className="mt-2 flex max-h-[240px] flex-col gap-1 overflow-y-auto">
-          {subResults?.map((row) => (
-            <p key={row.pixiv_user_id} className="text-micro text-text-2">
-              {row.name || `用户 ${row.pixiv_user_id}`}：新增 {row.new_found} · 补缺{" "}
-              {row.repaired} · 下载 {row.downloaded}
-              {row.failed > 0 ? ` · 失败 ${row.failed}` : ""}
-              {row.cancelled ? " · 已取消" : ""}
-              {row.error ? `（${row.error}）` : ""}
-            </p>
-          ))}
-        </div>
       </Dialog>
 
       <Dialog
@@ -372,19 +359,6 @@ export function Sidebar() {
         onConfirm={() => setSubError(null)}
       >
         <p className="text-micro text-danger">{subError}</p>
-      </Dialog>
-
-      <Dialog
-        open={repairReport !== null}
-        title="校验完成"
-        confirmLabel="知道了"
-        onCancel={() => setRepairReport(null)}
-        onConfirm={() => setRepairReport(null)}
-      >
-        <p className="text-body text-text">
-          检查 {repairReport?.checked ?? 0} 件 · 补齐 {repairReport?.repaired ?? 0} 件 · 失败{" "}
-          {repairReport?.failed ?? 0} 件
-        </p>
       </Dialog>
 
       <Dialog

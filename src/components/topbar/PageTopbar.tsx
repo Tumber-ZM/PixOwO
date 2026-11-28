@@ -65,7 +65,7 @@ export function PageTopbar({ view }: { view: PageSearchKey }) {
 
   return (
     <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-line bg-paper px-6">
-      <div className="flex w-[320px] items-center gap-2">
+      <div className="flex min-w-0 max-w-[320px] flex-1 items-center gap-2">
         <Search size={16} className="shrink-0 text-text-3" />
         <input
           className="line-input"
