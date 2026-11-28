@@ -123,7 +123,7 @@ export function FavoritePicker({ artworkIds, onClose, onSaved }: FavoritePickerP
 
       <div className="mt-3">
         <input
-          className="line-input"
+          className="box-input"
           placeholder="新本地收藏名称（可留空）"
           value={newName}
           onChange={(event) => setNewName(event.currentTarget.value)}

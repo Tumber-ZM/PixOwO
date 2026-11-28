@@ -23,7 +23,7 @@ const SEPARATOR_HEIGHT = 9;
 
 /**
  * 右键菜单。挂在 body 上，避免被容器的 overflow 裁掉；
- * 贴边时向内收，保证整块可见。无阴影，靠 1px 线与底色分层。
+ * 贴边时向内收，保证整块可见。浮层用 `.pop-shadow` 与底色分层。
  */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -62,7 +62,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   return createPortal(
     <div
       ref={ref}
-      className="ctx-menu"
+      className="ctx-menu pop-shadow"
       style={{ left, top }}
       role="menu"
       onContextMenu={(event) => event.preventDefault()}

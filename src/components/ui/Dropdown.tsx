@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { ChevronDown } from "lucide-react";
 
 export interface DropdownItem {
   key: string;
@@ -13,6 +14,10 @@ export interface DropdownProps {
   items: DropdownItem[];
   value: string;
   onChange: (key: string) => void;
+  /** tri：三态筛选按钮（默认）；box：盒式输入外观 */
+  variant?: "tri" | "box";
+  /** 可选的无障碍名称；不传则由触发按钮内容充当 */
+  ariaLabel?: string;
 }
 
 /** 与弹层 `w-44` 一致 */
@@ -22,12 +27,20 @@ const MENU_GAP = 8;
 /**
  * 下拉菜单原语。
  *
- * 触发按钮用 `.tri-btn`；弹层沿用排序菜单的现有类。弹层用 fixed 定位，
+ * 触发按钮默认用 `.tri-btn`；`variant="box"` 时用 `.box-input` 外观。
+ * 弹层沿用排序菜单的现有类，并带 `.pop-shadow`。弹层用 fixed 定位，
  * 不会被顶栏筛选组的 `overflow-x-auto` 裁掉；视口滚动/缩放时自动收起。
  * 键盘：打开时焦点落在当前项，↑/↓ 循环移动，Enter/空格（原生按钮行为）
  * 选中并关闭，Esc 关闭并把焦点还给触发按钮，点击外部关闭。
  */
-export function Dropdown({ label, items, value, onChange }: DropdownProps) {
+export function Dropdown({
+  label,
+  items,
+  value,
+  onChange,
+  variant = "tri",
+  ariaLabel,
+}: DropdownProps) {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -106,14 +119,20 @@ export function Dropdown({ label, items, value, onChange }: DropdownProps) {
     }
   };
 
+  const triggerClass =
+    variant === "box"
+      ? "box-input flex items-center justify-between gap-2 text-left"
+      : "tri-btn inline-flex items-center gap-1";
+
   return (
     <div className="relative">
       <button
         ref={triggerRef}
         type="button"
-        className="tri-btn inline-flex items-center gap-1"
+        className={triggerClass}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label={ariaLabel}
         onClick={() => {
           if (open) setPosition(null);
           else openMenu();
@@ -124,14 +143,15 @@ export function Dropdown({ label, items, value, onChange }: DropdownProps) {
           if (!open) openMenu();
         }}
       >
-        {label}
+        {variant === "box" ? <span className="truncate-1">{label}</span> : label}
+        {variant === "box" && <ChevronDown size={14} className="shrink-0" />}
       </button>
 
       {position && (
         <div
           ref={menuRef}
           role="menu"
-          className="fixed z-20 w-44 rounded-btn border border-line bg-surface p-1"
+          className="pop-shadow fixed z-20 w-44 rounded-btn border border-line bg-surface p-1"
           style={{ left: position.left, top: position.top }}
           onKeyDown={onKeyDown}
         >

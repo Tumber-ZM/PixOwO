@@ -33,7 +33,7 @@ export function Topbar() {
       <div className="flex min-w-0 max-w-[320px] flex-1 items-center gap-2">
         <Search size={16} className="shrink-0 text-text-3" />
         <input
-          className="line-input"
+          className="box-input"
           placeholder="搜索标题 / 作者 / 标签 / Pixiv ID…"
           value={q}
           onChange={(event) => setQ(event.currentTarget.value)}

@@ -275,7 +275,7 @@ export function BookmarkSubs() {
       >
         <div className="flex items-end gap-2">
           <input
-            className="line-input"
+            className="box-input"
             placeholder="对方 Pixiv 用户 ID"
             value={userId}
             onChange={(event) => {

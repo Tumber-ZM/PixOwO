@@ -100,7 +100,7 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-[440px] max-w-[92vw] rounded-card border border-line bg-surface p-6"
+        className="pop-shadow w-[440px] max-w-[92vw] rounded-card border border-line bg-surface p-6"
         onClick={(event) => event.stopPropagation()}
       >
         <p className="text-subheading text-text">{title}</p>
@@ -117,7 +117,7 @@ export function Dialog({
           )}
           <button
             type="button"
-            className={danger ? "btn btn-danger" : "btn"}
+            className={danger ? "btn btn-danger-solid" : "btn btn-primary"}
             onClick={onConfirm}
             disabled={busy}
           >

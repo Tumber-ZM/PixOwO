@@ -268,10 +268,15 @@ export function ViewerInfo({
       >
         <Button
           icon={<Star size={14} fill={isFaved ? "currentColor" : "none"} />}
-          style={{
-            color: isFaved ? "var(--color-accent-text)" : "var(--viewer-text)",
-            borderColor: isFaved ? "var(--color-accent)" : "var(--viewer-line)",
-          }}
+          className={isFaved ? undefined : "btn-primary"}
+          style={
+            isFaved
+              ? {
+                  color: "var(--color-accent-text)",
+                  borderColor: "var(--color-accent)",
+                }
+              : undefined
+          }
           onClick={onFavorite}
           title={isFaved ? "已收藏，点击管理所属本地收藏" : "收藏（F）"}
         >

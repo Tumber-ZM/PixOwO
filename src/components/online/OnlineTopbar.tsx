@@ -354,7 +354,7 @@ function SearchFilters() {
           <label className="flex flex-col gap-2">
             <span className="text-micro text-text-2">开始日期</span>
             <input
-              className="line-input"
+              className="box-input"
               type="date"
               value={draftStart}
               onChange={(event) => setDraftStart(event.currentTarget.value)}
@@ -363,7 +363,7 @@ function SearchFilters() {
           <label className="flex flex-col gap-2">
             <span className="text-micro text-text-2">结束日期（留空 = 到今天）</span>
             <input
-              className="line-input"
+              className="box-input"
               type="date"
               value={draftEnd}
               onChange={(event) => setDraftEnd(event.currentTarget.value)}
@@ -396,7 +396,7 @@ export function OnlineTopbar() {
       {view === "search" && (
         <>
           <form
-            className="flex w-[320px] shrink-0 items-center gap-2"
+            className="flex min-w-0 max-w-[320px] flex-1 items-center gap-2"
             onSubmit={(event) => {
               event.preventDefault();
               submitOnlineQuery(draft.trim());
@@ -404,7 +404,7 @@ export function OnlineTopbar() {
           >
             <Search size={16} className="shrink-0 text-text-3" />
             <input
-              className="line-input"
+              className="box-input"
               placeholder="搜索 Pixiv 作品 / 标签…"
               value={draft}
               onChange={(event) => setDraft(event.currentTarget.value)}

@@ -222,7 +222,7 @@ export function Favorites() {
         onConfirm={create}
       >
         <input
-          className="line-input"
+          className="box-input"
           placeholder="本地收藏名称"
           value={newName}
           onChange={(event) => setNewName(event.currentTarget.value)}

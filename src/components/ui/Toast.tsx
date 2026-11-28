@@ -15,7 +15,7 @@ export function ToastHost() {
       {toasts.map((toast) => (
         <div
           key={toast.id}
-          className="relative w-[320px] max-w-[80vw] rounded-card border border-line bg-surface p-4 pr-10"
+          className="pop-shadow relative w-[320px] max-w-[80vw] rounded-card border border-line bg-surface p-4 pr-10"
         >
           <p
             className="text-body text-text"

@@ -1,0 +1,221 @@
+import { X } from "lucide-react";
+
+import { Field, IconButton, SectionCard, SegmentedControl, Switch } from "../../ui";
+import { Tooltip } from "../../common/Tooltip";
+import { useUi } from "../../../stores/ui";
+
+const PREVIEW_QUALITY_OPTIONS = [
+  { value: "medium", label: "中图" },
+  { value: "large", label: "大图" },
+  { value: "original", label: "原图" },
+];
+
+const DETAIL_QUALITY_OPTIONS = [
+  { value: "large", label: "大图" },
+  { value: "original", label: "原图" },
+];
+
+export interface BrowseSectionProps {
+  previewQuality: string;
+  onPreviewQualityChange: (value: string) => void;
+  detailQuality: string;
+  onDetailQualityChange: (value: string) => void;
+
+  tagDraft: string;
+  onTagDraftChange: (value: string) => void;
+  userDraft: string;
+  onUserDraftChange: (value: string) => void;
+  onAddTag: () => void;
+  onAddUser: () => void;
+  muteBusy: boolean;
+  muteError: string | null;
+  onRemoveTag: (tag: string) => void;
+  onRemoveUser: (userId: number) => void;
+}
+
+interface RuleChipProps {
+  label: string;
+  title?: string;
+  removeLabel: string;
+  disabled: boolean;
+  onRemove: () => void;
+}
+
+/** 一条屏蔽规则：只读 Chip + 删除图标按钮。 */
+function RuleChip({ label, title, removeLabel, disabled, onRemove }: RuleChipProps) {
+  // 不复用 `.viewer-chip`：它依赖查看器作用域里的 --viewer-* 变量
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-line py-0.5 pl-2 pr-0.5 text-micro text-text-2">
+      <span className="max-w-[200px] truncate" title={title}>
+        {label}
+      </span>
+      <IconButton
+        label={removeLabel}
+        disabled={disabled}
+        onClick={onRemove}
+        style={{ width: 18, height: 18 }}
+      >
+        <X size={12} />
+      </IconButton>
+    </span>
+  );
+}
+
+/** 浏览与内容：画质、安全模式与屏蔽规则。 */
+export function BrowseSection({
+  previewQuality,
+  onPreviewQualityChange,
+  detailQuality,
+  onDetailQualityChange,
+  tagDraft,
+  onTagDraftChange,
+  userDraft,
+  onUserDraftChange,
+  onAddTag,
+  onAddUser,
+  muteBusy,
+  muteError,
+  onRemoveTag,
+  onRemoveUser,
+}: BrowseSectionProps) {
+  const safeMode = useUi((state) => state.safeMode);
+  const toggleSafeMode = useUi((state) => state.toggleSafeMode);
+  const muteTags = useUi((state) => state.muteTags);
+  const muteUsers = useUi((state) => state.muteUsers);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <SectionCard title="在线画质">
+        <Field
+          label={
+            <Tooltip text="列表缩略图：中图 540px 单张约 45 KB，大图 1200px 约 195 KB，原图可达数 MB。">
+              列表画质
+            </Tooltip>
+          }
+        >
+          <SegmentedControl
+            value={previewQuality}
+            options={PREVIEW_QUALITY_OPTIONS}
+            onChange={onPreviewQualityChange}
+            ariaLabel="列表画质"
+          />
+        </Field>
+        <Field
+          label={
+            <Tooltip text="查看器用的清晰度：大图 1200px 已够看清；原图单张可能十几 MB，按页加载。">
+              详情画质
+            </Tooltip>
+          }
+        >
+          <SegmentedControl
+            value={detailQuality}
+            options={DETAIL_QUALITY_OPTIONS}
+            onChange={onDetailQualityChange}
+            ariaLabel="详情画质"
+          />
+        </Field>
+        <p className="mt-2 text-micro text-text-3">原图档只建议在大屏和高带宽下用。</p>
+      </SectionCard>
+
+      <SectionCard title="内容显示">
+        <Field label="安全模式" description="模糊所有图片，侧栏可快速切换">
+          <Switch checked={safeMode} onChange={() => toggleSafeMode()} label="安全模式" />
+        </Field>
+      </SectionCard>
+
+      <SectionCard
+        title="屏蔽规则"
+        description="屏蔽只作用于在线模式：带这些标签或出自这些作者的作品不会出现在在线列表里，本地画廊不受影响（那是你自己的硬盘）。标签同时比对原名和译名，作者按 Pixiv 用户 ID 匹配。"
+      >
+        <div className="flex flex-col gap-3 py-3">
+          <p className="text-label text-text">屏蔽标签</p>
+          <div className="flex gap-2">
+            <div className="min-w-0 flex-1">
+              <input
+                className="box-input"
+                placeholder="例如 男性向け、AI生成"
+                value={tagDraft}
+                onChange={(event) => onTagDraftChange(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  onAddTag();
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn shrink-0"
+              disabled={muteBusy || !tagDraft.trim()}
+              onClick={onAddTag}
+            >
+              添加
+            </button>
+          </div>
+          {muteTags.length === 0 ? (
+            <p className="text-micro text-text-3">还没有屏蔽任何标签。</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {muteTags.map((tag) => (
+                <RuleChip
+                  key={tag}
+                  label={tag}
+                  removeLabel={`取消屏蔽 ${tag}`}
+                  disabled={muteBusy}
+                  onRemove={() => onRemoveTag(tag)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-3 border-t border-line py-3">
+          <p className="text-label text-text">屏蔽作者</p>
+          <div className="flex gap-2">
+            <div className="min-w-0 flex-1">
+              <input
+                className="box-input"
+                placeholder="Pixiv 用户 ID，例如 1234567"
+                value={userDraft}
+                onChange={(event) => onUserDraftChange(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  onAddUser();
+                }}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn shrink-0"
+              disabled={muteBusy || !userDraft.trim()}
+              onClick={onAddUser}
+            >
+              添加
+            </button>
+          </div>
+          {muteUsers.length === 0 ? (
+            <p className="text-micro text-text-3">
+              还没有屏蔽任何作者。也可以在线作品上右键「屏蔽该作者」。
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {muteUsers.map((user) => (
+                <RuleChip
+                  key={user.user_id}
+                  label={user.name || `用户 ${user.user_id}`}
+                  title={String(user.user_id)}
+                  removeLabel={`取消屏蔽 ${user.user_id}`}
+                  disabled={muteBusy}
+                  onRemove={() => onRemoveUser(user.user_id)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+
+        {muteError && <p className="mt-1 break-all text-micro text-danger">{muteError}</p>}
+      </SectionCard>
+    </div>
+  );
+}

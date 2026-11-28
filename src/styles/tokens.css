@@ -2,11 +2,12 @@
    PixOwO — 设计令牌（唯一真源）
    --------------------------------------------------------------------------
    风格：日系清新风（Japanese Fresh）+ 白盒美术馆网格 + Notion 密度
-   规则：字重只有 200/300（角标 400）；边框只有 1px 30%；
-        没有阴影；过渡 500ms（数据刷新除外）。
+   规则：字重 200/300（控件 400、角标 400）；边框只有 1px；
+         阴影仅 --shadow-pop，只用于浮层；过渡 180/240ms（数据刷新除外）。
 
    ⚠️ 所有颜色、字号、间距只在本文件定义。
-      组件里禁止出现颜色字面量、禁止粗体字重、禁止投影效果。
+      组件里禁止出现颜色字面量、禁止粗体字重、禁止自造投影
+      （浮层统一用 `--shadow-pop`）。
    ========================================================================== */
 
 :root {
@@ -22,11 +23,18 @@
 
   --color-line: rgba(212, 212, 207, 0.30);
   --color-line-hover: rgba(212, 212, 207, 0.60);
+  /* 控件边框：比分割线更实，保证输入框与按钮形体可辨 */
+  --color-border: rgba(0, 0, 0, 0.12);
+  /* 开关关闭态轨道：需与 surface 保持可辨识对比（WCAG 1.4.11） */
+  --color-switch-track: #959590;
 
   --color-accent: #64b5f6;
   --color-accent-soft: rgba(100, 181, 246, 0.12);
   /* 文字场景的强调色：与装饰性 accent 分开，保证正文对比度 ≥4.5:1 */
   --color-accent-text: #2b6cb0;
+  /* 实心强调面/危险面上的文字色 */
+  --color-on-accent: #ffffff;
+  --color-on-danger: #ffffff;
   /* 键盘焦点框 */
   --color-focus: var(--color-accent-text);
 
@@ -64,6 +72,8 @@
   --text-label: 12px;        --fw-label: 300;     --lh-label: 1.6;    --ls-label: 0.1em;
   --text-micro: 11px;        --fw-micro: 300;     --lh-micro: 1.5;    --ls-micro: 0.05em;
   --text-badge: 10px;        --fw-badge: 400;     --lh-badge: 1.2;    --ls-badge: 0.04em;
+  /* 控件字重：按钮、输入框、开关、分段控件 */
+  --fw-control: 400;
 
   /* ── 间距（8 的倍数 + 4px 半档） ───────────────────────── */
   --s-1: 4px;
@@ -86,6 +96,10 @@
   --radius-badge: 4px;
   --radius-full: 999px;
 
+  /* ── 阴影 ──────────────────────────────────────────────── */
+  /* 全系统唯一阴影，只用于浮层（弹层、菜单、对话框、Toast） */
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.08);
+
   /* ── 布局尺寸 ──────────────────────────────────────────── */
   --sidebar-w: 224px;
   --sidebar-w-collapsed: 60px;
@@ -97,8 +111,8 @@
 
   /* ── 动效 ──────────────────────────────────────────────── */
   --ease: cubic-bezier(0.2, 0, 0.2, 1);
-  --dur-hover: 500ms;
-  --dur-overlay: 400ms;
+  --dur-hover: 180ms;
+  --dur-overlay: 240ms;
   --dur-progress: 200ms;
   --dur-instant: 0ms;
 
@@ -118,10 +132,14 @@
 
   --color-line: rgba(212, 212, 207, 0.12);
   --color-line-hover: rgba(212, 212, 207, 0.24);
+  --color-border: rgba(255, 255, 255, 0.14);
+  --color-switch-track: #6d6d67;
 
   --color-accent: #8ecdf8;
   --color-accent-soft: rgba(142, 205, 248, 0.14);
   --color-accent-text: #8ecdf8;
+  --color-on-accent: #141413;
+  --color-on-danger: #141413;
   --color-focus: var(--color-accent-text);
 
   --color-mint: #7fc4b2;
@@ -136,6 +154,8 @@
   --color-ai-soft: rgba(168, 154, 208, 0.16);
 
   --color-overlay: rgba(10, 10, 9, 0.55);
+
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.40);
 
   /* 深底细字易发散：正文不用 200 */
   --fw-display: 300;

@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
-import { X } from "lucide-react";
+import { DatabaseBackup, Globe, Images, Info, SlidersHorizontal, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Dialog } from "../dialog/Dialog";
-import { Tooltip } from "../common/Tooltip";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { clearOnlineImageCache } from "../../lib/onlineImage";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
@@ -22,9 +21,41 @@ import type {
   UpdateInfo,
   WebLoginResult,
 } from "../../types/ipc";
+import { AboutSection } from "./sections/AboutSection";
+import { BrowseSection } from "./sections/BrowseSection";
+import { GeneralSection } from "./sections/GeneralSection";
+import { NetworkSection } from "./sections/NetworkSection";
+import { StorageSection } from "./sections/StorageSection";
 
-const TABS = ["基础", "网络", "在线", "屏蔽", "数据迁移", "关于"] as const;
-type Tab = (typeof TABS)[number];
+const TABS = [
+  {
+    key: "general",
+    label: "通用",
+    icon: SlidersHorizontal,
+    description: "图片目录、外观与启动行为",
+  },
+  {
+    key: "network",
+    label: "网络与账号",
+    icon: Globe,
+    description: "Pixiv 凭据、连接与请求参数",
+  },
+  {
+    key: "browse",
+    label: "浏览与内容",
+    icon: Images,
+    description: "画质、安全模式与屏蔽规则",
+  },
+  {
+    key: "storage",
+    label: "存储与备份",
+    icon: DatabaseBackup,
+    description: "占用、缓存与数据包迁移",
+  },
+  { key: "about", label: "关于", icon: Info, description: "版本与更新" },
+] as const;
+
+type TabKey = (typeof TABS)[number]["key"];
 
 /** 已保存的设置快照，用来判断有没有未保存的修改 */
 interface SettingsSnapshot {
@@ -42,30 +73,21 @@ interface SettingsSnapshot {
   checkOnStart: boolean;
 }
 
-function formatSize(bytes: number | undefined): string {
-  if (!bytes) return "0 B";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
-}
-
 /**
  * 设置面板（`06-界面规格.md` §9）。
  *
- * 基础：图片目录；网络：连接模式 / 代理 / 镜像 / 请求间隔 / token；
- * 数据迁移：导出/导入数据包、导入旧项目数据、重新关联图片路径。
- *
+ * 五个页签：通用 / 网络与账号 / 浏览与内容 / 存储与备份 / 关于。
  * 所有页签的字段统一在底部「保存」提交；有未保存修改时关闭会先确认。
+ * 壳只持有状态、快照与 IPC 调用，展示全部下放到 sections/。
  */
 export function SettingsPanel() {
   const open = useUi((state) => state.settingsOpen);
   const setOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
+  const pushToast = useUi((state) => state.pushToast);
 
-  const [tab, setTab] = useState<Tab>("基础");
+  const [tab, setTab] = useState<TabKey>("general");
   const [dir, setDir] = useState("");
-  const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 已保存的快照；为 null 表示还没加载完 */
@@ -98,9 +120,7 @@ export function SettingsPanel() {
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
 
-  // 屏蔽：规则存在后端资料库里，这里只是操作入口
-  const muteTags = useUi((state) => state.muteTags);
-  const muteUsers = useUi((state) => state.muteUsers);
+  // 屏蔽：规则存在后端资料库里，这里只负责增删入口
   const [tagDraft, setTagDraft] = useState("");
   const [userDraft, setUserDraft] = useState("");
   const [muteError, setMuteError] = useState<string | null>(null);
@@ -303,8 +323,7 @@ export function SettingsPanel() {
         // 后端保存 token 成功后会自动把当前账号加进「收藏订阅」，通知列表重新取数
         bumpData();
       }
-      setSaved(true);
-      setTimeout(() => setSaved(false), 1500);
+      pushToast({ title: "设置已保存", tone: "info" });
       return true;
     } catch (reason: unknown) {
       setError(isAppError(reason) ? reason.message : String(reason));
@@ -331,6 +350,25 @@ export function SettingsPanel() {
       checkOnStart !== snapshot.checkOnStart ||
       // token 输入框留空表示「不修改」，填了就是未保存的改动
       token.trim() !== "");
+
+  /** 放弃修改：所有快照字段回到已保存值，token 输入框清空 */
+  const discardChanges = () => {
+    if (!snapshot) return;
+    setDir(snapshot.dir);
+    setMode(snapshot.mode);
+    setProxy(snapshot.proxy);
+    setMirror(snapshot.mirror);
+    setDelay(snapshot.delay);
+    setConcurrency(snapshot.concurrency);
+    setQuality(snapshot.quality);
+    setPreviewQuality(snapshot.previewQuality);
+    setDetailQuality(snapshot.detailQuality);
+    setOnlineConcurrency(snapshot.onlineConcurrency);
+    setOnlineDelay(snapshot.onlineDelay);
+    setCheckOnStart(snapshot.checkOnStart);
+    setToken("");
+    setError(null);
+  };
 
   /** 关闭入口统一走这里：有未保存修改先确认 */
   const requestClose = () => {
@@ -585,6 +623,98 @@ export function SettingsPanel() {
 
   if (!open) return null;
 
+  const activeTab = TABS.find((item) => item.key === tab) ?? TABS[0];
+
+  const section = (() => {
+    switch (tab) {
+      case "general":
+        return (
+          <GeneralSection
+            dir={dir}
+            onDirChange={setDir}
+            onPickDirectory={() => void pick()}
+            checkOnStart={checkOnStart}
+            onCheckOnStartChange={setCheckOnStart}
+          />
+        );
+      case "network":
+        return (
+          <NetworkSection
+            token={token}
+            onTokenChange={setToken}
+            hasToken={hasToken}
+            hasWebSession={hasWebSession}
+            webLoginBusy={webLoginBusy}
+            webLoginMessage={webLoginMessage}
+            onWebLogin={() => void startWebLogin()}
+            selfChecking={selfChecking}
+            selfCheck={selfCheck}
+            onDiagnoseSelf={() => void diagnoseSelf()}
+            busy={busy}
+            mode={mode}
+            onModeChange={setMode}
+            proxy={proxy}
+            onProxyChange={setProxy}
+            mirror={mirror}
+            onMirrorChange={setMirror}
+            delay={delay}
+            onDelayChange={setDelay}
+            concurrency={concurrency}
+            onConcurrencyChange={setConcurrency}
+            onlineDelay={onlineDelay}
+            onOnlineDelayChange={setOnlineDelay}
+            onlineConcurrency={onlineConcurrency}
+            onOnlineConcurrencyChange={setOnlineConcurrency}
+          />
+        );
+      case "browse":
+        return (
+          <BrowseSection
+            previewQuality={previewQuality}
+            onPreviewQualityChange={setPreviewQuality}
+            detailQuality={detailQuality}
+            onDetailQualityChange={setDetailQuality}
+            tagDraft={tagDraft}
+            onTagDraftChange={setTagDraft}
+            userDraft={userDraft}
+            onUserDraftChange={setUserDraft}
+            onAddTag={addMuteTag}
+            onAddUser={addMuteUser}
+            muteBusy={muteBusy}
+            muteError={muteError}
+            onRemoveTag={(tag) => void runMute(() => unmuteTag(tag))}
+            onRemoveUser={(userId) => void runMute(() => unmuteUser(userId))}
+          />
+        );
+      case "storage":
+        return (
+          <StorageSection
+            sizes={sizes}
+            cacheBytes={cacheBytes}
+            cacheBusy={cacheBusy}
+            onClearCache={() => void clearCache()}
+            migrating={migrating}
+            migrationNotice={migrationNotice}
+            migrationError={migrationError}
+            onExportBundle={() => void exportBundle()}
+            onChooseBundle={() => void chooseBundle()}
+            onPickLegacySource={() => void pickLegacySource()}
+            onRelink={() => void relinkNow()}
+          />
+        );
+      case "about":
+        return (
+          <AboutSection
+            about={about}
+            checking={checking}
+            updateMessage={updateMessage}
+            onCheckNow={() => void checkNow()}
+            onOpenRepo={() => void openRepo()}
+          />
+        );
+    }
+  })();
+
   return (
     <>
       <div
@@ -596,30 +726,37 @@ export function SettingsPanel() {
         aria-label="设置"
       >
         <div
-          className="flex h-[80vh] w-[720px] max-w-[92vw] overflow-hidden rounded-card border border-line bg-surface"
+          className="pop-shadow flex h-[min(84vh,860px)] w-[880px] max-w-[92vw] overflow-hidden rounded-card border border-line bg-surface"
           onClick={(event) => event.stopPropagation()}
         >
-          <div className="w-[160px] shrink-0 border-r border-line p-3">
+          <div className="w-[184px] shrink-0 border-r border-line p-3">
             <p className="group-label mb-3 px-2">设置</p>
-            {TABS.map((name) => (
-              <button
-                key={name}
-                type="button"
-                className="nav-item w-full"
-                data-active={tab === name}
-                onClick={() => setTab(name)}
-              >
-                <span>{name}</span>
-              </button>
-            ))}
+            {TABS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  className="nav-item w-full"
+                  data-active={tab === item.key}
+                  onClick={() => setTab(item.key)}
+                >
+                  <Icon size={16} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex items-center justify-between border-b border-line px-6 py-4">
-              <p className="text-subheading text-text">{tab}</p>
+            <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
+              <div className="min-w-0">
+                <p className="text-subheading text-text">{activeTab.label}</p>
+                <p className="mt-0.5 text-micro text-text-2">{activeTab.description}</p>
+              </div>
               <button
                 type="button"
-                className="icon-btn"
+                className="icon-btn shrink-0"
                 onClick={requestClose}
                 aria-label="关闭设置"
               >
@@ -627,556 +764,32 @@ export function SettingsPanel() {
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-              {tab === "基础" ? (
-                <div className="flex max-w-[480px] flex-col gap-5">
-                  <label className="flex flex-col gap-2">
-                    <Tooltip text="扫描图片时直接从这个目录读取；「收藏订阅」下载的图片也落到这里。文件名需包含 7–10 位 Pixiv 作品 ID，多图作品请用 123123_p0、123123_p1 这样的页码后缀命名，否则会被当作本地文件单独入库。">
-                      <span className="text-body text-text">图片目录</span>
-                    </Tooltip>
-                    <div className="flex items-center gap-2">
-                      <input
-                        className="line-input flex-1"
-                        placeholder="例如 D:\\Pictures\\pixiv"
-                        value={dir}
-                        onChange={(event) => setDir(event.currentTarget.value)}
-                      />
-                      <button type="button" className="btn shrink-0" onClick={pick}>
-                        浏览…
-                      </button>
-                    </div>
-                  </label>
-                </div>
-              ) : tab === "网络" ? (
-                <div className="flex max-w-[480px] flex-col gap-6">
-                  <section className="flex flex-col gap-4">
-                    <p className="text-micro text-text-3">连接</p>
-                    <label className="flex flex-col gap-2">
-                      <span className="text-body text-text">连接模式</span>
-                      <select
-                        className="line-input"
-                        value={mode}
-                        onChange={(event) => setMode(event.currentTarget.value)}
-                      >
-                        <option value="direct">直连（普通 HTTPS）</option>
-                        <option value="proxy">指定代理</option>
-                        <option value="system">跟随系统代理</option>
-                      </select>
-                    </label>
+            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{section}</div>
 
-                    {mode === "proxy" && (
-                      <label className="flex flex-col gap-2">
-                        <span className="text-body text-text">代理地址</span>
-                        <input
-                          className="line-input"
-                          placeholder="http://127.0.0.1:7890"
-                          value={proxy}
-                          onChange={(event) => setProxy(event.currentTarget.value)}
-                        />
-                      </label>
-                    )}
-
-                    <label className="flex flex-col gap-2">
-                      <span className="text-body text-text">图片镜像（可选）</span>
-                      <input
-                        className="line-input"
-                        placeholder="如 i.example.com，留空则直连官方域名"
-                        value={mirror}
-                        onChange={(event) => setMirror(event.currentTarget.value)}
-                      />
-                    </label>
-                  </section>
-
-                  <section className="flex flex-col gap-4">
-                    <p className="text-micro text-text-3">下载</p>
-                    <div className="grid grid-cols-2 gap-4">
-                      <label className="flex flex-col gap-2">
-                        <Tooltip text="同步元数据与订阅下载每次请求之间的等待时间，默认 200 毫秒；0 表示不限速。">
-                          <span className="text-body text-text">请求间隔（毫秒）</span>
-                        </Tooltip>
-                        <input
-                          className="line-input"
-                          type="number"
-                          min={0}
-                          step={100}
-                          value={delay}
-                          onChange={(event) => setDelay(event.currentTarget.value)}
-                        />
-                      </label>
-                      <label className="flex flex-col gap-2">
-                        <Tooltip text="同时下载的图片数量（1–8），默认 2。数值越大越快，也越容易触发 Pixiv 限流。">
-                          <span className="text-body text-text">同时下载数</span>
-                        </Tooltip>
-                        <input
-                          className="line-input"
-                          type="number"
-                          min={1}
-                          max={8}
-                          step={1}
-                          value={concurrency}
-                          onChange={(event) => setConcurrency(event.currentTarget.value)}
-                        />
-                      </label>
-                    </div>
-                    <p className="text-micro text-text-3">
-                      数值越大下载越快，也越容易触发 Pixiv 限流。
-                    </p>
-                  </section>
-
-                  <section className="flex flex-col gap-4">
-                    <p className="text-micro text-text-3">账号</p>
-                    <label className="flex flex-col gap-2">
-                      <Tooltip text="token 只保存在本机 settings.json；在线浏览、同步元数据与「收藏订阅」下载都需要它。">
-                        <span className="text-body text-text">Pixiv Refresh Token</span>
-                      </Tooltip>
-                      <input
-                        className="line-input"
-                        type="password"
-                        placeholder={hasToken ? "已保存；留空则不修改" : "粘贴 refresh_token"}
-                        value={token}
-                        onChange={(event) => setToken(event.currentTarget.value)}
-                      />
-                    </label>
-
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={webLoginBusy || busy}
-                        onClick={() => void startWebLogin()}
-                        title="打开 Pixiv 网页登录窗口，自动获取 Refresh Token 和 PHPSESSID"
-                      >
-                        {webLoginBusy ? "等待登录…" : "网页登录 Pixiv"}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={selfChecking || busy}
-                        onClick={diagnoseSelf}
-                        title="用已保存的 token 查一下我是谁、私密收藏能读到多少"
-                      >
-                        {selfChecking ? "检查中…" : "检查私密收藏"}
-                      </button>
-                    </div>
-                    {webLoginMessage && <p className="text-micro text-text-2">{webLoginMessage}</p>}
-                    {selfCheck && <p className="text-micro text-text-2">{selfCheck}</p>}
-                  </section>
-                </div>
-              ) : tab === "在线" ? (
-                <div className="flex max-w-[520px] flex-col gap-7">
-                  <section className="flex flex-col gap-3">
-                    <p className="text-micro text-text-3">网页会话</p>
-                    <p className="text-body text-text">
-                      {hasWebSession
-                        ? "已获取网页会话（R18 发现可用）"
-                        : "尚未获取网页会话（R18 发现需要它）"}
-                    </p>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={webLoginBusy || busy}
-                        onClick={() => void startWebLogin()}
-                        title="打开 Pixiv 网页登录窗口，自动获取 Refresh Token 和 PHPSESSID"
-                      >
-                        {webLoginBusy ? "等待登录…" : "网页登录（自动获取 Token + 会话）"}
-                      </button>
-                    </div>
-                    {webLoginMessage && <p className="text-micro text-text-2">{webLoginMessage}</p>}
-                    <p className="text-micro text-text-3">
-                      网页会话（PHPSESSID）由上面的「网页登录」自动获取并保存，不需要手动填写。
-                    </p>
-                  </section>
-
-                  <section className="flex flex-col gap-3">
-                    <p className="text-micro text-text-3">账号诊断</p>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={selfChecking || busy}
-                        onClick={diagnoseSelf}
-                        title="用已保存的 token 查一下我是谁、私密收藏能读到多少"
-                      >
-                        {selfChecking ? "检查中…" : "检查账号 / 私密收藏"}
-                      </button>
-                    </div>
-                    {selfCheck && <p className="text-micro text-text-2">{selfCheck}</p>}
-                  </section>
-
-                  <section className="flex flex-col gap-5">
-                    <p className="text-micro text-text-3">画质</p>
-                    <div className="flex flex-col gap-2">
-                      <Tooltip text="列表缩略图：中图 540px 单张约 45 KB，大图 1200px 约 195 KB，原图可达数 MB。">
-                        <span className="text-body text-text">列表画质</span>
-                      </Tooltip>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          className="tri-btn"
-                          data-active={previewQuality === "medium"}
-                          onClick={() => setPreviewQuality("medium")}
-                        >
-                          中图（540px）
-                        </button>
-                        <button
-                          type="button"
-                          className="tri-btn"
-                          data-active={previewQuality === "large"}
-                          onClick={() => setPreviewQuality("large")}
-                        >
-                          大图（1200px）
-                        </button>
-                        <button
-                          type="button"
-                          className="tri-btn"
-                          data-active={previewQuality === "original"}
-                          onClick={() => setPreviewQuality("original")}
-                        >
-                          原图
-                        </button>
-                      </div>
-                      <p className="text-micro text-text-3">原图档只建议在大屏和高带宽下用。</p>
-                    </div>
-
-                    <div className="flex flex-col gap-2">
-                      <Tooltip text="查看器用的清晰度：大图 1200px 已够看清；原图单张可能十几 MB，按页加载。">
-                        <span className="text-body text-text">详情画质</span>
-                      </Tooltip>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          className="tri-btn"
-                          data-active={detailQuality === "large"}
-                          onClick={() => setDetailQuality("large")}
-                        >
-                          大图（1200px）
-                        </button>
-                        <button
-                          type="button"
-                          className="tri-btn"
-                          data-active={detailQuality === "original"}
-                          onClick={() => setDetailQuality("original")}
-                        >
-                          原图
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section className="flex flex-col gap-4">
-                    <p className="text-micro text-text-3">性能与风控</p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <label className="flex flex-col gap-2">
-                        <Tooltip text="在线图片同时请求数量（1–8），默认 4。和下载队列的并发分开算。">
-                          <span className="text-body text-text">图片并发</span>
-                        </Tooltip>
-                        <input
-                          className="line-input"
-                          type="number"
-                          min={1}
-                          max={8}
-                          step={1}
-                          value={onlineConcurrency}
-                          onChange={(event) => setOnlineConcurrency(event.currentTarget.value)}
-                        />
-                      </label>
-                      <label className="flex flex-col gap-2">
-                        <Tooltip text="两次在线接口请求之间的最小间隔（200–2000 毫秒），默认 600。调大更不容易触发风控。">
-                          <span className="text-body text-text">请求间隔（毫秒）</span>
-                        </Tooltip>
-                        <input
-                          className="line-input"
-                          type="number"
-                          min={200}
-                          max={2000}
-                          step={100}
-                          value={onlineDelay}
-                          onChange={(event) => setOnlineDelay(event.currentTarget.value)}
-                        />
-                      </label>
-                    </div>
-                    <p className="text-micro text-text-3">
-                      间隔调大更稳，但列表加载会慢一些；被 429 限流后程序会自动暂停 60 秒。
-                    </p>
-                  </section>
-
-                  <section className="flex flex-col gap-4">
-                    <p className="text-micro text-text-3">缓存</p>
-                    <div className="flex flex-wrap items-center gap-3">
-                      <span className="text-body text-text">
-                        已缓存 {cacheBytes === null ? "…" : formatSize(cacheBytes)}
-                      </span>
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={cacheBusy}
-                        onClick={() => void clearCache()}
-                      >
-                        {cacheBusy ? "清理中…" : "清空缓存"}
-                      </button>
-                    </div>
-                    <p className="text-micro text-text-3">
-                      清空后已看过的图片需要重新下载；缓存上限 512 MB，超了会自动清理最旧的。
-                    </p>
-                  </section>
-                </div>
-              ) : tab === "屏蔽" ? (
-                <div className="flex max-w-[520px] flex-col gap-7">
-                  <p className="text-micro text-text-2">
-                    屏蔽只作用于在线模式：带这些标签或出自这些作者的作品不会出现在在线列表里，
-                    本地画廊不受影响（那是你自己的硬盘）。标签同时比对原名和译名，
-                    作者按 Pixiv 用户 ID 匹配。
-                  </p>
-
-                  <section className="flex flex-col gap-3">
-                    <p className="text-micro text-text-3">屏蔽标签</p>
-                    <div className="flex gap-2">
-                      <input
-                        className="line-input flex-1"
-                        placeholder="例如 男性向け、AI生成"
-                        value={tagDraft}
-                        onChange={(event) => setTagDraft(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter") return;
-                          event.preventDefault();
-                          addMuteTag();
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={muteBusy || !tagDraft.trim()}
-                        onClick={addMuteTag}
-                      >
-                        添加
-                      </button>
-                    </div>
-                    {muteTags.length === 0 ? (
-                      <p className="text-micro text-text-3">还没有屏蔽任何标签。</p>
-                    ) : (
-                      <ul className="flex flex-col divide-y divide-line rounded-card border border-line">
-                        {muteTags.map((tag) => (
-                          <li
-                            key={tag}
-                            className="flex items-center justify-between gap-3 px-3 py-2"
-                          >
-                            <span className="truncate-1 text-body text-text">{tag}</span>
-                            <button
-                              type="button"
-                              className="icon-btn shrink-0"
-                              aria-label={`取消屏蔽 ${tag}`}
-                              title="取消屏蔽"
-                              disabled={muteBusy}
-                              onClick={() => void runMute(() => unmuteTag(tag))}
-                            >
-                              <X size={14} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-
-                  <section className="flex flex-col gap-3">
-                    <p className="text-micro text-text-3">屏蔽作者</p>
-                    <div className="flex gap-2">
-                      <input
-                        className="line-input flex-1"
-                        placeholder="Pixiv 用户 ID，例如 1234567"
-                        value={userDraft}
-                        onChange={(event) => setUserDraft(event.currentTarget.value)}
-                        onKeyDown={(event) => {
-                          if (event.key !== "Enter") return;
-                          event.preventDefault();
-                          addMuteUser();
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={muteBusy || !userDraft.trim()}
-                        onClick={addMuteUser}
-                      >
-                        添加
-                      </button>
-                    </div>
-                    {muteUsers.length === 0 ? (
-                      <p className="text-micro text-text-3">
-                        还没有屏蔽任何作者。也可以在线作品上右键「屏蔽该作者」。
-                      </p>
-                    ) : (
-                      <ul className="flex flex-col divide-y divide-line rounded-card border border-line">
-                        {muteUsers.map((user) => (
-                          <li
-                            key={user.user_id}
-                            className="flex items-center justify-between gap-3 px-3 py-2"
-                          >
-                            <span className="min-w-0">
-                              <span className="truncate-1 block text-body text-text">
-                                {user.name || `用户 ${user.user_id}`}
-                              </span>
-                              <span className="text-micro text-text-3">{user.user_id}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className="icon-btn shrink-0"
-                              aria-label={`取消屏蔽 ${user.user_id}`}
-                              title="取消屏蔽"
-                              disabled={muteBusy}
-                              onClick={() => void runMute(() => unmuteUser(user.user_id))}
-                            >
-                              <X size={14} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-
-                  {muteError && <p className="text-micro text-danger">{muteError}</p>}
-                </div>
-              ) : tab === "数据迁移" ? (
-                <div className="flex max-w-[480px] flex-col gap-5">
-                  <p className="text-micro text-text-2">
-                    当前数据：库 {formatSize(sizes?.db)} · 缩略图{" "}
-                    {formatSize(sizes?.thumbnails)} · 元数据 {formatSize(sizes?.metadata)}
-                  </p>
-
-                  <div className="flex flex-col gap-3">
-                    <div className="flex items-center justify-between gap-4 rounded-card border border-line px-4 py-3">
-                      <div className="min-w-0">
-                        <Tooltip text="把数据库、缩略图、元数据打成一个 zip，换机器时导入即可还原。">
-                          <span className="text-body text-text">导出数据包</span>
-                        </Tooltip>
-                        <p className="mt-0.5 text-micro text-text-3">数据库、缩略图与元数据打包成 zip</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={migrating}
-                        onClick={exportBundle}
-                      >
-                        选择目录并导出…
-                      </button>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4 rounded-card border border-line px-4 py-3">
-                      <div className="min-w-0">
-                        <Tooltip text="导入前会自动备份现有库；缩略图/元数据按同名合并覆盖。">
-                          <span className="text-body text-text">导入数据包</span>
-                        </Tooltip>
-                        <p className="mt-0.5 text-micro text-text-3">替换当前库，执行前自动备份</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={migrating}
-                        onClick={chooseBundle}
-                      >
-                        选择数据包…
-                      </button>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4 rounded-card border border-line px-4 py-3">
-                      <div className="min-w-0">
-                        <p className="text-body text-text">重新关联图片路径</p>
-                        <p className="mt-0.5 text-micro text-text-3">图片搬家后按新位置重新关联</p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={migrating}
-                        onClick={relinkNow}
-                      >
-                        重新关联…
-                      </button>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-4 rounded-card border border-line px-4 py-3">
-                      <div className="min-w-0">
-                        <Tooltip text="先选择旧项目所在目录，再复制其中的 archive.db、缩略图与元数据（旧目录只读）。">
-                          <span className="text-body text-text">导入旧项目数据</span>
-                        </Tooltip>
-                        <p className="mt-0.5 text-micro text-text-3">
-                          从旧目录复制 archive.db、缩略图与元数据
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn shrink-0"
-                        disabled={migrating}
-                        onClick={pickLegacySource}
-                      >
-                        选择目录…
-                      </button>
-                    </div>
-                  </div>
-
-                  {migrating && <p className="text-micro text-text-2">处理中…</p>}
-                  {migrationError && (
-                    <p className="break-all text-micro text-danger">{migrationError}</p>
-                  )}
-                  {migrationNotice && (
-                    <p className="break-all text-micro text-text-2">{migrationNotice}</p>
-                  )}
-                </div>
-              ) : (
-                <div className="flex max-w-[480px] flex-col gap-6">
-                  <div>
-                    <p className="text-subheading text-text">PixOwO</p>
-                    <p className="mt-1 text-micro text-text-2">
-                      版本 {about ? `v${about.version}` : "…"}
-                    </p>
-                  </div>
-
-                  <div className="grid grid-cols-[72px_minmax(0,1fr)] items-start gap-x-4 gap-y-3">
-                    <span className="text-micro text-text-3">数据目录</span>
-                    <span className="break-all text-micro text-text-2">
-                      {about?.data_dir ?? "…"}
-                    </span>
-                    <span className="text-micro text-text-3">许可证</span>
-                    <span className="text-micro text-text-2">GPL-3.0</span>
-                  </div>
-
-                  <div className="flex flex-col gap-3">
-                    <div className="flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        className="btn"
-                        disabled={checking}
-                        onClick={checkNow}
-                      >
-                        {checking ? "检查中…" : "检查更新"}
-                      </button>
-                      <button type="button" className="btn" onClick={openRepo}>
-                        打开仓库
-                      </button>
-                      {updateMessage && (
-                        <span className="text-micro text-text-2">{updateMessage}</span>
-                      )}
-                    </div>
-                    <label className="flex items-center gap-2 text-micro text-text-2">
-                      <input
-                        type="checkbox"
-                        checked={checkOnStart}
-                        onChange={(event) => setCheckOnStart(event.currentTarget.checked)}
-                      />
-                      启动时自动检查更新
-                    </label>
-                    <p className="break-all text-micro text-text-3">
-                      {about?.repo_url ?? "https://github.com/Tumber-ZM/PixOwO"}
-                    </p>
-                  </div>
-                </div>
-              )}
-            </div>
-            <div className="flex items-center justify-end gap-3 border-t border-line px-6 py-4">
-              {error && <span className="mr-auto break-all text-micro text-danger">{error}</span>}
-              {saved && <span className="text-micro text-text-2">已保存</span>}
+            <div className="sticky bottom-0 flex shrink-0 items-center gap-3 border-t border-line bg-surface px-6 py-3">
+              <div className="mr-auto flex min-w-0 items-center gap-3">
+                {dirty && (
+                  <span className="flex shrink-0 items-center gap-2 text-micro text-text-2">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ background: "var(--color-accent-text)" }}
+                    />
+                    有未保存修改
+                  </span>
+                )}
+                {error && <span className="break-all text-micro text-danger">{error}</span>}
+              </div>
               <button
                 type="button"
-                className="btn"
+                className="btn shrink-0"
+                disabled={busy || !dirty}
+                onClick={discardChanges}
+              >
+                放弃修改
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary shrink-0"
                 disabled={busy || !dirty}
                 onClick={() => void saveAll()}
               >

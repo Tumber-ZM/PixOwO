@@ -4,7 +4,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* ── 字体：Inter 200/300 随包分发，Windows 的雅黑没有 200 字重 ── */
+/* ── 字体：Inter 200/300/400 随包分发，Windows 的雅黑没有 200 字重 ── */
 @font-face {
   font-family: "Inter";
   src: url("../assets/fonts/Inter-200.woff2") format("woff2");
@@ -15,6 +15,12 @@
   font-family: "Inter";
   src: url("../assets/fonts/Inter-300.woff2") format("woff2");
   font-weight: 300;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Inter";
+  src: url("../assets/fonts/Inter-400.woff2") format("woff2");
+  font-weight: 400;
   font-display: swap;
 }
 
@@ -80,34 +86,48 @@ a {
 }
 
 /* ── 基础类（`05-设计系统.md` §7）─────────────────────────
-   规则：字重只有 200/300（角标 400）、边框只有 1px 30%、
-   没有阴影、过渡 500ms。数据刷新不加过渡。 */
+   规则：字重 200/300（控件 400、角标 400）、边框只有 1px、
+   阴影仅 --shadow-pop（只用于浮层）、过渡 180/240ms。数据刷新不加过渡。 */
 
-/* 主按钮：无填充，只有 1px 边框 */
+/* 次要按钮（默认）：白盒 + 1px 控件边框 */
 .btn {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  padding: var(--s-2) 20px;
-  border: 1px solid var(--color-line);
+  min-height: 34px;
+  padding: 6px 16px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-btn);
   color: var(--color-text);
   font-size: var(--text-body);
-  font-weight: var(--fw-body);
+  font-weight: var(--fw-control);
   line-height: var(--lh-body);
-  background: transparent;
+  background: var(--color-surface);
   white-space: nowrap;
-  transition: border-color var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
+  transition: border-color var(--dur-hover) var(--ease),
+    color var(--dur-hover) var(--ease),
+    background var(--dur-hover) var(--ease);
 }
 
 .btn:hover {
-  border-color: var(--color-line-hover);
+  background: var(--color-surface-2);
 }
 
 .btn:disabled {
   color: var(--color-text-3);
-  border-color: var(--color-line);
+  border-color: var(--color-border);
   cursor: default;
+}
+
+/* 主按钮：实心强调面 */
+.btn-primary {
+  color: var(--color-on-accent);
+  border-color: transparent;
+  background: var(--color-accent-text);
+}
+
+.btn-primary:hover {
+  background: color-mix(in srgb, var(--color-accent-text) 92%, #000);
 }
 
 .btn-danger {
@@ -119,15 +139,23 @@ a {
   border-color: var(--color-danger);
 }
 
-/* 唯一允许的实心按钮：批量操作条里的「删除」，破坏性且需要显眼 */
+/* 危险实心按钮：批量操作条里的「删除」等破坏性操作 */
 .btn-danger-solid {
-  color: var(--color-danger);
-  border-color: var(--color-danger-soft);
-  background: var(--color-danger-soft);
+  color: var(--color-on-danger);
+  border-color: transparent;
+  background: var(--color-danger);
 }
 
 .btn-danger-solid:hover {
-  border-color: var(--color-danger);
+  background: color-mix(in srgb, var(--color-danger) 92%, #000);
+}
+
+/* 实心按钮的 busy/disabled 态：退回浅底灰字，避免深底灰字 */
+.btn-primary:disabled,
+.btn-danger-solid:disabled {
+  background: var(--color-surface-3);
+  color: var(--color-text-3);
+  border-color: var(--color-border);
 }
 
 /* 图标按钮 32×32 */
@@ -172,6 +200,37 @@ a {
   border-bottom-color: var(--color-accent);
 }
 
+/* 盒式输入：白盒 + 1px 控件边框，聚焦时实心边框 + 柔光外环 */
+.box-input {
+  width: 100%;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-input);
+  padding: 6px 10px;
+  font-size: var(--text-body);
+  color: var(--color-text);
+  transition: border-color var(--dur-hover) var(--ease),
+    outline-color var(--dur-hover) var(--ease);
+}
+
+.box-input::placeholder {
+  color: var(--color-text-3);
+}
+
+.box-input:focus {
+  outline: 2px solid var(--color-accent-soft);
+  border-color: var(--color-accent-text);
+}
+
+[data-theme="dark"] .box-input {
+  background: var(--color-surface-2);
+}
+
+/* 浮层阴影：全系统唯一阴影，只加在弹层/对话框/菜单/Toast 上 */
+.pop-shadow {
+  box-shadow: var(--shadow-pop);
+}
+
 /* 静默链接：文字 + 下方 1px 线 */
 .quiet-link {
   display: inline-flex;
@@ -201,7 +260,7 @@ a {
   border-radius: var(--radius-btn);
   color: var(--color-text-2);
   font-size: var(--text-body);
-  font-weight: var(--fw-body);
+  font-weight: var(--fw-control);
   background: transparent;
   transition: background var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
 }
@@ -228,23 +287,104 @@ a {
 /* 三态筛选按钮 */
 .tri-btn {
   padding: 4px 12px;
-  border: 1px solid var(--color-line);
+  border: 1px solid transparent;
   border-radius: var(--radius-btn);
   color: var(--color-text-2);
   font-size: var(--text-label);
-  font-weight: var(--fw-label);
+  font-weight: var(--fw-control);
   background: transparent;
   white-space: nowrap;
-  transition: border-color var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
+  transition: background var(--dur-hover) var(--ease),
+    color var(--dur-hover) var(--ease);
 }
 
 .tri-btn:hover {
-  border-color: var(--color-line-hover);
+  background: var(--color-surface-2);
 }
 
 .tri-btn[data-active="true"] {
   color: var(--color-accent-text);
-  border-color: var(--color-accent-soft);
+  background: var(--color-accent-soft);
+}
+
+/* ── 开关 ──────────────────────────────────────────────── */
+.switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: var(--radius-full);
+  background: var(--color-switch-track);
+  transition: background var(--dur-hover) var(--ease);
+}
+
+.switch[aria-checked="true"] {
+  background: var(--color-accent-text);
+}
+
+.switch-thumb {
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  transition: transform var(--dur-hover) var(--ease);
+}
+
+.switch[aria-checked="true"] .switch-thumb {
+  transform: translateX(14px);
+}
+
+/* ── 分段控件 ───────────────────────────────────────────── */
+.seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-btn);
+}
+
+.seg-item {
+  padding: 4px 12px;
+  border-radius: var(--radius-thumb);
+  font-size: var(--text-label);
+  color: var(--color-text-2);
+  background: transparent;
+  transition: background var(--dur-hover) var(--ease),
+    color var(--dur-hover) var(--ease);
+}
+
+.seg-item:hover {
+  color: var(--color-text);
+}
+
+.seg-item[data-active="true"] {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: var(--fw-control);
+}
+
+/* ── 设置行：左标签/描述，右控件 ─────────────────────────── */
+.field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 56px;
+  padding: 12px 0;
+}
+
+.field + .field {
+  border-top: 1px solid var(--color-line);
+}
+
+@media (max-width: 760px) {
+  .field {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
 }
 
 /* 角标：全系统唯一允许 400 字重的地方 */
@@ -599,13 +739,14 @@ a {
 /* ── 统一键盘焦点 ────────────────────────────────────────
    放在卡片规则之后，保证覆盖各组件自己的 outline 设定。 */
 :where(.btn, .icon-btn, .nav-item, .tri-btn, .page-btn, .viewer-chip,
-       .ctx-item, .wall-card, .wall-tile, .tag-tile, .author-card):focus-visible {
+       .ctx-item, .wall-card, .wall-tile, .tag-tile, .author-card,
+       .switch, .seg-item):focus-visible {
   outline: 1px solid var(--color-focus);
   outline-offset: 2px;
 }
 
 /* ── 右键菜单 ────────────────────────────────────────────
-   无阴影，靠 1px 线与底色分层（05-设计系统.md 全局规则）。 */
+   浮层：1px 线分层 + 唯一阴影 `.pop-shadow`（调用点添加）。 */
 .ctx-menu {
   position: fixed;
   z-index: 60;
@@ -743,7 +884,7 @@ a {
   border-radius: var(--radius-btn);
   color: var(--color-text-2);
   font-size: var(--text-label);
-  font-weight: var(--fw-label);
+  font-weight: var(--fw-control);
   background: transparent;
   transition: border-color var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
 }

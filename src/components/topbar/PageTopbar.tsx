@@ -68,7 +68,7 @@ export function PageTopbar({ view }: { view: PageSearchKey }) {
       <div className="flex min-w-0 max-w-[320px] flex-1 items-center gap-2">
         <Search size={16} className="shrink-0 text-text-3" />
         <input
-          className="line-input"
+          className="box-input !pl-4"
           placeholder={placeholder}
           value={value}
           onChange={(event) => setPageSearch(view, event.currentTarget.value)}
