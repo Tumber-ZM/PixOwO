@@ -59,7 +59,7 @@
 ### 3.1 结构
 - 模态：720×80vh → **880px × min(84vh, 860px)**；`max-w-[92vw]` 保留。
 - 左导航 160 → 184px，每项加图标：
-  基础 FolderCog / 网络 Globe / 在线 Images / 屏蔽 Ban / 数据迁移 DatabaseBackup / 关于 Info。
+  通用 SlidersHorizontal / 网络与账号 Globe / 浏览与内容 Images / 存储与备份 DatabaseBackup / 关于 Info。
 - 右侧标题栏：页签名（subheading）+ 一句话页签描述（micro, text-2）。
 - 内容区改为**分组卡片 + 列表行字段**：
   - `SectionCard`：`surface` 底 + 1px `border` + `radius-card` + padding 20；组标题 `text-label` + 可选组描述。
@@ -68,24 +68,32 @@
 - 保存栏 sticky 底部：左侧未保存小圆点 +「有未保存修改」，右侧「放弃修改」Ghost +「保存」Primary；
   保存成功复用 Toast。未保存关闭确认逻辑不变。
 
-### 3.2 各页归组
-- **基础**：图片目录（输入 + 浏览…，Primary 之外的 Secondary）。
-- **网络**：连接（模式 Select / 代理 / 镜像）；账号（token 输入 + 网页登录状态与按钮）；下载（间隔 NumberField / 并发 NumberField，两列）。
-- **在线**：画质（列表/详情用 SegmentedControl：中图/大图/原图）；请求（并发/间隔）；缓存（已用量 + 清空 Secondary）。
-- **屏蔽**：标签/用户两条"输入 + 添加"行；已有规则用 Chip 列表 + 删除图标。
-- **数据迁移**：存储占用一览；操作列表每行「标题 + 描述 + 按钮」（导出/导入/导入旧项目/重新关联），危险操作 Danger 描边。
-- **关于**：版本信息 MetaRow 风格；启动检查更新 Switch + 立即检查 Secondary；开源链接。
+### 3.2 页签重新划分（6 类 → 5 类，按用户任务心智组织）
+
+旧分类问题：「基础」只有图片目录一项，是空壳；「网络」混了凭据/连接/下载三种关注点；
+「在线」按模式切分，与其他页签维度不一致，且与「网络」各有一套请求参数，用户难以分辨；
+「数据迁移」是技术黑话，在线缓存却归在「在线」，与存储占用分离。
+
+| 新页签 | 分组与字段 | 旧位置 |
+| --- | --- | --- |
+| **通用** | 图片目录；外观主题（浅色/深色/跟随系统，SegmentedControl，与侧栏快捷切换同源）；启动时检查更新（Switch） | 基础 + 侧栏新增入口 + 关于 |
+| **网络与账号** | 账号：Pixiv Token、网页登录状态与按钮；连接：模式 Select / 代理 / 镜像；请求：本地任务（间隔/并发）与在线浏览（间隔/并发）两个子组，标注适用对象 | 网络全部 + 在线的请求参数 |
+| **浏览与内容** | 在线画质：列表/详情（SegmentedControl）；安全模式（Switch，与侧栏同源）；屏蔽：标签/用户（输入 + 添加行，规则 Chip 列表） | 在线画质 + 屏蔽 + 侧栏新增入口 |
+| **存储与备份** | 存储占用一览；在线缓存（用量 + 清空）；备份与迁移操作列表：导出/导入数据包、导入旧项目、重新关联图片路径（每行标题 + 描述 + 按钮，危险操作 Danger 描边） | 数据迁移 + 在线缓存 |
+| **关于** | 版本信息、立即检查更新、开源链接 | 关于（启动检查挪到通用） |
+
+- 侧栏的主题/安全模式快捷切换保留，设置页只是多一个集中入口，两处状态同源。
+- 字段、校验与 IPC 契约完全不变，只改归属与呈现。
 
 ### 3.3 文件拆分
 ```
 src/components/settings/
   SettingsPanel.tsx        # 壳、页签、保存栏、快照/校验逻辑（<300 行）
   fields.tsx               # Field / SectionCard / 行内布局
-  sections/BasicSection.tsx
+  sections/GeneralSection.tsx
   sections/NetworkSection.tsx
-  sections/OnlineSection.tsx
-  sections/PrivacySection.tsx
-  sections/DataSection.tsx
+  sections/BrowseSection.tsx
+  sections/StorageSection.tsx
   sections/AboutSection.tsx
 ```
 各 section 为受控展示组件，状态仍集中在 SettingsPanel；IPC 调用位置不变。
@@ -108,5 +116,5 @@ src/components/settings/
 
 ## 6. 非目标
 - 不改画廊网格/瀑布流的卡片本体设计（图片即内容，保持现状）。
-- 不改信息架构（侧栏入口、页签划分、字段与 IPC 契约不变）。
+- 不改应用信息架构（侧栏入口不变；设置页签按 §3.2 重新划分，字段与 IPC 契约不变）。
 - 不引入 UI 框架/依赖；全部基于现有 tokens + Tailwind。
