@@ -32,6 +32,8 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(commands::task::TaskCancel::default())
         .manage(commands::StartupNotice::default())
+        .manage(commands::online::OnlineClient::default())
+        .manage(commands::web_login::WebLoginState::default())
         .setup(|app| {
             // 便携数据目录：先把目录铺好，并把旧的 settings.json 复制过来一份，
             // 避免换到 exe 旁以后图片目录/代理/token 全部丢失（库不迁移）。
@@ -89,6 +91,29 @@ pub fn run() {
             commands::migration::export_data_bundle,
             commands::migration::import_data_bundle,
             commands::migration::relink_images,
+            commands::mute::mute_add_tag,
+            commands::mute::mute_add_user,
+            commands::mute::mute_list,
+            commands::mute::mute_remove_tag,
+            commands::mute::mute_remove_user,
+            commands::online::online_bookmarks,
+            commands::online::online_cache_clear,
+            commands::online::online_cache_stats,
+            commands::online::online_discovery,
+            commands::online::online_download,
+            commands::online::online_follow_user,
+            commands::online::online_following,
+            commands::online::online_following_users,
+            commands::online::online_illust_detail,
+            commands::online::online_image,
+            commands::online::online_ranking,
+            commands::online::online_recommended,
+            commands::online::online_reset_client,
+            commands::online::online_search,
+            commands::online::online_self,
+            commands::online::online_set_bookmark,
+            commands::online::online_user_detail,
+            commands::online::online_user_illusts,
             commands::scan::cancel_scan,
             commands::scan::data_directory,
             commands::scan::default_scan_root,
@@ -99,6 +124,7 @@ pub fn run() {
             commands::scan::scan_status,
             commands::settings::get_settings,
             commands::settings::save_settings,
+            commands::web_login::web_login_start,
             commands::subs::check_all_bookmark_subs,
             commands::subs::check_bookmark_sub,
             commands::sync::sync_artworks,

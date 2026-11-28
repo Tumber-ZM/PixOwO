@@ -6,9 +6,11 @@ import { UpdateToast } from "./components/update/UpdateToast";
 import { ScanDialog } from "./components/scan/ScanDialog";
 import { ScanResultDialog } from "./components/scan/ScanResultDialog";
 import { Dialog } from "./components/dialog/Dialog";
-import { AppShell } from "./components/layout/AppShell";
+import { ModeSwitch } from "./components/layout/ModeSwitch";
+import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { applyTheme, watchSystemTheme } from "./lib/theme";
 import { CMD, call } from "./lib/ipc";
+import { refreshMuteRules } from "./lib/mute";
 import { useUi, type ScanTask } from "./stores/ui";
 
 export default function App() {
@@ -26,6 +28,11 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.safeMode = safeMode ? "true" : "false";
   }, [safeMode]);
+
+  // 屏蔽规则只存后端：启动拉一次，在线列表据此过滤
+  useEffect(() => {
+    void refreshMuteRules().catch(() => undefined);
+  }, []);
 
   // 扫描 / 同步进度都由后端推事件，这里只负责落到 store
   useEffect(() => {
@@ -122,7 +129,9 @@ export default function App() {
 
   return (
     <>
-      <AppShell />
+      <ModeSwitch />
+      {/* 设置面板放在两套外壳之外：两种模式都能打开，切模式时状态不重建 */}
+      <SettingsPanel />
       <ScanDialog />
       <ScanResultDialog />
       <TaskProgress />

@@ -237,6 +237,8 @@ export interface SyncReport {
 /** 设置面板读回的完整配置。 */
 export interface SettingsView {
   has_token: boolean;
+  /** 是否保存了网页会话（PHPSESSID），R18 发现要用 */
+  has_web_session: boolean;
   image_source_dir: string | null;
   mode: string;
   proxy: string | null;
@@ -244,6 +246,16 @@ export interface SettingsView {
   image_concurrency: number;
   image_mirror: string | null;
   thumbnail_size: number;
+  /** 在线浏览图片质量：medium（540px）/ large（1200px） */
+  online_image_quality: string;
+  /** 在线列表缩略图质量：medium / large / original */
+  online_preview_quality: string;
+  /** 在线查看器质量：large / original */
+  online_detail_quality: string;
+  /** 在线图片并发（1–8） */
+  online_concurrency: number;
+  /** 在线 API 请求间隔（毫秒） */
+  online_api_delay_ms: number;
   safe_mode: boolean;
   theme: string;
   check_update_on_start: boolean;
@@ -253,12 +265,18 @@ export interface SettingsView {
 /** 保存设置时只传改动的字段。 */
 export interface SettingsInput {
   refresh_token?: string;
+  web_session?: string;
   image_source_dir?: string;
   mode?: string;
   proxy?: string;
   sync_delay_ms?: number;
   image_concurrency?: number;
   image_mirror?: string;
+  online_image_quality?: string;
+  online_preview_quality?: string;
+  online_detail_quality?: string;
+  online_concurrency?: number;
+  online_api_delay_ms?: number;
   safe_mode?: boolean;
   theme?: string;
   check_update_on_start?: boolean;
@@ -302,4 +320,125 @@ export interface ListQuery {
   favorite_id?: number;
   /** `local` = 只看本地文件（pixiv_id < 0）；缺省 = 只看 Pixiv 作品 */
   scope?: "local" | "pixiv";
+}
+
+// ── 在线模式（Pixiv App API 的精简结构）───────────────────────
+
+/** 在线作品卡片 */
+export interface OnlineIllust {
+  illust_id: number;
+  title: string;
+  url_square: string;
+  url_medium: string;
+  url_large: string;
+  /** 原图，只有列表画质选 original 时才用 */
+  url_original: string;
+  width: number;
+  height: number;
+  page_count: number;
+  user_id: number;
+  user_name: string;
+  user_avatar: string | null;
+  create_date: string | null;
+  ai_type: number;
+  is_ugoira: boolean;
+  is_r18: boolean;
+  tags: string[];
+  total_view: number;
+  total_bookmarks: number;
+  is_bookmarked: boolean;
+}
+
+/** 一页在线结果；`next` 为空表示已经到底 */
+export interface OnlinePage {
+  items: OnlineIllust[];
+  next: string | null;
+}
+
+/** 在线作者 */
+export interface OnlineUser {
+  user_id: number;
+  name: string;
+  avatar: string | null;
+  comment: string | null;
+  total_illusts: number;
+  total_follows: number;
+  is_followed: boolean;
+}
+
+/** 在线作品详情：多页作品的每页 1200px 大图靠它拿 */
+export interface OnlineDetail {
+  illust_id: number;
+  title: string;
+  description: string;
+  author_id: number;
+  author_name: string;
+  author_avatar: string | null;
+  create_date: string | null;
+  page_count: number;
+  width: number | null;
+  height: number | null;
+  ai_type: number;
+  is_ugoira: boolean;
+  is_r18: boolean;
+  tags: { name: string; translated_name: string | null }[];
+  image_urls: string[];
+  /** 每页原图，详情画质选 original 时才用 */
+  original_urls: string[];
+  total_view: number;
+  total_bookmarks: number;
+}
+
+/** 当前登录的 Pixiv 账号 */
+export interface OnlineSelf {
+  user_id: number;
+  name: string | null;
+}
+
+/** 关注列表里的一位作者 */
+export interface OnlineUserBrief {
+  user_id: number;
+  name: string;
+  avatar: string | null;
+  comment: string | null;
+  is_followed: boolean;
+}
+
+export interface OnlineUserPage {
+  items: OnlineUserBrief[];
+  next: string | null;
+}
+
+/** 在线作品下载进本地库的结果 */
+export interface OnlineDownloadReport {
+  pixiv_id: number;
+  pages: number;
+}
+
+/** 被屏蔽的 Pixiv 用户 */
+export interface MutedUser {
+  user_id: number;
+  name: string | null;
+}
+
+/**
+ * 屏蔽规则。标签按原名/译名匹配，用户按 Pixiv 用户 ID。
+ * 后端用它过滤本地库查询，前端用它过滤在线列表。
+ */
+export interface MuteRules {
+  tags: string[];
+  users: MutedUser[];
+}
+
+/** 在线图片缓存占用 */
+export interface OnlineCacheStats {
+  bytes: number;
+  files: number;
+}
+
+/** 网页登录窗口关闭后回传的结果 */
+export interface WebLoginResult {
+  ok: boolean;
+  message: string;
+  has_web_session: boolean;
 }

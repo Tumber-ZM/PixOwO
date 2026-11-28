@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
 export interface ViewerImageHandle {
@@ -16,6 +16,13 @@ interface ViewerImageProps {
   onNextArtwork: () => void;
   canPrevArtwork: boolean;
   canNextArtwork: boolean;
+  /** 图片还在取（在线模式要先后端落盘）：显示载入态，而不是「无图片」 */
+  loading?: boolean;
+  /** 浏览器实际解码失败时通知外层，用于清缓存并显示重试入口 */
+  onError?: () => void;
+  /** 图片已确认失败：显示重试按钮而不是「无图片」 */
+  error?: boolean;
+  onRetry?: () => void;
   ref?: Ref<ViewerImageHandle>;
 }
 
@@ -70,6 +77,10 @@ export function ViewerImage({
   onNextArtwork,
   canPrevArtwork,
   canNextArtwork,
+  loading = false,
+  onError,
+  error = false,
+  onRetry,
   ref,
 }: ViewerImageProps) {
   const [scale, setScale] = useState(1);
@@ -211,6 +222,7 @@ export function ViewerImage({
           src={src}
           alt=""
           draggable={false}
+          onError={onError}
           onLoad={() => {
             metricsRef.current = measure();
           }}
@@ -224,6 +236,12 @@ export function ViewerImage({
             cursor: scale === 1 ? "default" : "grab",
           }}
         />
+      ) : error ? (
+        <button type="button" className="btn" onClick={onRetry}>
+          图片加载失败，重试
+        </button>
+      ) : loading ? (
+        <Loader2 size={20} className="animate-spin" style={{ color: "var(--viewer-text-2)" }} />
       ) : (
         <p className="text-body" style={{ color: "var(--viewer-text-2)" }}>
           无图片

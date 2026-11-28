@@ -15,20 +15,73 @@ use crate::error::{AppError, AppResult};
 
 const OAUTH_URL: &str = "https://oauth.secure.pixiv.net/auth/token";
 const API_BASE: &str = "https://app-api.pixiv.net";
+/// Pixiv App API 的 PKCE 登录回调；网页登录窗口拦截这个地址拿 code。
+pub const AUTH_CALLBACK_URL: &str = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback";
 /// 与 pixivpy 3.7.5 一致的 App OAuth client。
 /// 少写 `DbtuzpyT` 后缀会直接 918「不正なOAuthクライアントです」。
 const CLIENT_ID: &str = "MOBrBDS8blbauoSck0ZfDbtuzpyT";
 const CLIENT_SECRET: &str = "lsACyCD94FhDUtGTXi3QzcFE2uU1hqtDaKeqrdwj";
 /// Pixiv 用它对客户端时间戳做签名校验
 const HASH_SECRET: &str = "28c1fdd170a5204386cb1313c7077b34f83e4aaf4aa829ce78c231e05b0bae2c";
-const USER_AGENT: &str = "PixivIOSApp/7.13.3 (iOS 14.6; iPhone13,2)";
+/// 官方 Android 客户端指纹。`filter=for_android` 必须配 Android UA，
+/// 混用 iOS UA 和 Android 过滤策略会被当成异常客户端。
+const USER_AGENT: &str = "PixivAndroidApp/5.0.166 (Android 13; Pixel 7)";
+const APP_OS: &str = "Android";
+const APP_OS_VERSION: &str = "Android 13";
+const APP_VERSION: &str = "5.0.166";
+/// 网页 ajax（discovery）用浏览器 UA，和 App UA 混用会被网页侧拦
+const WEB_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// 图片重试上限：指数退避 + jitter，4 次足够覆盖瞬时抖动
 const MAX_IMAGE_ATTEMPTS: usize = 4;
+/// JSON 接口重试上限（含首次）：瞬时抖动和 5xx 各给两次机会。
+/// 再往上加只会让「真被墙」时的等待变得不可接受。
+const MAX_API_ATTEMPTS: usize = 3;
+/// 启动时换票可能比网络/代理就绪更早，单独给 OAuth 多一次重试机会。
+const MAX_AUTH_ATTEMPTS: usize = 4;
 /// 单张图片的读取超时（原图可达 20MB，比 JSON 接口宽松）
 const IMAGE_TIMEOUT: Duration = Duration::from_secs(120);
+/// 在线列表图片的并发。
+///
+/// 实测代理带宽只有 ~90 KB/s 时，8 路比 2 路更慢（多出来的 TLS 握手把带宽吃掉了），
+/// 4 路是兼顾「宽带下够快」与「窄带下不排队」的折中值。
+const ONLINE_IMAGE_CONCURRENCY: usize = 4;
 /// access_token 名义有效期 1 小时，提前 5 分钟换新
 const TOKEN_MARGIN: u64 = 300;
+/// 在线接口缓存条数上限。列表页数据不宝贵，超了直接清空重来。
+const API_CACHE_LIMIT: usize = 80;
+
+struct CachedBody {
+    body: Value,
+    until: Instant,
+}
+
+/// 按端点给缓存 TTL：列表类短、详情类长。
+/// 推荐/关注变化快，给 2 分钟；搜索/排行 5 分钟；详情 10 分钟。
+fn cache_ttl(url: &str) -> Duration {
+    if url.contains("/v1/illust/detail") {
+        Duration::from_secs(600)
+    } else if url.contains("/v1/user/follow/detail") {
+        // 关注状态会变：只缓存半分钟，关注/取关后还有显式失效
+        Duration::from_secs(30)
+    } else if url.contains("/v1/user/detail") {
+        // 关注状态会变：缓存太久会让作者页一直显示「未关注」
+        Duration::from_secs(120)
+    } else if url.contains("/v1/illust/ranking")
+        || url.contains("/v1/user/illusts")
+        || url.contains("/v1/search/illust")
+    {
+        Duration::from_secs(300)
+    } else if url.contains("/v1/illust/recommended")
+        || url.contains("/v2/illust/follow")
+        || url.contains("/v1/user/bookmarks/illust")
+    {
+        Duration::from_secs(120)
+    } else {
+        Duration::from_secs(180)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IllustTag {
@@ -88,18 +141,40 @@ struct CachedToken {
     user_name: Option<String>,
 }
 
+/// 网页 PKCE 登录换回来的凭据。
+#[derive(Debug, Clone)]
+pub struct WebLoginTokens {
+    pub refresh_token: String,
+    pub user_id: Option<i64>,
+    pub name: Option<String>,
+}
+
 pub struct PixivClient {
     http: reqwest::Client,
-    refresh_token: String,
+    /// Pixiv 每次换票都可能下发新的 refresh token，必须写回设置，
+    /// 否则旧 token 被轮换掉以后整个客户端会突然全部失效。
+    refresh_token: Mutex<String>,
     mirror: Option<String>,
     token: Mutex<Option<CachedToken>>,
+    /// 换票串行化：启动时多个在线请求会同时触发换票，
+    /// 避免并发刷新互相吊销 refresh token。
+    token_refresh: tokio::sync::Mutex<()>,
     /// 最近一次换票响应的字段结构（不含值），识别账号失败时用来定位
     auth_shape: Mutex<Option<AuthShape>>,
     /// 图片下载并发上限（设置 `image_concurrency`，默认 2）
     image_permits: Arc<Semaphore>,
+    /// 在线浏览图片的并发：和下载队列分开，刷列表不该被订阅下载排队。
+    /// 数值见 `ONLINE_IMAGE_CONCURRENCY` 的说明。
+    online_permits: Arc<Semaphore>,
     /// API 节流：保存「下一次允许发起请求的时刻」，串行调用不会挤在一起
     api_gate: Mutex<Instant>,
     api_interval: Duration,
+    /// 在线浏览的 API 间隔：比同步保守，避免连续拉列表被打
+    online_interval: Duration,
+    /// 风控冷却：429 之后到此刻之前不再发任何 API 请求
+    cooldown: Mutex<Option<Instant>>,
+    /// 在线接口的短期缓存：同一列表反复切回来不必重新请求
+    api_cache: Mutex<std::collections::HashMap<String, CachedBody>>,
     /// 连续被限流的次数：0–4，用于自动放慢请求
     rate_penalty: Mutex<u32>,
 }
@@ -124,14 +199,88 @@ impl PixivClient {
         let concurrency = settings.image_concurrency.clamp(1, 8) as usize;
         Ok(Self {
             http,
-            refresh_token,
+            refresh_token: Mutex::new(refresh_token),
             mirror: settings.image_mirror.clone(),
             token: Mutex::new(None),
+            token_refresh: tokio::sync::Mutex::new(()),
             auth_shape: Mutex::new(None),
             image_permits: Arc::new(Semaphore::new(concurrency)),
+            online_permits: Arc::new(Semaphore::new(ONLINE_IMAGE_CONCURRENCY)),
             api_gate: Mutex::new(Instant::now()),
             api_interval: Duration::from_millis(settings.sync_delay_ms as u64),
+            online_interval: Duration::from_millis(settings.online_api_delay_ms as u64),
+            cooldown: Mutex::new(None),
+            api_cache: Mutex::new(std::collections::HashMap::new()),
             rate_penalty: Mutex::new(0),
+        })
+    }
+
+    /// 用 PKCE 登录回调里的 `code` 换 refresh token。
+    ///
+    /// 这条链路是 Pixiv App 的网页登录流程：WebView 打开
+    /// `https://app-api.pixiv.net/web/v1/login`，登录成功后回调带 `code`；
+    /// 这里用 code + code_verifier 换回长期 refresh token。
+    pub async fn exchange_auth_code(
+        code: &str,
+        code_verifier: &str,
+    ) -> AppResult<WebLoginTokens> {
+        let settings = settings::view()?;
+        let http = build_http(&settings.mode, settings.proxy.as_deref())?;
+        let response = stamp(http.post(OAUTH_URL))
+            .form(&[
+                ("client_id", CLIENT_ID),
+                ("client_secret", CLIENT_SECRET),
+                ("code", code),
+                ("code_verifier", code_verifier),
+                ("grant_type", "authorization_code"),
+                ("include_policy", "true"),
+                ("redirect_uri", AUTH_CALLBACK_URL),
+            ])
+            .send()
+            .await
+            .map_err(|error| AppError::internal(format!("连接 Pixiv 认证服务失败：{error}")))?;
+
+        let status = response.status();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            let reason = body
+                .pointer("/error/message")
+                .or_else(|| body.get("message"))
+                .or_else(|| body.get("error"))
+                .and_then(Value::as_str)
+                .unwrap_or("未知原因");
+            return Err(AppError::new(
+                "AUTH",
+                format!("Pixiv 网页登录换票失败（HTTP {}）：{reason}", status.as_u16()),
+            ));
+        }
+
+        let read_str = |key: &str| {
+            body.get(key)
+                .or_else(|| body.pointer(&format!("/response/{key}")))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let refresh_token = read_str("refresh_token")
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| AppError::new("AUTH", "网页登录响应里没有 refresh_token"))?;
+        let user = body.get("user").or_else(|| body.pointer("/response/user"));
+        let user_id = user
+            .and_then(|value| value.get("id"))
+            .and_then(|value| {
+                value
+                    .as_i64()
+                    .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
+            });
+        let name = user
+            .and_then(|value| value.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+
+        Ok(WebLoginTokens {
+            refresh_token,
+            user_id,
+            name,
         })
     }
 
@@ -149,28 +298,83 @@ impl PixivClient {
         }
     }
 
-    fn current_interval(&self) -> Duration {
+    fn current_interval(&self, base: Duration) -> Duration {
         let penalty = self
             .rate_penalty
             .lock()
             .map(|guard| (*guard).min(4))
             .unwrap_or(0);
-        self.api_interval * (1 + penalty)
+        base * (1 + penalty)
+    }
+
+    /// 被 429 打回后进入冷却：这期间所有 API 请求直接失败，
+    /// 不再一条条重试——越试风控越严。
+    fn note_blocked(&self, seconds: u64) {
+        if let Ok(mut guard) = self.cooldown.lock() {
+            let until = Instant::now() + Duration::from_secs(seconds);
+            *guard = Some(match *guard {
+                Some(current) if current > until => current,
+                _ => until,
+            });
+        }
+    }
+
+    fn cooldown_left(&self) -> Option<Duration> {
+        let guard = self.cooldown.lock().ok()?;
+        let until = (*guard)?;
+        let left = until.saturating_duration_since(Instant::now());
+        (left > Duration::ZERO).then_some(left)
+    }
+
+    /// 在线写操作（关注/收藏）前的冷却检查：429 后继续 POST 只会把风控拖得更久。
+    fn ensure_online_ready(&self) -> AppResult<()> {
+        if let Some(left) = self.cooldown_left() {
+            return Err(AppError::internal(format!(
+                "Pixiv 风控冷却中，请 {} 秒后再试",
+                left.as_secs().max(1)
+            )));
+        }
+        Ok(())
     }
 
     /// API 节流：先预约下一次允许时刻再睡眠，多任务共用同一个客户端时不会叠加等待。
     async fn throttle_api(&self) {
+        self.throttle_for(self.api_interval).await;
+    }
+
+    /// 在线浏览用的节流：间隔更长，和同步请求分开算。
+    async fn throttle_online(&self) {
+        self.throttle_for(self.online_interval).await;
+    }
+
+    async fn throttle_for(&self, interval: Duration) {
         let wait = {
             let Ok(mut guard) = self.api_gate.lock() else {
                 return;
             };
             let now = Instant::now();
             let wait = guard.saturating_duration_since(now);
-            *guard = now + wait + self.current_interval();
+            *guard = now + wait + self.current_interval(interval);
             wait
         };
         if wait > Duration::ZERO {
             tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// 当前 refresh token（去掉首尾空白）；空串表示没配置。
+    fn refresh_token_value(&self) -> String {
+        self.refresh_token
+            .lock()
+            .map(|guard| guard.trim().to_string())
+            .unwrap_or_default()
+    }
+
+    /// 丢掉缓存的 access_token：401 之后必须先换票再重试，
+    /// 否则拿的还是那张已经失效的票。
+    fn invalidate_token(&self) {
+        if let Ok(mut guard) = self.token.lock() {
+            *guard = None;
         }
     }
 
@@ -184,38 +388,52 @@ impl PixivClient {
             }
         }
 
-        if self.refresh_token.trim().is_empty() {
+        // 同一时刻只允许一个任务换票：启动时列表、图片、账号等请求
+        // 可能并发进入；并发 refresh 会让 Pixiv 轮换掉的旧 token 互相打架。
+        let _refresh_guard = self.token_refresh.lock().await;
+        if let Ok(guard) = self.token.lock() {
+            if let Some(cached) = guard.as_ref() {
+                if cached.expires_at > Instant::now() {
+                    return Ok(cached.access_token.clone());
+                }
+            }
+        }
+
+        let refresh_token = self.refresh_token_value();
+        if refresh_token.is_empty() {
             return Err(AppError::invalid(
                 "还没有填写 Pixiv Refresh Token（设置 → 网络）",
             ));
         }
 
-        // Pixiv 会校验 App 端签名：x-client-time + md5(time + hash_secret)
-        let client_time = utc_now_iso();
-        let client_hash = {
-            let mut hasher = Md5::new();
-            hasher.update(format!("{client_time}{HASH_SECRET}"));
-            format!("{:x}", hasher.finalize())
+        // Pixiv 会校验 App 端签名：x-client-time + md5(time + hash_secret)，
+        // 连同 App-OS / App-Version 一并在 stamp() 里补齐。
+        // 启动时系统代理/网络可能还没就绪，瞬时错误多给几次退避重试。
+        let mut attempt = 0usize;
+        let response = loop {
+            match stamp(self.http.post(OAUTH_URL))
+                .form(&[
+                    ("get_secure_url", "1"),
+                    ("client_id", CLIENT_ID),
+                    ("client_secret", CLIENT_SECRET),
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", refresh_token.as_str()),
+                ])
+                .send()
+                .await
+            {
+                Ok(response) => break response,
+                Err(error) if attempt + 1 < MAX_AUTH_ATTEMPTS && is_transient(&error) => {
+                    sleep_backoff(attempt).await;
+                    attempt += 1;
+                }
+                Err(error) => {
+                    return Err(AppError::internal(format!(
+                        "连接 Pixiv 认证服务失败：{error}"
+                    )));
+                }
+            }
         };
-
-        let response = self
-            .http
-            .post(OAUTH_URL)
-            .header("App-OS", "ios")
-            .header("App-OS-Version", "14.6")
-            .header("x-client-time", &client_time)
-            .header("x-client-hash", &client_hash)
-            .header("Accept-Language", "zh-CN")
-            .form(&[
-                ("get_secure_url", "1"),
-                ("client_id", CLIENT_ID),
-                ("client_secret", CLIENT_SECRET),
-                ("grant_type", "refresh_token"),
-                ("refresh_token", self.refresh_token.trim()),
-            ])
-            .send()
-            .await
-            .map_err(|error| AppError::internal(format!("连接 Pixiv 认证服务失败：{error}")))?;
 
         let status = response.status();
         let body: Value = response.json().await.unwrap_or(Value::Null);
@@ -257,6 +475,25 @@ impl PixivClient {
             .map(str::to_string);
         if let Ok(mut guard) = self.auth_shape.lock() {
             *guard = Some(shape);
+        }
+
+        // Pixiv 换票会下发新的 refresh token，旧的那张随时可能被吊销。
+        // 写回设置并更新内存，否则客户端跑一阵子就会整个失效。
+        // 返回 false 说明用户刚在设置里换了新 token，以文件为准，不覆盖。
+        if let Some(rotated) = body
+            .pointer("/response/refresh_token")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+        {
+            if rotated != refresh_token
+                && settings::replace_refresh_token(&refresh_token, &rotated).unwrap_or(false)
+            {
+                if let Ok(mut guard) = self.refresh_token.lock() {
+                    *guard = rotated;
+                }
+            }
         }
 
         if let Ok(mut guard) = self.token.lock() {
@@ -301,12 +538,9 @@ impl PixivClient {
         self.throttle_api().await;
         let token = self.access_token().await?;
 
-        let response = self
-            .http
-            .get(format!("{API_BASE}/v1/illust/detail"))
+        let response = stamp(self.http.get(format!("{API_BASE}/v1/illust/detail")))
             .query(&[("illust_id", pixiv_id)])
             .bearer_auth(token)
-            .header("Referer", "https://app-api.pixiv.net/")
             .send()
             .await
             .map_err(|error| AppError::internal(format!("请求作品详情失败：{error}")))?;
@@ -363,12 +597,7 @@ impl PixivClient {
         let url = next_url
             .map(str::to_string)
             .unwrap_or_else(|| format!("{API_BASE}/v1/user/bookmarks/illust"));
-        let mut request = self
-            .http
-            .get(&url)
-            .header("Referer", "https://app-api.pixiv.net/")
-            .header("Accept-Language", "zh-CN")
-            .bearer_auth(token);
+        let mut request = stamp(self.http.get(&url)).bearer_auth(token);
         if next_url.is_none() {
             request = request.query(&[
                 ("user_id", user_id.to_string()),
@@ -462,6 +691,20 @@ impl PixivClient {
             .acquire()
             .await
             .map_err(|_| AppError::internal("下载并发控制已关闭"))?;
+        self.fetch_image_inner(url).await
+    }
+
+    /// 在线浏览图片：用独立的高并发额度，不和下载队列抢名额。
+    pub async fn fetch_online_image(&self, url: &str) -> AppResult<Vec<u8>> {
+        let _permit = self
+            .online_permits
+            .acquire()
+            .await
+            .map_err(|_| AppError::internal("在线图片并发控制已关闭"))?;
+        self.fetch_image_inner(url).await
+    }
+
+    async fn fetch_image_inner(&self, url: &str) -> AppResult<Vec<u8>> {
         let target = apply_mirror(url, self.mirror.as_deref());
         let mut last_error = String::from("未知错误");
 
@@ -689,6 +932,12 @@ fn finish_part(part: &Path, dest: &Path, hasher: Sha256) -> AppResult<String> {
 }
 
 /// 指数退避 + 抖动。
+/// reqwest 的「瞬时」错误：超时、连接中断。解码失败与证书错误不算，
+/// 那类问题重试也不会自己好，只会把失败时间拖长。
+fn is_transient(error: &reqwest::Error) -> bool {
+    error.is_timeout() || error.is_connect() || error.is_request()
+}
+
 fn backoff_duration(attempt: usize) -> Duration {
     let base = 500u64.saturating_mul(1u64 << attempt.min(4));
     Duration::from_millis(base + jitter_ms())
@@ -739,12 +988,9 @@ impl PixivClient {
     pub async fn ugoira_metadata(&self, pixiv_id: i64) -> AppResult<UgoiraMeta> {
         self.throttle_api().await;
         let token = self.access_token().await?;
-        let response = self
-            .http
-            .get(format!("{API_BASE}/v1/ugoira/metadata"))
+        let response = stamp(self.http.get(format!("{API_BASE}/v1/ugoira/metadata")))
             .query(&[("illust_id", pixiv_id.to_string())])
             .bearer_auth(token)
-            .header("Referer", "https://app-api.pixiv.net/")
             .send()
             .await
             .map_err(|error| AppError::internal(format!("请求动图信息失败：{error}")))?;
@@ -794,14 +1040,11 @@ impl PixivClient {
 
     /// `/v1/user/detail` 的响应体。头像、昵称都从这里取。
     async fn user_detail_body(&self, user_id: i64) -> AppResult<Value> {
-        self.throttle_api().await;
+        self.throttle_online().await;
         let token = self.access_token().await?;
-        let response = self
-            .http
-            .get(format!("{API_BASE}/v1/user/detail"))
+        let response = stamp(self.http.get(format!("{API_BASE}/v1/user/detail")))
             .query(&[("user_id", user_id.to_string())])
             .bearer_auth(token)
-            .header("Referer", "https://app-api.pixiv.net/")
             .send()
             .await
             .map_err(|error| AppError::internal(format!("请求作者信息失败：{error}")))?;
@@ -877,6 +1120,30 @@ fn auth_shape_of(body: &Value) -> AuthShape {
 }
 
 /// 图片镜像：只替换 Pixiv 官方图片主机，保留路径与查询串。
+/// 官方客户端的请求指纹：(x-client-time, x-client-hash)。
+///
+/// Pixiv 用 `md5(time + salt)` 校验客户端时间。OAuth 不带直接失败，
+/// App API 不带也能通，但风控评分会明显更高。
+fn client_stamp() -> (String, String) {
+    let time = utc_now_iso();
+    let mut hasher = Md5::new();
+    hasher.update(format!("{time}{HASH_SECRET}"));
+    (time, format!("{:x}", hasher.finalize()))
+}
+
+/// 给请求盖上 App 头。API 与 OAuth 共用同一套指纹，
+/// 避免「UA 是 Android、头是 iOS」或「只有换票带头」这种半截伪装。
+fn stamp(request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    let (time, hash) = client_stamp();
+    request
+        .header("X-Client-Time", time)
+        .header("X-Client-Hash", hash)
+        .header("App-OS", APP_OS)
+        .header("App-OS-Version", APP_OS_VERSION)
+        .header("App-Version", APP_VERSION)
+        .header("Accept-Language", "zh-CN")
+}
+
 fn apply_mirror(url: &str, mirror: Option<&str>) -> String {
     let Some(mirror) = mirror.map(str::trim).filter(|value| !value.is_empty()) else {
         return url.to_string();
@@ -1250,4 +1517,944 @@ mod tests {
         let value: Value = serde_json::from_str(r#"{"id": 8, "title": "正常"}"#).unwrap();
         assert!(parse_illust(&value).visible);
     }
+
+    #[test]
+    fn parses_following_user_previews() {
+        // `/v1/user/following` 的真实字段是 user_previews，不是 users
+        let value: Value = serde_json::from_str(
+            r#"{
+                "user_previews": [{
+                    "user": {
+                        "id": 123,
+                        "name": "作者",
+                        "comment": "hi",
+                        "is_followed": true,
+                        "profile_image_urls": { "medium": "https://i.pximg.net/a.png" }
+                    },
+                    "illusts": [],
+                    "novels": []
+                }],
+                "next_url": "https://app-api.pixiv.net/v1/user/following?user_id=1&restrict=public&offset=30"
+            }"#,
+        )
+        .unwrap();
+        let users = value
+            .get("user_previews")
+            .and_then(Value::as_array)
+            .unwrap();
+        let parsed: Vec<_> = users.iter().filter_map(parse_following_user).collect();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].user_id, 123);
+        assert_eq!(parsed[0].name, "作者");
+        assert!(parsed[0].is_followed);
+    }
+}
+
+// ── 在线浏览 ──────────────────────────────────────────────────
+//
+// 本地模式之外的第二套界面用这套结构：只保留卡片与详情要显示的字段，
+// 图片地址按 Pixiv 给的三档尺寸分开存，前端按场景挑一档，不用自己拼 URL。
+
+/// 在线作品卡片
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineIllust {
+    pub illust_id: i64,
+    pub title: String,
+    /// 方形小图
+    pub url_square: String,
+    /// 540px 宽，卡片主图
+    pub url_medium: String,
+    /// 1200px 宽，详情大图
+    pub url_large: String,
+    /// 原图。只有把列表画质设为 original 时才用，剩下的场景都太费流量
+    pub url_original: String,
+    pub width: i64,
+    pub height: i64,
+    pub page_count: i64,
+    pub user_id: i64,
+    pub user_name: String,
+    pub user_avatar: Option<String>,
+    pub create_date: Option<String>,
+    pub ai_type: i64,
+    pub is_ugoira: bool,
+    pub is_r18: bool,
+    pub tags: Vec<String>,
+    pub total_view: i64,
+    pub total_bookmarks: i64,
+    pub is_bookmarked: bool,
+}
+
+/// 一页在线结果：`next` 是 Pixiv 的 `next_url`，为空表示已经到底。
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlinePage {
+    pub items: Vec<OnlineIllust>,
+    pub next: Option<String>,
+}
+
+/// 关注列表里的一行（`/v1/user/following`）
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineUserBrief {
+    pub user_id: i64,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub comment: Option<String>,
+    pub is_followed: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineUserPage {
+    pub items: Vec<OnlineUserBrief>,
+    pub next: Option<String>,
+}
+
+/// 在线作者（用户详情）
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineUser {
+    pub user_id: i64,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub comment: Option<String>,
+    pub total_illusts: i64,
+    pub total_follows: i64,
+    pub is_followed: bool,
+}
+
+/// 在线查看器用的详情。
+///
+/// 图片刻意取 1200px 大图（`image_urls.large`），不走下载用的原图：
+/// 原图动辄十几 MB，翻页和图片缓存都扛不住，而查看器不需要那点像素。
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineDetail {
+    pub illust_id: i64,
+    pub title: String,
+    pub description: String,
+    pub author_id: i64,
+    pub author_name: String,
+    pub author_avatar: Option<String>,
+    pub create_date: Option<String>,
+    pub page_count: i64,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    pub ai_type: i64,
+    pub is_ugoira: bool,
+    pub is_r18: bool,
+    pub tags: Vec<IllustTag>,
+    /// 每页 1200px 图；缺 large 时退回原图
+    pub image_urls: Vec<String>,
+    /// 每页原图。详情画质设为 original 时才用
+    pub original_urls: Vec<String>,
+    pub total_view: i64,
+    pub total_bookmarks: i64,
+}
+
+impl PixivClient {
+    /// 带 token 的 GET：节流、鉴权、重试、错误码归一都在这里。
+    ///
+    /// 重试分三类：
+    /// - 连接/超时（偶发断流）：退避后重试；
+    /// - 5xx：服务端瞬时故障，退避后重试；
+    /// - 401：票失效，换票后重试一次（不占网络重试次数）；
+    /// 429 的等待时间以服务端 `Retry-After` 为准，最多压到 20 秒，
+    /// 免得一条限流响应把整个在线界面卡死。
+    /// 在线浏览用的 GET：间隔更长，命中风控冷却时直接失败；带短期缓存。
+    async fn api_get_online(&self, url: &str) -> AppResult<Value> {
+        if let Some(hit) = self.cache_get(url) {
+            return Ok(hit);
+        }
+        let value = self.api_get_with(url, self.online_interval).await?;
+        self.cache_put(url, &value);
+        Ok(value)
+    }
+
+    fn cache_get(&self, url: &str) -> Option<Value> {
+        let now = Instant::now();
+        let mut guard = self.api_cache.lock().ok()?;
+        if let Some(entry) = guard.get(url) {
+            if entry.until > now {
+                return Some(entry.body.clone());
+            }
+        }
+        guard.remove(url);
+        None
+    }
+
+    fn cache_put(&self, url: &str, body: &Value) {
+        let Ok(mut guard) = self.api_cache.lock() else {
+            return;
+        };
+        let now = Instant::now();
+        guard.retain(|_, entry| entry.until > now);
+        if guard.len() >= API_CACHE_LIMIT {
+            guard.clear();
+        }
+        guard.insert(
+            url.to_string(),
+            CachedBody {
+                body: body.clone(),
+                until: now + cache_ttl(url),
+            },
+        );
+    }
+
+    async fn api_get_with(&self, url: &str, interval: Duration) -> AppResult<Value> {
+        // 冷却期内不发请求：429 之后继续硬试只会把风控拖得更久
+        if let Some(left) = self.cooldown_left() {
+            return Err(AppError::internal(format!(
+                "Pixiv 风控冷却中，请 {} 秒后再试",
+                left.as_secs().max(1)
+            )));
+        }
+
+        let mut attempt = 0usize;
+        let mut auth_retried = false;
+        loop {
+            self.throttle_for(interval).await;
+            let token = self.access_token().await?;
+            let response = match stamp(self.http.get(url))
+                .bearer_auth(token)
+                .header("Referer", "https://app-api.pixiv.net/")
+                .timeout(REQUEST_TIMEOUT)
+                .send()
+                .await
+            {
+                Ok(response) => response,
+                Err(error) => {
+                    if attempt + 1 < MAX_API_ATTEMPTS && is_transient(&error) {
+                        sleep_backoff(attempt).await;
+                        attempt += 1;
+                        continue;
+                    }
+                    return Err(AppError::internal(format!("请求 Pixiv 失败：{error}")));
+                }
+            };
+
+            let status = response.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED && !auth_retried {
+                auth_retried = true;
+                self.invalidate_token();
+                continue;
+            }
+            // 429 不重试，直接进全局冷却：用户看到一条明确的提示，
+            // 比在后台把重试次数打满、让风控持续累积要好。
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                self.note_rate_limited();
+                self.note_blocked(60);
+                return Err(AppError::internal(
+                    "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
+                ));
+            }
+            if status.is_server_error() && attempt + 1 < MAX_API_ATTEMPTS {
+                sleep_backoff(attempt).await;
+                attempt += 1;
+                continue;
+            }
+            return self.read_api_json(response).await;
+        }
+    }
+
+    /// 把响应统一翻译成 JSON 或带 code 的错误。
+    async fn read_api_json(&self, response: reqwest::Response) -> AppResult<Value> {
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(AppError::new(
+                "AUTH",
+                "Pixiv 登录已失效，请在设置里更新 Refresh Token",
+            ));
+        }
+        // 403 不等于 token 失效：Pixiv 也会用它拦风控、地区限制和异常出口 IP，
+        // 混成「请更新 token」只会让人白折腾一轮。
+        if status == reqwest::StatusCode::FORBIDDEN {
+            return Err(AppError::internal(
+                "Pixiv 拒绝访问（HTTP 403）：可能被风控或出口被拦，换条线路再试",
+            ));
+        }
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(AppError::not_found("Pixiv 上没有找到这个资源"));
+        }
+        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            self.note_rate_limited();
+            return Err(AppError::internal("Pixiv 接口限流（HTTP 429），稍后再试"));
+        }
+        if !status.is_success() {
+            return Err(AppError::internal(format!(
+                "Pixiv 返回 HTTP {}",
+                status.as_u16()
+            )));
+        }
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|error| AppError::internal(format!("Pixiv 响应无法解析：{error}")))?;
+        if let Some(message) = body.pointer("/error/message").and_then(Value::as_str) {
+            return Err(AppError::internal(format!("Pixiv 返回错误：{message}")));
+        }
+        self.note_success();
+        Ok(body)
+    }
+
+    /// 拉一页在线列表。`url` 由调用方拼好（含 `filter=for_android`），
+    /// 翻页时直接传上一页的 `next_url`。
+    pub async fn online_feed(&self, url: &str) -> AppResult<OnlinePage> {
+        let value = self.api_get_online(url).await?;
+        Ok(parse_online_page(&value))
+    }
+
+    /// 网页版 discovery（`/ajax/discovery/artworks`）。
+    ///
+    /// 网页 ajax 只认 PHPSESSID，不认 App OAuth token；没配置会话时
+    /// 明确报错，而不是返回空列表让人以为「没有内容」。
+    pub async fn discovery(&self, mode: &str, next: Option<&str>) -> AppResult<OnlinePage> {
+        let session = settings::web_session()?.ok_or_else(|| {
+            AppError::invalid("R18 发现需要网页会话：设置 → 在线 → 网页会话（PHPSESSID）")
+        })?;
+        let mode = match mode {
+            "all" | "safe" => mode,
+            _ => "r18",
+        };
+        let url = match next {
+            Some(next) if next.starts_with("https://www.pixiv.net/") => next.to_string(),
+            _ => format!(
+                "https://www.pixiv.net/ajax/discovery/artworks?mode={mode}&limit=60&lang=zh"
+            ),
+        };
+
+        let response = self
+            .http
+            .get(&url)
+            .header("User-Agent", WEB_USER_AGENT)
+            .header("Referer", "https://www.pixiv.net/")
+            .header("Accept", "application/json")
+            .header("Cookie", format!("PHPSESSID={}", session.trim()))
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| AppError::internal(format!("请求 Pixiv 发现失败：{error}")))?;
+
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(AppError::new(
+                "AUTH",
+                "网页会话已失效，请在设置 → 在线 里更新 PHPSESSID",
+            ));
+        }
+        if !status.is_success() {
+            return Err(AppError::internal(format!(
+                "Pixiv 发现接口返回 HTTP {}",
+                status.as_u16()
+            )));
+        }
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|error| AppError::internal(format!("Pixiv 发现响应无法解析：{error}")))?;
+        if body.get("error").and_then(Value::as_bool).unwrap_or(false) {
+            let message = body
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("未知错误");
+            return Err(AppError::internal(format!("Pixiv 发现返回错误：{message}")));
+        }
+        Ok(parse_discovery(body.get("body").unwrap_or(&Value::Null)))
+    }
+
+    /// 收藏 / 取消收藏（公开收藏）。
+    pub async fn set_bookmark(&self, illust_id: i64, bookmarked: bool) -> AppResult<()> {
+        // Pixiv 的收藏接口不是同一版本：新增走 v2，删除只有 v1。
+        // 之前统一拼成 `/v2/illust/bookmark/delete`，取消收藏必然 404。
+        let url = if bookmarked {
+            format!("{API_BASE}/v2/illust/bookmark/add")
+        } else {
+            format!("{API_BASE}/v1/illust/bookmark/delete")
+        };
+        let mut form = vec![("illust_id", illust_id.to_string())];
+        if bookmarked {
+            form.push(("restrict", "public".to_string()));
+        }
+        let mut auth_retried = false;
+        loop {
+            self.ensure_online_ready()?;
+            self.throttle_online().await;
+            let token = self.access_token().await?;
+            let response = stamp(self.http.post(&url))
+                .bearer_auth(token)
+                .form(&form)
+                .timeout(REQUEST_TIMEOUT)
+                .send()
+                .await
+                .map_err(|error| AppError::internal(format!("收藏请求失败：{error}")))?;
+
+            let status = response.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED && !auth_retried {
+                auth_retried = true;
+                self.invalidate_token();
+                continue;
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(AppError::new(
+                    "AUTH",
+                    "Pixiv 登录已失效，请在设置里更新 Refresh Token",
+                ));
+            }
+            if status == reqwest::StatusCode::FORBIDDEN {
+                return Err(AppError::internal(
+                    "Pixiv 拒绝收藏操作（HTTP 403）：可能被风控，稍后再试",
+                ));
+            }
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                self.note_rate_limited();
+                self.note_blocked(60);
+                return Err(AppError::internal(
+                    "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
+                ));
+            }
+            if !status.is_success() {
+                let body: Value = response.json().await.unwrap_or(Value::Null);
+                let message = body
+                    .pointer("/error/message")
+                    .or_else(|| body.get("message"))
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty());
+                let detail = message
+                    .map(|message| format!("：{message}"))
+                    .unwrap_or_default();
+                return Err(AppError::internal(format!(
+                    "收藏失败（HTTP {}）{detail}",
+                    status.as_u16()
+                )));
+            }
+            self.note_success();
+            self.invalidate_bookmark_cache(illust_id);
+            return Ok(());
+        }
+    }
+
+    /// 清掉某个作者的详情与关注状态缓存：关注 / 取关之后必须让下一次进作者页拿到新状态。
+    ///
+    /// 同时清掉关注列表和动态流：刚关注的人要立刻出现在「关注」页，
+    /// 他的新作也该出现在「动态」里。
+    fn invalidate_user_detail(&self, user_id: i64) {
+        let detail = format!("{API_BASE}/v1/user/detail?user_id={user_id}&filter=for_android");
+        let follow = format!("{API_BASE}/v1/user/follow/detail?user_id={user_id}");
+        if let Ok(mut guard) = self.api_cache.lock() {
+            guard.remove(&detail);
+            guard.remove(&follow);
+            guard.retain(|key, _| {
+                !key.contains("/v1/user/following") && !key.contains("/v2/illust/follow")
+            });
+        }
+    }
+
+    /// 收藏状态改变后清掉详情与收藏列表缓存，避免下次进页面还是旧状态。
+    fn invalidate_bookmark_cache(&self, illust_id: i64) {
+        let detail = format!("{API_BASE}/v1/illust/detail?illust_id={illust_id}");
+        if let Ok(mut guard) = self.api_cache.lock() {
+            guard.remove(&detail);
+            guard.retain(|key, _| !key.contains("/v1/user/bookmarks/illust"));
+        }
+    }
+
+    /// `/v1/user/follow/detail`：比 `user_detail.is_followed` 更权威的关注状态。
+    async fn user_follow_state(&self, user_id: i64) -> Option<bool> {
+        let url = format!("{API_BASE}/v1/user/follow/detail?user_id={user_id}");
+        let value = self.api_get_online(&url).await.ok()?;
+        value
+            .pointer("/follow_detail/is_followed")
+            .and_then(Value::as_bool)
+    }
+
+    /// 关注 / 取消关注作者（公开关注）。
+    pub async fn set_follow(&self, user_id: i64, follow: bool) -> AppResult<()> {
+        let action = if follow { "add" } else { "delete" };
+        // Pixiv 的取消关注只接受 user_id；带 restrict 会被当成非法参数。
+        let mut form = vec![("user_id", user_id.to_string())];
+        if follow {
+            form.push(("restrict", "public".to_string()));
+        }
+        let mut auth_retried = false;
+        loop {
+            self.ensure_online_ready()?;
+            self.throttle_online().await;
+            let token = self.access_token().await?;
+            let response = stamp(
+                self.http
+                    .post(format!("{API_BASE}/v1/user/follow/{action}")),
+            )
+            .bearer_auth(token)
+            .form(&form)
+            .timeout(REQUEST_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| AppError::internal(format!("关注请求失败：{error}")))?;
+
+            let status = response.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED && !auth_retried {
+                auth_retried = true;
+                self.invalidate_token();
+                continue;
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(AppError::new(
+                    "AUTH",
+                    "Pixiv 登录已失效，请在设置里更新 Refresh Token",
+                ));
+            }
+            if status == reqwest::StatusCode::FORBIDDEN {
+                return Err(AppError::internal(
+                    "Pixiv 拒绝关注操作（HTTP 403）：可能被风控，稍后再试",
+                ));
+            }
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                self.note_rate_limited();
+                self.note_blocked(60);
+                return Err(AppError::internal(
+                    "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
+                ));
+            }
+            if !status.is_success() {
+                // 把服务端错误文字带出来，避免只看到 400/403 无从排查
+                let body: Value = response.json().await.unwrap_or(Value::Null);
+                let message = body
+                    .pointer("/error/message")
+                    .or_else(|| body.get("message"))
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty());
+                let detail = message
+                    .map(|message| format!("：{message}"))
+                    .unwrap_or_default();
+                return Err(AppError::internal(format!(
+                    "关注失败（HTTP {}）{detail}",
+                    status.as_u16()
+                )));
+            }
+            // Pixiv 有时用 HTTP 200 带 error 体返回业务失败，必须看一眼
+            let body: Value = response.json().await.unwrap_or(Value::Null);
+            if let Some(message) = body
+                .pointer("/error/message")
+                .or_else(|| body.get("message"))
+                .and_then(Value::as_str)
+                .filter(|message| !message.is_empty())
+            {
+                return Err(AppError::internal(format!("关注失败：{message}")));
+            }
+            self.note_success();
+            self.invalidate_user_detail(user_id);
+            return Ok(());
+        }
+    }
+
+    /// `/v1/user/following`：当前账号关注的作者列表。
+    ///
+    /// `restrict=private` 是「私密关注」，只有自己能读。
+    pub async fn user_following(
+        &self,
+        user_id: i64,
+        restrict: &str,
+        next_url: Option<&str>,
+    ) -> AppResult<OnlineUserPage> {
+        let url = next_url.map(str::to_string).unwrap_or_else(|| {
+            format!(
+                "{API_BASE}/v1/user/following?user_id={user_id}&restrict={restrict}&filter=for_android"
+            )
+        });
+        let value = self.api_get_online(&url).await?;
+        // `/v1/user/following` 的响应字段是 `user_previews`（每项含 user / illusts），
+        // 不是 `users`。两者都兼容，避免 Pixiv 改版或旧缓存响应差异。
+        let items = value
+            .get("user_previews")
+            .or_else(|| value.get("users"))
+            .and_then(Value::as_array)
+            .map(|list| list.iter().filter_map(parse_following_user).collect())
+            .unwrap_or_default();
+        let next = value
+            .get("next_url")
+            .and_then(Value::as_str)
+            .filter(|url| !url.is_empty())
+            .map(str::to_string);
+        Ok(OnlineUserPage { items, next })
+    }
+
+    /// 用户详情：名字、头像、简介、作品/关注数、是否已关注。
+    pub async fn user_detail(&self, user_id: i64) -> AppResult<OnlineUser> {
+        let url = format!("{API_BASE}/v1/user/detail?user_id={user_id}&filter=for_android");
+        let value = self.api_get_online(&url).await?;
+        let user = value
+            .get("user")
+            .ok_or_else(|| AppError::not_found("找不到这个用户"))?;
+        Ok(OnlineUser {
+            user_id,
+            name: user
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            // 头像字段偶有缺失：按 170 → medium → 16 依次回退，
+            // 不要让一个空字段把整个头像位置变成空白
+            avatar: user
+                .get("profile_image_urls")
+                .and_then(pick_avatar_url)
+                .map(str::to_string),
+            comment: user
+                .get("comment")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            total_illusts: value
+                .pointer("/profile/total_illusts")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            total_follows: value
+                .pointer("/profile/total_follow_users")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            is_followed: match self.user_follow_state(user_id).await {
+                Some(state) => state,
+                None => user
+                    .get("is_followed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            },
+        })
+    }
+
+    /// 作品详情：查看器要的多页大图、描述、标签。
+    pub async fn online_detail(&self, illust_id: i64) -> AppResult<OnlineDetail> {
+        let url = format!("{API_BASE}/v1/illust/detail?illust_id={illust_id}");
+        let value = self.api_get_online(&url).await?;
+        let illust = value
+            .get("illust")
+            .ok_or_else(|| AppError::not_found("作品不存在或已删除"))?;
+
+        // 多页取每页的 1200px 图；单页取顶层 large
+        let pages = illust.get("meta_pages").and_then(Value::as_array);
+        let image_urls = match pages {
+            Some(items) if !items.is_empty() => items
+                .iter()
+                .filter_map(|item| {
+                    item.pointer("/image_urls/large")
+                        .or_else(|| item.pointer("/image_urls/original"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .collect(),
+            _ => illust
+                .pointer("/image_urls/large")
+                .or_else(|| illust.pointer("/meta_single_page/original_image_url"))
+                .and_then(Value::as_str)
+                .map(|url| vec![url.to_string()])
+                .unwrap_or_default(),
+        };
+
+        // 原图按需：单页取 meta_single_page，多页取每页 image_urls.original
+        let original_urls = match pages {
+            Some(items) if !items.is_empty() => items
+                .iter()
+                .filter_map(|item| {
+                    item.pointer("/image_urls/original")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .collect(),
+            _ => illust
+                .pointer("/meta_single_page/original_image_url")
+                .or_else(|| illust.pointer("/image_urls/original"))
+                .and_then(Value::as_str)
+                .map(|url| vec![url.to_string()])
+                .unwrap_or_default(),
+        };
+
+        let tags = illust
+            .get("tags")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let name = item.get("name").and_then(Value::as_str)?.to_string();
+                        let translated_name = item
+                            .get("translated_name")
+                            .and_then(Value::as_str)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_string);
+                        Some(IllustTag {
+                            name,
+                            translated_name,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(OnlineDetail {
+            illust_id: illust
+                .get("id")
+                .and_then(Value::as_i64)
+                .unwrap_or(illust_id),
+            title: illust
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            description: illust
+                .get("caption")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            author_id: illust
+                .pointer("/user/id")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+            author_name: illust
+                .pointer("/user/name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            author_avatar: illust
+                .pointer("/user/profile_image_urls")
+                .and_then(pick_avatar_url)
+                .map(str::to_string),
+            create_date: illust
+                .get("create_date")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            page_count: illust.get("page_count").and_then(Value::as_i64).unwrap_or(1),
+            width: illust.get("width").and_then(Value::as_i64),
+            height: illust.get("height").and_then(Value::as_i64),
+            ai_type: illust
+                .get("illust_ai_type")
+                .and_then(Value::as_i64)
+                .unwrap_or(1),
+            is_ugoira: illust.get("type").and_then(Value::as_str) == Some("ugoira"),
+            is_r18: illust
+                .get("x_restrict")
+                .and_then(Value::as_i64)
+                .unwrap_or(0)
+                > 0,
+            tags,
+            image_urls,
+            original_urls,
+            total_view: illust.get("total_view").and_then(Value::as_i64).unwrap_or(0),
+            total_bookmarks: illust
+                .get("total_bookmarks")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+        })
+    }
+}
+
+/// 列表响应 → 一页在线结果。缺 `illusts` 时按空页处理。
+/// `/v1/user/following` 的一项：`{ user: {...}, is_followed: true }`。
+/// 有些版本直接把 user 字段铺平，这里两种都兼容。
+fn parse_following_user(value: &Value) -> Option<OnlineUserBrief> {
+    let user = value.get("user").unwrap_or(value);
+    let user_id = user.get("id").and_then(Value::as_i64)?;
+    Some(OnlineUserBrief {
+        user_id,
+        name: user
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        avatar: user
+            .get("profile_image_urls")
+            .and_then(pick_avatar_url)
+            .map(str::to_string),
+        comment: user
+            .get("comment")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        is_followed: value
+            .get("is_followed")
+            .and_then(Value::as_bool)
+            .or_else(|| user.get("is_followed").and_then(Value::as_bool))
+            .unwrap_or(true),
+    })
+}
+
+/// 头像地址回退：优先 170px，其次 medium，最后 16px。
+fn pick_avatar_url(images: &Value) -> Option<&str> {
+    ["px_170x170", "medium", "px_16x16"]
+        .iter()
+        .find_map(|key| images.get(key).and_then(Value::as_str))
+        .filter(|url| !url.is_empty())
+}
+
+/// 网页 discovery 的响应：不同版本把作品放在 `thumbnails.illust` / `illusts` /
+/// `items` 等位置，这里都试一遍；字段也做兼容，避免 Pixiv 改一层就全空。
+fn parse_discovery(body: &Value) -> OnlinePage {
+    const POINTERS: [&str; 4] = ["/thumbnails/illust", "/illusts", "/items", "/artworks"];
+    let items = POINTERS
+        .iter()
+        .find_map(|pointer| body.pointer(pointer).and_then(Value::as_array))
+        .map(|list| list.iter().filter_map(parse_web_illust).collect())
+        .unwrap_or_default();
+    let next = ["next", "nextUrl", "next_url"]
+        .iter()
+        .find_map(|key| body.get(*key).and_then(Value::as_str))
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    OnlinePage { items, next }
+}
+
+fn parse_web_illust(value: &Value) -> Option<OnlineIllust> {
+    let id_value = value.get("id").or_else(|| value.get("illustId"))?;
+    let illust_id = id_value
+        .as_i64()
+        .or_else(|| id_value.as_str()?.parse::<i64>().ok())?;
+    let text = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let number = |key: &str| {
+        value
+            .get(key)
+            .and_then(|item| {
+                item.as_i64()
+                    .or_else(|| item.as_str()?.parse::<i64>().ok())
+            })
+            .unwrap_or(0)
+    };
+    let url = ["url", "imageUrl", "image_url"]
+        .iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+        .or_else(|| value.pointer("/urls/medium").and_then(Value::as_str))
+        .or_else(|| value.pointer("/urls/square").and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string();
+    let tags = value
+        .get("tags")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|tag| {
+                    tag.as_str().map(str::to_string).or_else(|| {
+                        tag.get("tag")
+                            .or_else(|| tag.get("name"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string)
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(OnlineIllust {
+        illust_id,
+        title: text("title"),
+        url_square: url.clone(),
+        url_medium: url.clone(),
+        url_large: url.clone(),
+        url_original: url,
+        width: number("width"),
+        height: number("height"),
+        page_count: number("pageCount").max(1),
+        user_id: number("userId"),
+        user_name: text("userName"),
+        user_avatar: ["profileImageUrl", "userImage", "profile_image_url"]
+            .iter()
+            .find_map(|key| value.get(*key).and_then(Value::as_str))
+            .filter(|url| !url.is_empty())
+            .map(str::to_string),
+        create_date: value
+            .get("createDate")
+            .or_else(|| value.get("create_date"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        ai_type: number("aiType").max(1),
+        is_ugoira: value.get("illustType").and_then(Value::as_i64) == Some(2)
+            || value.get("type").and_then(Value::as_str) == Some("ugoira"),
+        is_r18: number("xRestrict") > 0,
+        tags,
+        total_view: number("viewCount"),
+        total_bookmarks: number("bookmarkCount"),
+        is_bookmarked: value
+            .get("isBookmarked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
+}
+
+fn parse_online_page(value: &Value) -> OnlinePage {
+    let items = value
+        .get("illusts")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(parse_online_illust).collect())
+        .unwrap_or_default();
+    let next = value
+        .get("next_url")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string);
+    OnlinePage { items, next }
+}
+
+fn parse_online_illust(value: &Value) -> Option<OnlineIllust> {
+    let illust_id = value.get("id")?.as_i64()?;
+    let images = value.get("image_urls");
+    let image = |key: &str| {
+        images
+            .and_then(|urls| urls.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let user = value.get("user");
+    let tags = value
+        .get("tags")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|tag| tag.get("name").and_then(Value::as_str))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Some(OnlineIllust {
+        illust_id,
+        title: value
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        url_square: image("square_medium"),
+        url_medium: image("medium"),
+        url_large: image("large"),
+        url_original: image("original"),
+        width: value.get("width").and_then(Value::as_i64).unwrap_or(0),
+        height: value.get("height").and_then(Value::as_i64).unwrap_or(0),
+        page_count: value.get("page_count").and_then(Value::as_i64).unwrap_or(1),
+        user_id: user
+            .and_then(|data| data.get("id"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        user_name: user
+            .and_then(|data| data.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        user_avatar: user
+            .and_then(|data| data.get("profile_image_urls"))
+            .and_then(pick_avatar_url)
+            .map(str::to_string),
+        create_date: value
+            .get("create_date")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        ai_type: value
+            .get("illust_ai_type")
+            .and_then(Value::as_i64)
+            .unwrap_or(1),
+        is_ugoira: value.get("type").and_then(Value::as_str) == Some("ugoira"),
+        is_r18: value
+            .get("x_restrict")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            > 0,
+        tags,
+        total_view: value.get("total_view").and_then(Value::as_i64).unwrap_or(0),
+        total_bookmarks: value
+            .get("total_bookmarks")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        is_bookmarked: value
+            .get("is_bookmarked")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
 }

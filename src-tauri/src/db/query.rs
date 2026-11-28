@@ -81,6 +81,8 @@ pub fn build_filter(query: &ListQuery) -> Filter {
     if query.deleted_only.unwrap_or(false) {
         clauses.push("a.pixiv_status = 'deleted'".to_string());
     }
+    // 屏蔽规则只作用于在线列表（前端过滤），本地画廊照常显示全部藏品。
+    // 本地是「自己的硬盘」，按规则隐藏只会让人以为文件丢了。
     if let Some(author_id) = query.author_id {
         clauses.push("a.author_id = ?".to_string());
         params.push(Value::Integer(author_id));

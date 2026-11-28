@@ -3,6 +3,8 @@ pub mod browse;
 pub mod download;
 pub mod favorites;
 pub mod migration;
+pub mod mute;
+pub mod online;
 pub mod scan;
 pub mod scanner;
 pub mod settings;
@@ -11,6 +13,7 @@ pub mod sync;
 pub mod task;
 pub mod thumbnails;
 pub mod update;
+pub mod web_login;
 
 use std::sync::Mutex;
 

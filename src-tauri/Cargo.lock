@@ -2898,6 +2898,7 @@ name = "pixowo"
 version = "1.0.0"
 dependencies = [
  "futures-util",
+ "getrandom 0.3.4",
  "gif 0.13.3",
  "image",
  "md-5",

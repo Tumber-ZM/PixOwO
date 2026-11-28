@@ -184,6 +184,8 @@ pub struct SubPreview {
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingsView {
     pub has_token: bool,
+    /// 是否保存了网页会话（PHPSESSID）
+    pub has_web_session: bool,
     pub image_source_dir: Option<String>,
     pub mode: String,
     pub proxy: Option<String>,
@@ -192,6 +194,16 @@ pub struct SettingsView {
     pub image_concurrency: u32,
     pub image_mirror: Option<String>,
     pub thumbnail_size: u32,
+    /// 在线浏览图片质量：`medium`（长边 540，默认）或 `large`
+    pub online_image_quality: String,
+    /// 在线列表缩略图质量：medium / large / original
+    pub online_preview_quality: String,
+    /// 在线查看器质量：large / original
+    pub online_detail_quality: String,
+    /// 在线浏览图片并发（1–8）。和下载队列的 `image_concurrency` 分开
+    pub online_concurrency: u32,
+    /// 在线 API 请求间隔（毫秒，200–2000）。比同步间隔保守，压风控
+    pub online_api_delay_ms: u32,
     pub safe_mode: bool,
     pub theme: String,
     /// 启动时自动检查更新
@@ -203,12 +215,18 @@ pub struct SettingsView {
 #[derive(Debug, Clone, Deserialize)]
 pub struct SettingsInput {
     pub refresh_token: Option<String>,
+    pub web_session: Option<String>,
     pub image_source_dir: Option<String>,
     pub mode: Option<String>,
     pub proxy: Option<String>,
     pub sync_delay_ms: Option<u32>,
     pub image_concurrency: Option<u32>,
     pub image_mirror: Option<String>,
+    pub online_image_quality: Option<String>,
+    pub online_preview_quality: Option<String>,
+    pub online_detail_quality: Option<String>,
+    pub online_concurrency: Option<u32>,
+    pub online_api_delay_ms: Option<u32>,
     pub safe_mode: Option<bool>,
     pub theme: Option<String>,
     pub check_update_on_start: Option<bool>,

@@ -1,0 +1,113 @@
+import { useEffect, useState } from "react";
+import { UserCheck, UserPlus } from "lucide-react";
+
+import { OnlineFeed } from "../../components/online/OnlineFeed";
+import { CMD, call, isAppError } from "../../lib/ipc";
+import { useOnlineImage } from "../../lib/onlineImage";
+import { openUserPage } from "../../lib/pixivWeb";
+import { useUi } from "../../stores/ui";
+import type { OnlinePage, OnlineUser } from "../../types/ipc";
+
+/** 在线作者页：头像 + 作品数 + 关注 + 作品瀑布流 */
+export function OnlineAuthorView({ userId }: { userId: number }) {
+  const [user, setUser] = useState<OnlineUser | null>(null);
+  const [userError, setUserError] = useState<string | null>(null);
+  const [followed, setFollowed] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [followError, setFollowError] = useState<string | null>(null);
+  const { src: avatar, handleImageError: handleAvatarError } = useOnlineImage(user?.avatar);
+  const openViewer = useUi((state) => state.openOnlineViewer);
+
+  useEffect(() => {
+    let cancelled = false;
+    setUser(null);
+    setUserError(null);
+    setFollowError(null);
+    call<OnlineUser>(CMD.onlineUserDetail, { userId })
+      .then((value) => {
+        if (cancelled) return;
+        setUser(value);
+        setFollowed(value.is_followed);
+        setUserError(null);
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        setUserError(isAppError(reason) ? reason.message : String(reason));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId]);
+
+  const toggleFollow = async () => {
+    if (!user || followBusy) return;
+    setFollowBusy(true);
+    try {
+      await call(CMD.onlineFollowUser, { userId: user.user_id, follow: !followed });
+      setFollowed((value) => !value);
+      setFollowError(null);
+    } catch (reason: unknown) {
+      setFollowError(isAppError(reason) ? reason.message : String(reason));
+    } finally {
+      setFollowBusy(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col">
+      <div className="flex items-center gap-4 px-6 pt-5">
+        <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-subheading text-text-2">
+          {avatar ? (
+            <img
+              src={avatar}
+              alt=""
+              className="h-full w-full object-cover"
+              onError={handleAvatarError}
+            />
+          ) : (
+            ((user?.name ?? "").trim().charAt(0) || "?").toUpperCase()
+          )}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate-1 text-subheading text-text">{user?.name ?? "…"}</p>
+          <p className="text-micro text-text-2">
+            {user
+              ? `${user.total_illusts} 作品 · ${user.total_follows} 关注`
+              : "正在读取作者信息…"}
+          </p>
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            className="btn"
+            disabled={!user || followBusy}
+            onClick={() => void toggleFollow()}
+            title={followed ? "取消关注（公开关注）" : "关注该作者（公开关注）"}
+          >
+            {followed ? <UserCheck size={14} /> : <UserPlus size={14} />}
+            {followed ? "已关注" : "关注"}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => openUserPage(userId)}
+            title="在系统浏览器打开作者主页"
+          >
+            在浏览器打开
+          </button>
+        </div>
+      </div>
+
+      {userError && <p className="mt-2 px-6 text-micro text-danger">{userError}</p>}
+      {followError && <p className="mt-2 px-6 text-micro text-danger">{followError}</p>}
+
+      <OnlineFeed
+        feedKey={`author:${userId}`}
+        load={(cursor) => call<OnlinePage>(CMD.onlineUserIllusts, { userId, cursor })}
+        onOpen={openViewer}
+        emptyTitle="这位作者还没有公开作品"
+        emptyHint="换一位作者，或者去推荐与排行榜看看。"
+      />
+    </div>
+  );
+}

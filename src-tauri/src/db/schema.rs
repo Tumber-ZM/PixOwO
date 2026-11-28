@@ -116,6 +116,21 @@ CREATE INDEX IF NOT EXISTS idx_tags_name ON tags(name);
 CREATE INDEX IF NOT EXISTS idx_download_queue_status ON download_queue(status, next_retry_at);
 CREATE INDEX IF NOT EXISTS idx_favorite_artworks_favorite ON favorite_artworks(favorite_id);
 CREATE INDEX IF NOT EXISTS idx_favorite_artworks_artwork ON favorite_artworks(artwork_id);
+
+-- 屏蔽规则：本地画廊查询与在线列表共用。
+-- 标签按原名或译名匹配；用户按 Pixiv 用户 ID（不是库内自增 id）。
+CREATE TABLE IF NOT EXISTS muted_tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS muted_users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pixiv_user_id INTEGER UNIQUE NOT NULL,
+    name TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+);
 "#;
 
 /// 旧库可能缺的列与过时的表，逐个补齐。

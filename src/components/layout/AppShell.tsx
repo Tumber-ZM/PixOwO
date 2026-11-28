@@ -7,7 +7,6 @@ import { Favorites } from "../../views/Favorites";
 import { Gallery } from "../../views/Gallery";
 import { Local } from "../../views/Local";
 import { Tags } from "../../views/Tags";
-import { SettingsPanel } from "../settings/SettingsPanel";
 import { Sidebar } from "../sidebar/Sidebar";
 import { PageTopbar, isPageSearchView } from "../topbar/PageTopbar";
 import { Topbar } from "../topbar/Topbar";
@@ -36,7 +35,6 @@ export function AppShell() {
           <View />
         </main>
       </div>
-      <SettingsPanel />
     </div>
   );
 }

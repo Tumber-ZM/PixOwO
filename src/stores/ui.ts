@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
+import type { MuteRules, MutedUser, OnlineIllust } from "../types/ipc";
+
 export type ViewKey = "gallery" | "authors" | "tags" | "favorites" | "bookmarkSubs" | "local";
 /** 顶栏被页面自己的搜索框接管的视图 */
 export type PageSearchKey = "authors" | "tags" | "favorites" | "bookmarkSubs";
@@ -9,6 +11,29 @@ export type TriState = "all" | "hide" | "only";
 export type SortKey = "first_seen" | "create_date" | "title" | "pixiv_id" | "random";
 /** 画廊布局：固定网格（1:1 裁切 + 图下信息）/ 瀑布流（原比例 + 悬停浮出标题） */
 export type Layout = "grid" | "masonry";
+
+/** 在线下载任务：只保留本次运行内的进度，不写盘 */
+export interface OnlineDownloadTask {
+  illust_id: number;
+  title: string;
+  url_square: string;
+  status: "running" | "done" | "failed";
+  message?: string;
+}
+
+/** 本地 / 在线双模式。两面的状态刻意分开，翻转回来后不串。 */
+export type AppMode = "local" | "online";
+
+/** 在线模式的侧栏入口 */
+export type OnlineViewKey =
+  | "recommended"
+  | "ranking"
+  | "following"
+  | "followingUsers"
+  | "search"
+  | "bookmarks"
+  | "mine"
+  | "downloads";
 
 export const SORT_LABELS: Record<SortKey, string> = {
   first_seen: "添加时间",
@@ -64,6 +89,79 @@ interface UiState {
   layout: Layout;
   sidebarCollapsed: boolean;
   theme: Theme;
+
+  /** 本地 / 在线双模式；在线面的一切状态与本地视图互不干扰 */
+  mode: AppMode;
+  onlineView: OnlineViewKey;
+  /** 在线搜索词：回车提交后才写进来 */
+  onlineQuery: string;
+  /** 在线查看器当前打开的作品；null = 关闭 */
+  onlineViewer: OnlineIllust | null;
+  /**
+   * 各在线分区当前已加载的列表（按 feedKey 分）。
+   * 查看器靠它做「上一个 / 下一个作品」，不额外请求接口。
+   */
+  onlineLists: Record<string, OnlineIllust[]>;
+  /** 在线收藏状态覆盖：列表与查看器共用，避免收藏后重开显示旧状态 */
+  onlineBookmarks: Record<number, boolean>;
+  /** 打开查看器时来自哪个分区，决定用哪份列表切作品 */
+  onlineSourceKey: string | null;
+  setOnlineList: (key: string, items: OnlineIllust[]) => void;
+  setOnlineBookmark: (illustId: number, bookmarked: boolean) => void;
+  setOnlineSourceKey: (key: string) => void;
+
+  /** 推荐页的两种来源：官方推荐 / 网页 R18 发现 */
+  onlineRecommendedMode: "home" | "r18";
+  setOnlineRecommendedMode: (mode: "home" | "r18") => void;
+
+  /** 动态 / 关注列表共用的公开-私密切换 */
+  onlineFollowRestrict: "public" | "private";
+  setOnlineFollowRestrict: (restrict: "public" | "private") => void;
+
+  /** 排行榜当前模式（day / week / month / day_male …） */
+  onlineRankMode: string;
+  /** 用户勾选要显示的榜单（自定义榜单，持久化） */
+  onlineRankModes: string[];
+  setOnlineRankMode: (mode: string) => void;
+  setOnlineRankModes: (modes: string[]) => void;
+
+  /** 搜索筛选项：控件在顶栏，结果页只负责显示 */
+  onlineSearchTarget: "partial" | "exact" | "title";
+  onlineSearchSort: "date_desc" | "popular_desc" | "date_asc";
+  onlineSearchBookmarkMin: string;
+  onlineSearchStart: string;
+  onlineSearchEnd: string;
+  patchOnlineSearch: (
+    patch: Partial<{
+      target: "partial" | "exact" | "title";
+      sort: "date_desc" | "popular_desc" | "date_asc";
+      bookmarkMin: string;
+      start: string;
+      end: string;
+    }>,
+  ) => void;
+
+  /** 屏蔽规则：后端持久化，这里只缓存一份给在线列表做前端过滤 */
+  muteTags: string[];
+  muteUsers: MutedUser[];
+  setMuteRules: (rules: MuteRules) => void;
+  /** 在线模式正在浏览的作者；null = 还没进作者页 */
+  onlineAuthor: { id: number; name: string } | null;
+  /** 本次运行内的在线下载进度 */
+  onlineDownloads: OnlineDownloadTask[];
+  setMode: (mode: AppMode) => void;
+  setOnlineView: (view: OnlineViewKey) => void;
+  submitOnlineQuery: (query: string) => void;
+  openOnlineViewer: (item: OnlineIllust) => void;
+  closeOnlineViewer: () => void;
+  openOnlineAuthor: (id: number, name: string) => void;
+  clearOnlineAuthor: () => void;
+  addOnlineDownload: (task: OnlineDownloadTask) => void;
+  patchOnlineDownload: (
+    illustId: number,
+    patch: Partial<Omit<OnlineDownloadTask, "illust_id">>,
+  ) => void;
+
   /** 安全模式：全局模糊所有图片，防止内容外泄 */
   safeMode: boolean;
   settingsOpen: boolean;
@@ -132,6 +230,26 @@ export const useUi = create<UiState>()(
       layout: "grid",
       sidebarCollapsed: false,
       theme: "system",
+      mode: "local",
+      onlineView: "recommended",
+      onlineQuery: "",
+      onlineViewer: null,
+      onlineLists: {},
+      onlineBookmarks: {},
+      onlineSourceKey: null,
+      muteTags: [],
+      muteUsers: [],
+      onlineRecommendedMode: "home",
+      onlineFollowRestrict: "public",
+      onlineRankMode: "day",
+      onlineRankModes: ["day", "week", "month"],
+      onlineSearchTarget: "partial",
+      onlineSearchSort: "date_desc",
+      onlineSearchBookmarkMin: "",
+      onlineSearchStart: "",
+      onlineSearchEnd: "",
+      onlineAuthor: null,
+      onlineDownloads: [],
       safeMode: false,
       settingsOpen: false,
       pendingTag: null,
@@ -155,6 +273,60 @@ export const useUi = create<UiState>()(
       nestedView: false,
 
       setView: (view) => set({ view }),
+      setMode: (mode) => set({ mode }),
+      setOnlineView: (onlineView) => set({ onlineView }),
+      // 在线搜索：提交即落到搜索视图，侧栏高亮跟着走
+      submitOnlineQuery: (onlineQuery) => set({ onlineQuery, onlineView: "search" }),
+      openOnlineViewer: (onlineViewer) => set({ onlineViewer }),
+      closeOnlineViewer: () => set({ onlineViewer: null }),
+      setOnlineList: (key, items) =>
+        set((state) => ({ onlineLists: { ...state.onlineLists, [key]: items } })),
+      setOnlineBookmark: (illustId, bookmarked) =>
+        set((state) => ({
+          onlineBookmarks: { ...state.onlineBookmarks, [illustId]: bookmarked },
+        })),
+      setOnlineSourceKey: (onlineSourceKey) => set({ onlineSourceKey }),
+      setMuteRules: (rules) => set({ muteTags: rules.tags, muteUsers: rules.users }),
+      setOnlineRankMode: (onlineRankMode) => set({ onlineRankMode }),
+      setOnlineFollowRestrict: (onlineFollowRestrict) => set({ onlineFollowRestrict }),
+      setOnlineRecommendedMode: (onlineRecommendedMode) => set({ onlineRecommendedMode }),
+      setOnlineRankModes: (modes) =>
+        set((state) => {
+          const next = modes.filter(Boolean);
+          if (next.length === 0) return { onlineRankModes: state.onlineRankModes };
+          return {
+            onlineRankModes: next,
+            // 当前模式被取消勾选时切到第一个，避免停在看不见的榜单上
+            onlineRankMode: next.includes(state.onlineRankMode)
+              ? state.onlineRankMode
+              : (next[0] ?? state.onlineRankMode),
+          };
+        }),
+      patchOnlineSearch: (patch) =>
+        set((state) => ({
+          onlineSearchTarget: patch.target ?? state.onlineSearchTarget,
+          onlineSearchSort: patch.sort ?? state.onlineSearchSort,
+          onlineSearchBookmarkMin: patch.bookmarkMin ?? state.onlineSearchBookmarkMin,
+          onlineSearchStart: patch.start ?? state.onlineSearchStart,
+          onlineSearchEnd: patch.end ?? state.onlineSearchEnd,
+        })),
+      // 点作者名：切到「作者页」并记住是谁
+      openOnlineAuthor: (id, name) =>
+        set({ onlineAuthor: { id, name }, onlineView: "mine", onlineViewer: null }),
+      clearOnlineAuthor: () => set({ onlineAuthor: null }),
+      addOnlineDownload: (task) =>
+        set((state) => ({
+          onlineDownloads: [
+            ...state.onlineDownloads.filter((row) => row.illust_id !== task.illust_id),
+            task,
+          ],
+        })),
+      patchOnlineDownload: (illustId, patch) =>
+        set((state) => ({
+          onlineDownloads: state.onlineDownloads.map((row) =>
+            row.illust_id === illustId ? { ...row, ...patch } : row,
+          ),
+        })),
       toggleLayout: () =>
         set((state) => ({ layout: state.layout === "grid" ? "masonry" : "grid" })),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -223,6 +395,7 @@ export const useUi = create<UiState>()(
       name: "pixiv-archive-ui",
       // 折叠状态、主题、安全模式、布局需要跨重启保持；筛选条件每次从默认值开始。
       // 排序也记住，但随机种子不记——重启后重新抽，顺序自然不同。
+      // 模式也记住：上次停在在线面就重新打开在线面。
       partialize: (state) => ({
         sidebarCollapsed: state.sidebarCollapsed,
         theme: state.theme,
@@ -230,6 +403,10 @@ export const useUi = create<UiState>()(
         layout: state.layout,
         sort: state.sort,
         order: state.order,
+        mode: state.mode,
+        onlineView: state.onlineView,
+        onlineRankMode: state.onlineRankMode,
+        onlineRankModes: state.onlineRankModes,
       }),
     },
   ),

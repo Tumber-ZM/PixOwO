@@ -392,6 +392,20 @@ a {
   height: auto;
 }
 
+/* 在线卡片图片淡入：animation 只播一次，不依赖加载状态 */
+@keyframes online-tile-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.online-tile-img {
+  animation: online-tile-fade 150ms var(--ease);
+}
+
 .wall-tile-placeholder {
   display: flex;
   align-items: center;
@@ -739,3 +753,26 @@ a {
   color: var(--color-accent);
   border-color: var(--color-accent);
 }
+
+/* ── 在线卡片底部信息条 ──────────────────────────────────
+   与本地瀑布流标题同一套规则：默认隐藏，悬停浮出，不抢图片。
+   在线卡片把标题、作者、收藏数压在同一条渐变里。 */
+.online-tile-caption {
+  position: absolute;
+  inset: auto 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 28px 10px 8px;
+  background: linear-gradient(transparent, var(--color-scrim));
+  color: var(--color-on-scrim);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease);
+}
+
+.wall-tile:hover .online-tile-caption,
+.wall-tile:focus-visible .online-tile-caption {
+  opacity: 1;
+}
+

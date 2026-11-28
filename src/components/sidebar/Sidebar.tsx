@@ -4,6 +4,7 @@ import {
   Bell,
   Bookmark,
   FolderOpen,
+  Globe,
   Heart,
   Images,
   Lock,
@@ -64,6 +65,7 @@ export function Sidebar() {
   const toggleSafeMode = useUi((s) => s.toggleSafeMode);
   const setSettingsOpen = useUi((s) => s.setSettingsOpen);
   const setScanOpen = useUi((s) => s.setScanOpen);
+  const setMode = useUi((s) => s.setMode);
   const statsEpoch = useUi((s) => s.statsEpoch);
   const scanResult = useUi((s) => s.scanResult);
 
@@ -263,6 +265,18 @@ export function Sidebar() {
               : "— 作品 · — 图 · — 作者"}
           </p>
         )}
+
+        {/* 模式切换是导航动作，放在底部操作区最上面，翻转后面向在线面 */}
+        <button
+          type="button"
+          className="nav-item"
+          style={itemStyle}
+          onClick={() => setMode("online")}
+          title="切换到在线模式：浏览 Pixiv"
+        >
+          <Globe size={16} />
+          {!collapsed && <span>在线模式</span>}
+        </button>
 
         <button
           type="button"

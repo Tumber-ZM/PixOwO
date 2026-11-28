@@ -1,0 +1,61 @@
+import { Cloud, KeyRound, type LucideIcon } from "lucide-react";
+
+import { EmptyState } from "../../components/common/EmptyState";
+import { useOnlineAuth } from "../../components/online/OnlineAuth";
+import { useUi } from "../../stores/ui";
+
+interface OnlineEmptyProps {
+  label: string;
+  icon: LucideIcon;
+  /** 搜索分区：传 undefined 表示不是搜索页；传字符串时展示当前关键词 */
+  query?: string;
+}
+
+/**
+ * 在线分区的占位空态（批次 A）。
+ *
+ * 先把账号状态、无 token 引导和搜索入口跑通；
+ * 列表数据接口在批次 B 接入，届时逐分区替换掉这个组件。
+ */
+export function OnlineEmpty({ label, icon: Icon, query }: OnlineEmptyProps) {
+  const { hasToken } = useOnlineAuth();
+  const setSettingsOpen = useUi((state) => state.setSettingsOpen);
+
+  if (hasToken === null) {
+    return <EmptyState title="正在读取账号…" icon={Cloud} />;
+  }
+
+  if (!hasToken) {
+    return (
+      <EmptyState
+        title="需要 Pixiv Refresh Token"
+        hint="在线内容用设置里保存的 token 访问 Pixiv。填好之后回到这里即可。"
+        icon={KeyRound}
+      >
+        <button type="button" className="btn mt-1" onClick={() => setSettingsOpen(true)}>
+          打开设置
+        </button>
+      </EmptyState>
+    );
+  }
+
+  if (query !== undefined) {
+    return query ? (
+      <EmptyState
+        title={`「${query}」的搜索结果尚未接入`}
+        hint="搜索接口在下一阶段接入；界面骨架与翻转动画已就位。"
+        icon={Icon}
+      />
+    ) : (
+      <EmptyState title="输入关键词开始搜索" hint="支持作品标题、标签与作者名。" icon={Icon} />
+    );
+  }
+
+  return (
+    <EmptyState
+      title={`${label}尚未接入`}
+      hint="界面骨架与翻转动画已就位，数据接口在下一阶段接入。"
+      icon={Icon}
+    />
+  );
+}

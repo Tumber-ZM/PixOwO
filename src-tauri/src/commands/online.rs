@@ -1,0 +1,666 @@
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use sha2::{Digest, Sha256};
+
+use crate::commands::{download, settings};
+use crate::db;
+use crate::error::{AppError, AppResult};
+use crate::net::pixiv::{
+    IllustData, OnlineDetail, OnlinePage, OnlineUser, OnlineUserPage, PixivClient,
+};
+use crate::platform::paths;
+
+const API_BASE: &str = "https://app-api.pixiv.net";
+const CACHE_DIR_NAME: &str = "online_cache";
+/// 在线图片缓存上限：超过就按最旧优先删到 80%，避免每张新图都扫一遍目录
+const CACHE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
+
+/// 在线模式共用一个 PixivClient：token 缓存与连接池都复用，
+/// 否则每张卡片图片都要重新换一次票。
+#[derive(Default)]
+pub struct OnlineClient {
+    api: Mutex<Option<Arc<PixivClient>>>,
+    /// 下载入库串行：SQLite 写 + 磁盘缩略图，同一时间只跑一件
+    download: tokio::sync::Mutex<()>,
+    /// 图片缓存写入计数：每 16 张才扫一次目录，别让清理变成新的热点
+    cache_writes: AtomicU64,
+}
+
+fn client(state: &OnlineClient) -> AppResult<Arc<PixivClient>> {
+    let mut guard = state
+        .api
+        .lock()
+        .map_err(|_| AppError::internal("在线客户端锁已损坏"))?;
+    if let Some(client) = guard.as_ref() {
+        return Ok(Arc::clone(client));
+    }
+    let client = Arc::new(PixivClient::from_settings()?);
+    *guard = Some(Arc::clone(&client));
+    Ok(client)
+}
+
+fn open_library() -> AppResult<rusqlite::Connection> {
+    let path = paths::db_path()?;
+    let data_dir = paths::data_dir()?;
+    std::fs::create_dir_all(&data_dir)?;
+    if !path.is_file() {
+        db::init(&path)?;
+        return db::open(&path);
+    }
+    db::open(&path)
+}
+
+/// 翻页游标只接受 Pixiv 自己的 API 地址，避免这里变成任意 URL 转发器。
+fn safe_cursor(cursor: Option<String>) -> AppResult<Option<String>> {
+    let Some(cursor) = cursor
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    else {
+        return Ok(None);
+    };
+    if !cursor.starts_with(API_BASE) {
+        return Err(AppError::invalid("翻页游标不合法"));
+    }
+    Ok(Some(cursor))
+}
+
+fn page_url(path: &str, cursor: Option<String>) -> AppResult<String> {
+    Ok(match safe_cursor(cursor)? {
+        Some(cursor) => cursor,
+        None => format!("{API_BASE}{path}"),
+    })
+}
+
+/// 查询串百分号编码：Pixiv 的搜索词常带日文与空格，
+/// 游标又是整段 URL，用 reqwest 的 query 反而不好拼。
+fn encode_query(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+// ── 列表 ──────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn online_recommended(
+    state: tauri::State<'_, OnlineClient>,
+    cursor: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    let url = page_url("/v1/illust/recommended?content_type=illust&filter=for_android", cursor)?;
+    client.online_feed(&url).await
+}
+
+/// 网页版 discovery（推荐页的 R18 发现）。需要设置里填写网页会话 PHPSESSID。
+#[tauri::command]
+pub async fn online_discovery(
+    state: tauri::State<'_, OnlineClient>,
+    mode: Option<String>,
+    cursor: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    let mode = match mode.as_deref() {
+        Some("r18") => "r18",
+        Some("safe") => "safe",
+        _ => "all",
+    };
+    // 翻页游标只接受 pixiv 网页自己的地址，避免变成任意 URL 转发器
+    let cursor = cursor.filter(|value| value.starts_with("https://www.pixiv.net/"));
+    client.discovery(mode, cursor.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn online_ranking(
+    state: tauri::State<'_, OnlineClient>,
+    mode: Option<String>,
+    cursor: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    // Pixiv 官方榜单模式；不在白名单里的一律回落到日榜，避免把用户输入拼进 URL
+    const RANK_MODES: &[&str] = &[
+        "day",
+        "day_male",
+        "day_female",
+        "week",
+        "week_original",
+        "week_rookie",
+        "month",
+        "day_r18",
+        "week_r18",
+        "week_r18g",
+    ];
+    let mode = mode
+        .as_deref()
+        .filter(|value| RANK_MODES.contains(value))
+        .unwrap_or("day");
+    let url = page_url(&format!("/v1/illust/ranking?mode={mode}&filter=for_android"), cursor)?;
+    client.online_feed(&url).await
+}
+
+/// 只接受 `YYYY-MM-DD`：日期会直接拼进查询串，不能放任意输入过去。
+fn valid_date(value: Option<String>) -> Option<String> {
+    let value = value?.trim().to_string();
+    let bytes = value.as_bytes();
+    let shape_ok = bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit());
+    shape_ok.then_some(value)
+}
+
+/// 搜索结果按收藏数过滤时，同时兼容两代 App API：
+/// 新版认 `bookmark_num_min`，旧版只认 `bookmark_num` 枚举（4=100、7=1000、8=5000）。
+/// 两个都带上，服务端会忽略不认识的参数，避免某一版里筛选静默失效。
+fn bookmark_query_params(min: i64) -> Vec<(&'static str, String)> {
+    let bucket = match min {
+        0..=100 => 4,
+        101..=1000 => 7,
+        1001..=5000 => 8,
+        _ => 8,
+    };
+    vec![
+        ("bookmark_num_min", min.to_string()),
+        ("bookmark_num", bucket.to_string()),
+    ]
+}
+
+#[tauri::command]
+pub async fn online_search(
+    state: tauri::State<'_, OnlineClient>,
+    word: String,
+    sort: Option<String>,
+    target: Option<String>,
+    start_date: Option<String>,
+    end_date: Option<String>,
+    bookmark_min: Option<i64>,
+    cursor: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    let word = word.trim();
+    if word.is_empty() {
+        return Err(AppError::invalid("搜索词不能为空"));
+    }
+    let sort = match sort.as_deref() {
+        Some("date_asc") => "date_asc",
+        Some("popular_desc") => "popular_desc",
+        _ => "date_desc",
+    };
+    // 标签精确匹配 / 标签部分匹配 / 标题与简介
+    let search_target = match target.as_deref() {
+        Some("exact") => "exact_match_for_tags",
+        Some("title") => "title_and_caption",
+        _ => "partial_match_for_tags",
+    };
+    let mut path = format!(
+        "/v1/search/illust?word={}&search_target={search_target}&sort={sort}&filter=for_android",
+        encode_query(word)
+    );
+    if let Some(date) = valid_date(start_date) {
+        path.push_str(&format!("&start_date={date}"));
+    }
+    if let Some(date) = valid_date(end_date) {
+        path.push_str(&format!("&end_date={date}"));
+    }
+    if let Some(min) = bookmark_min.filter(|value| *value > 0) {
+        for (key, value) in bookmark_query_params(min) {
+            path.push_str(&format!("&{key}={value}"));
+        }
+    }
+    let url = page_url(&path, cursor)?;
+    client.online_feed(&url).await
+}
+
+#[tauri::command]
+pub async fn online_following(
+    state: tauri::State<'_, OnlineClient>,
+    cursor: Option<String>,
+    restrict: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    // restrict=private 时只返回「私密关注」作者的新作
+    let restrict = match restrict.as_deref() {
+        Some("private") => "private",
+        _ => "public",
+    };
+    let url = page_url(
+        &format!("/v2/illust/follow?restrict={restrict}&filter=for_android"),
+        cursor,
+    )?;
+    client.online_feed(&url).await
+}
+
+#[tauri::command]
+pub async fn online_bookmarks(
+    state: tauri::State<'_, OnlineClient>,
+    cursor: Option<String>,
+    restrict: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    // 收藏列表要带自己的 user_id，顺手复用换票时记住的账号。
+    // private 只有当前 token 的账号能读，读别人会 404。
+    let (user_id, _) = client.self_user().await?;
+    let restrict = match restrict.as_deref() {
+        Some("private") => "private",
+        _ => "public",
+    };
+    let url = page_url(
+        &format!(
+            "/v1/user/bookmarks/illust?user_id={user_id}&restrict={restrict}&filter=for_android"
+        ),
+        cursor,
+    )?;
+    client.online_feed(&url).await
+}
+
+/// 当前账号关注的作者列表；私密关注只有自己可读。
+#[tauri::command]
+pub async fn online_following_users(
+    state: tauri::State<'_, OnlineClient>,
+    user_id: Option<i64>,
+    restrict: Option<String>,
+    cursor: Option<String>,
+) -> AppResult<OnlineUserPage> {
+    let client = client(&state)?;
+    let user_id = match user_id {
+        Some(id) if id > 0 => id,
+        _ => client.self_user().await?.0,
+    };
+    let restrict = match restrict.as_deref() {
+        Some("private") => "private",
+        _ => "public",
+    };
+    let cursor = safe_cursor(cursor)?;
+    client.user_following(user_id, restrict, cursor.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn online_user_illusts(
+    state: tauri::State<'_, OnlineClient>,
+    user_id: i64,
+    cursor: Option<String>,
+) -> AppResult<OnlinePage> {
+    let client = client(&state)?;
+    let url = page_url(
+        &format!("/v1/user/illusts?user_id={user_id}&type=illust&filter=for_android"),
+        cursor,
+    )?;
+    client.online_feed(&url).await
+}
+
+#[tauri::command]
+pub async fn online_follow_user(
+    state: tauri::State<'_, OnlineClient>,
+    user_id: i64,
+    follow: bool,
+) -> AppResult<()> {
+    client(&state)?.set_follow(user_id, follow).await
+}
+
+#[tauri::command]
+pub async fn online_user_detail(
+    state: tauri::State<'_, OnlineClient>,
+    user_id: i64,
+) -> AppResult<OnlineUser> {
+    client(&state)?.user_detail(user_id).await
+}
+
+/// 当前登录账号：在线模式判断「我的主页」显示谁。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OnlineSelf {
+    pub user_id: i64,
+    pub name: Option<String>,
+}
+
+#[tauri::command]
+pub async fn online_self(state: tauri::State<'_, OnlineClient>) -> AppResult<OnlineSelf> {
+    let (user_id, name) = client(&state)?.self_user().await?;
+    Ok(OnlineSelf { user_id, name })
+}
+
+/// 在线作品详情：多页作品要拿每页的 1200px 大图，列表接口只给首图。
+#[tauri::command]
+pub async fn online_illust_detail(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+) -> AppResult<OnlineDetail> {
+    client(&state)?.online_detail(illust_id).await
+}
+
+#[tauri::command]
+pub async fn online_set_bookmark(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+    bookmarked: bool,
+) -> AppResult<()> {
+    client(&state)?.set_bookmark(illust_id, bookmarked).await
+}
+
+/// 设置里的 token / 代理改过之后，丢掉缓存客户端，下次请求重新建。
+#[tauri::command]
+pub fn online_reset_client(state: tauri::State<'_, OnlineClient>) {
+    reset_client(&state);
+}
+
+pub(crate) fn reset_client(state: &OnlineClient) {
+    if let Ok(mut guard) = state.api.lock() {
+        *guard = None;
+    }
+}
+
+/// 在线作品下载进本地资料库的结果。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OnlineDownloadReport {
+    pub pixiv_id: i64,
+    pub pages: usize,
+}
+
+/// 把在线作品存进本地库：下载原图 → 入库 → 缩略图 → 元数据。
+///
+/// 复用「收藏订阅」同一条链路，所以下载目录、命名规则、去重、
+/// 动态图合成都和订阅下载完全一致，下完就能在本地画廊看到。
+#[tauri::command]
+pub async fn online_download(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+) -> AppResult<OnlineDownloadReport> {
+    let source_root = settings::image_source_dir()?
+        .ok_or_else(|| AppError::invalid("还没设置图片目录（设置 → 基础）"))?;
+    let source_root = PathBuf::from(source_root);
+    if !source_root.is_dir() {
+        return Err(AppError::invalid("图片目录不存在，请先在设置里重新选择"));
+    }
+
+    let client = client(&state)?;
+    let data_dir = paths::data_dir()?;
+
+    // 同一时间只允许一件作品入库：SQLite 写入与缩略图生成都不适合并发
+    let _guard = state.download.lock().await;
+
+    let data: IllustData = client.illust_detail(illust_id).await?;
+    let mut conn = open_library()?;
+    let cancel = AtomicBool::new(false);
+    let pages = download::fetch_and_import(
+        &client,
+        &mut conn,
+        &data_dir,
+        &source_root,
+        &data,
+        &cancel,
+    )
+    .await?;
+
+    if pages == 0 {
+        return Err(AppError::not_found("作品已删除或非公开，无法下载"));
+    }
+
+    Ok(OnlineDownloadReport {
+        pixiv_id: illust_id,
+        pages,
+    })
+}
+
+// ── 图片缓存 ──────────────────────────────────────────────────
+//
+// WebView 直接请求 i.pximg.net 会被 Referer 校验拦掉，只能由后端带着
+// Referer 取回来，落盘后走 asset 协议显示。落盘还顺带成了离线缓存。
+
+fn is_pixiv_image(url: &str) -> bool {
+    ["https://i.pximg.net/", "https://i-f.pximg.net/", "https://s.pximg.net/"]
+        .iter()
+        .any(|prefix| url.starts_with(prefix))
+}
+
+/// 只认常见图片文件头。代理/风控页有时会返回 HTTP 200 的 HTML，
+/// 如果不校验就把 HTML 写进 online_cache，浏览器会显示原生破图。
+fn looks_like_image(bytes: &[u8]) -> bool {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) // JPEG
+        || bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) // PNG
+        || bytes.starts_with(b"GIF8") // GIF
+        || bytes.starts_with(b"BM") // BMP
+    {
+        return true;
+    }
+    bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP"
+}
+
+/// 缓存命中时也验一下文件头，旧版本可能把 HTML 错误页缓存成 .jpg。
+fn cached_file_is_image(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = [0u8; 12];
+    let Ok(read) = file.read(&mut head) else {
+        return false;
+    };
+    read >= 4 && looks_like_image(&head[..read])
+}
+
+fn cache_path(dir: &Path, url: &str) -> PathBuf {
+    // 缓存键必须忽略 query：同一张图的 CDN 链接常带不同的签名/尺寸参数，
+    // 按整串哈希会让同一张图在磁盘上存好几份。
+    let clean = url.split('?').next().unwrap_or(url);
+    let mut hasher = Sha256::new();
+    hasher.update(clean.as_bytes());
+    let key = format!("{:x}", hasher.finalize());
+
+    let extension = clean
+        .rsplit('.')
+        .next()
+        .filter(|ext| matches!(*ext, "jpg" | "jpeg" | "png" | "gif" | "webp"))
+        .unwrap_or("jpg");
+
+    dir.join(format!("{}.{}", &key[..32], extension))
+}
+
+#[tauri::command]
+pub async fn online_image(
+    state: tauri::State<'_, OnlineClient>,
+    url: String,
+) -> AppResult<String> {
+    let url = url.trim().to_string();
+    if !is_pixiv_image(&url) {
+        return Err(AppError::invalid("只代理 Pixiv 图片地址"));
+    }
+
+    let dir = paths::data_dir()?.join(CACHE_DIR_NAME);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|error| AppError::internal(format!("创建在线图片缓存目录失败：{error}")))?;
+
+    let file = cache_path(&dir, &url);
+    if file.is_file() {
+        if cached_file_is_image(&file) {
+            return Ok(file.to_string_lossy().to_string());
+        }
+        // 旧版本可能把 HTML 错误页缓存成了 .jpg，命中后先删掉重新取。
+        let _ = tokio::fs::remove_file(&file).await;
+    }
+
+    let bytes = match client(&state)?.fetch_online_image(&url).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            // 头像/作品图取不回来时打一行日志，能直接区分 403、404 和网络问题
+            #[cfg(debug_assertions)]
+            eprintln!("online_image failed: {url} -> {error}");
+            return Err(error);
+        }
+    };
+    if !looks_like_image(&bytes) {
+        #[cfg(debug_assertions)]
+        eprintln!("online_image rejected non-image body: {url}");
+        return Err(AppError::internal("Pixiv 图片响应不是有效图片"));
+    }
+    tokio::fs::write(&file, &bytes)
+        .await
+        .map_err(|error| AppError::internal(format!("写入在线图片缓存失败：{error}")))?;
+
+    // 清理放到阻塞线程，别让一次写盘拖住图片返回。
+    // 每 16 张才扫一次目录：缓存上限 512MB，积压一点再清理完全够用。
+    let writes = state.cache_writes.fetch_add(1, Ordering::Relaxed) + 1;
+    if writes % 16 == 0 {
+        let prune_dir = dir.clone();
+        tauri::async_runtime::spawn_blocking(move || prune_cache(&prune_dir, CACHE_LIMIT_BYTES));
+    }
+    Ok(file.to_string_lossy().to_string())
+}
+
+/// 按最旧优先删到上限的 80%，给下一轮留出余量。
+fn prune_cache(dir: &Path, limit: u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let meta = entry.metadata().ok()?;
+            if !meta.is_file() {
+                return None;
+            }
+            Some((meta.modified().ok()?, meta.len(), entry.path()))
+        })
+        .collect();
+
+    let total: u64 = files.iter().map(|(_, size, _)| *size).sum();
+    if total <= limit {
+        return;
+    }
+
+    files.sort_by_key(|(modified, _, _)| *modified);
+    let target = limit / 5 * 4;
+    let mut current = total;
+    for (_, size, path) in files {
+        if current <= target {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            current = current.saturating_sub(size);
+        }
+    }
+}
+
+/// 在线图片缓存的占用情况。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct OnlineCacheStats {
+    pub bytes: u64,
+    pub files: u64,
+}
+
+fn online_cache_dir() -> AppResult<PathBuf> {
+    Ok(paths::data_dir()?.join(CACHE_DIR_NAME))
+}
+
+fn scan_cache(dir: &Path) -> OnlineCacheStats {
+    let mut stats = OnlineCacheStats { bytes: 0, files: 0 };
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return stats;
+    };
+    for entry in entries.flatten() {
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_file() {
+            stats.bytes += meta.len();
+            stats.files += 1;
+        }
+    }
+    stats
+}
+
+#[tauri::command]
+pub fn online_cache_stats() -> AppResult<OnlineCacheStats> {
+    Ok(scan_cache(&online_cache_dir()?))
+}
+
+/// 清空在线图片缓存。返回清理后的占用（应为 0）。
+#[tauri::command]
+pub fn online_cache_clear() -> AppResult<OnlineCacheStats> {
+    let dir = online_cache_dir()?;
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(OnlineCacheStats { bytes: 0, files: 0 });
+    };
+    for entry in entries.flatten() {
+        if let Ok(meta) = entry.metadata() {
+            if meta.is_file() {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(scan_cache(&dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_non_pixiv_hosts() {
+        assert!(is_pixiv_image("https://i.pximg.net/img-master/a.jpg"));
+        assert!(is_pixiv_image("https://i-f.pximg.net/a.png"));
+        assert!(!is_pixiv_image("https://example.com/a.jpg"));
+        assert!(!is_pixiv_image("i.pximg.net/a.jpg"));
+    }
+
+    #[test]
+    fn cursor_must_point_at_pixiv_api() {
+        assert!(safe_cursor(Some("https://evil.example/next".into())).is_err());
+        assert!(safe_cursor(Some("   ".into())).unwrap().is_none());
+        assert_eq!(
+            safe_cursor(Some("https://app-api.pixiv.net/v1/next".into())).unwrap(),
+            Some("https://app-api.pixiv.net/v1/next".to_string())
+        );
+    }
+
+    #[test]
+    fn cache_key_ignores_query_and_unknown_extension() {
+        let dir = Path::new("cache");
+        let a = cache_path(dir, "https://i.pximg.net/a.jpg?x=1");
+        let b = cache_path(dir, "https://i.pximg.net/a.jpg");
+        assert_eq!(a, b);
+        assert_eq!(a.extension().and_then(|ext| ext.to_str()), Some("jpg"));
+
+        let odd = cache_path(dir, "https://i.pximg.net/a.php");
+        assert_eq!(odd.extension().and_then(|ext| ext.to_str()), Some("jpg"));
+    }
+
+    #[test]
+    fn encodes_japanese_query() {
+        assert_eq!(encode_query("初音ミク"), "%E5%88%9D%E9%9F%B3%E3%83%9F%E3%82%AF");
+        assert_eq!(encode_query("blue archive"), "blue%20archive");
+    }
+
+    #[test]
+    fn bookmark_query_covers_new_and_legacy_api() {
+        let params = bookmark_query_params(100);
+        assert!(params.contains(&("bookmark_num_min", "100".to_string())));
+        assert!(params.contains(&("bookmark_num", "4".to_string())));
+
+        let params = bookmark_query_params(1000);
+        assert!(params.contains(&("bookmark_num", "7".to_string())));
+
+        let params = bookmark_query_params(5000);
+        assert!(params.contains(&("bookmark_num", "8".to_string())));
+    }
+
+    #[test]
+    fn image_signature_check_rejects_error_pages() {
+        assert!(looks_like_image(&[0xFF, 0xD8, 0xFF, 0xE0]));
+        assert!(looks_like_image(b"\x89PNG\r\n\x1a\n"));
+        assert!(looks_like_image(b"GIF89a"));
+        assert!(looks_like_image(b"RIFFxxxxWEBP"));
+        assert!(!looks_like_image(b"<html>error</html>"));
+        assert!(!looks_like_image(b""));
+    }
+}

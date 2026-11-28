@@ -1,0 +1,234 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
+
+import { CMD, call, isAppError } from "../../lib/ipc";
+import { isOnlineIllustMuted } from "../../lib/mute";
+import { useUi } from "../../stores/ui";
+import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
+import { EmptyState } from "../common/EmptyState";
+import { OnlineGrid } from "./OnlineGrid";
+
+interface OnlineFeedProps {
+  /** 换筛选条件时改这个值：列表清空并从第一页重来 */
+  feedKey: string;
+  load: (cursor?: string) => Promise<OnlinePage>;
+  onOpen: (item: OnlineIllust) => void;
+  emptyTitle: string;
+  emptyHint?: string;
+}
+
+/**
+ * 在线列表本体：所有在线分区共用。
+ *
+ * 游标分页（Pixiv 的 `next_url`），底部哨兵提前 800px 取下一页；
+ * 同一个 `feedKey` 下累积，换条件时 generation 递增，在途的旧请求直接作废。
+ */
+export function OnlineFeed({
+  feedKey,
+  load,
+  onOpen,
+  emptyTitle,
+  emptyHint,
+}: OnlineFeedProps) {
+  const [items, setItems] = useState<OnlineIllust[]>([]);
+  const [hasMore, setHasMore] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<AppError | null>(null);
+  const [bookmarkError, setBookmarkError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
+
+  const inFlight = useRef(false);
+  const nextRef = useRef<string | null>(null);
+  const generation = useRef(0);
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  // 启动时网络/代理可能比应用晚就绪：首屏失败自动再试一次，避免必须手动刷新
+  const autoRetried = useRef(false);
+  // load 每次渲染都是新函数：放进 ref，避免 effect 反复触发
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
+  const fetchPage = useCallback(async (cursor: string | undefined) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    const startedAt = generation.current;
+    setLoading(true);
+    try {
+      const page = await loadRef.current(cursor);
+      if (startedAt !== generation.current) return;
+      setItems((previous) => {
+        const seen = new Set(previous.map((item) => item.illust_id));
+        return [...previous, ...page.items.filter((item) => !seen.has(item.illust_id))];
+      });
+      nextRef.current = page.next;
+      setHasMore(page.next !== null && page.items.length > 0);
+      setError(null);
+    } catch (reason: unknown) {
+      if (startedAt !== generation.current) return;
+      setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
+      setHasMore(false);
+    } finally {
+      if (startedAt === generation.current) {
+        inFlight.current = false;
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  // 条件变化：清空，从第一页重来。generation 递增让旧请求的结果作废。
+  useEffect(() => {
+    generation.current += 1;
+    inFlight.current = false;
+    nextRef.current = null;
+    setItems([]);
+    setHasMore(true);
+    setError(null);
+    setLoading(true);
+    autoRetried.current = false;
+    void fetchPage(undefined);
+  }, [feedKey, fetchPage]);
+
+  // 首屏网络错误自动补一次；只补一次，失败后仍保留手动「重试」按钮
+  useEffect(() => {
+    if (!error || items.length > 0 || autoRetried.current) return undefined;
+    autoRetried.current = true;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        // 重新建客户端，让启动后才就绪的代理/网络配置生效
+        await call(CMD.onlineResetClient).catch(() => undefined);
+        generation.current += 1;
+        inFlight.current = false;
+        setError(null);
+        setLoading(true);
+        await fetchPage(undefined);
+      })();
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [error, items.length, fetchPage]);
+
+  // 底部哨兵：进入视口就取下一页
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries[0]?.isIntersecting) return;
+        if (inFlight.current || !hasMore || loading) return;
+        void fetchPage(nextRef.current ?? undefined);
+      },
+      { rootMargin: "800px 0px" },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [fetchPage, hasMore, loading]);
+
+  const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
+  const onlineBookmarks = useUi((state) => state.onlineBookmarks);
+
+  const toggleBookmark = async (item: OnlineIllust) => {
+    if (busy.has(item.illust_id)) return;
+    const nextBookmarked = !item.is_bookmarked;
+    setBusy((previous) => new Set(previous).add(item.illust_id));
+    try {
+      await call(CMD.onlineSetBookmark, {
+        illustId: item.illust_id,
+        bookmarked: nextBookmarked,
+      });
+      setItems((previous) =>
+        previous.map((row) =>
+          row.illust_id === item.illust_id
+            ? { ...row, is_bookmarked: nextBookmarked }
+            : row,
+        ),
+      );
+      setOnlineBookmark(item.illust_id, nextBookmarked);
+      setBookmarkError(null);
+    } catch (reason: unknown) {
+      setBookmarkError(isAppError(reason) ? reason.message : String(reason));
+    } finally {
+      setBusy((previous) => {
+        const next = new Set(previous);
+        next.delete(item.illust_id);
+        return next;
+      });
+    }
+  };
+
+  const muteTags = useUi((state) => state.muteTags);
+  const muteUsers = useUi((state) => state.muteUsers);
+
+  // 屏蔽在前端过滤：不改翻页游标，也不影响「还有没有下一页」的判断。
+  // 收藏状态来自 store 覆盖层：在查看器里收藏后，卡片也能立刻跟着变。
+  const visible = useMemo(
+    () =>
+      items
+        .filter((item) => !isOnlineIllustMuted(item, muteTags, muteUsers))
+        .map((item) => {
+          const bookmarked = onlineBookmarks[item.illust_id];
+          return bookmarked === undefined ? item : { ...item, is_bookmarked: bookmarked };
+        }),
+    [items, muteTags, muteUsers, onlineBookmarks],
+  );
+
+  // 把当前列表交给 store：查看器靠它做「上一个 / 下一个作品」。
+  // 存的是过滤后的列表，切作品时不会跳到被 R18 开关挡住的条目。
+  const setOnlineList = useUi((state) => state.setOnlineList);
+  useEffect(() => {
+    setOnlineList(feedKey, visible);
+  }, [feedKey, visible, setOnlineList]);
+
+  // 打开查看器前记下来源分区，多份列表同时存在时才知道该用哪份
+  const setOnlineSourceKey = useUi((state) => state.setOnlineSourceKey);
+  const handleOpen = useCallback(
+    (item: OnlineIllust) => {
+      setOnlineSourceKey(feedKey);
+      onOpen(item);
+    },
+    [feedKey, onOpen, setOnlineSourceKey],
+  );
+
+  return (
+    <div className="flex flex-col gap-4 px-6 py-4">
+      {bookmarkError && <p className="text-micro text-danger">{bookmarkError}</p>}
+
+      {visible.length === 0 && loading && (
+        <div className="grid-wall">
+          {Array.from({ length: 12 }).map((_, index) => (
+            <div key={index} className="aspect-square rounded-thumb bg-surface-2 opacity-60" />
+          ))}
+        </div>
+      )}
+
+      {visible.length === 0 && !loading && error && (
+        <EmptyState title="加载失败" hint={error.message}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              void call(CMD.onlineResetClient).catch(() => undefined);
+              generation.current += 1;
+              inFlight.current = false;
+              setError(null);
+              setLoading(true);
+              void fetchPage(undefined);
+            }}
+          >
+            重试
+          </button>
+        </EmptyState>
+      )}
+
+      {visible.length === 0 && !loading && !error && (
+        <EmptyState title={emptyTitle} hint={emptyHint} />
+      )}
+
+      {visible.length > 0 && (
+        <OnlineGrid items={visible} onOpen={handleOpen} onBookmark={toggleBookmark} />
+      )}
+
+      <div ref={sentinelRef} className="flex h-10 items-center justify-center">
+        {loading && items.length > 0 && <Loader2 size={16} className="animate-spin text-text-3" />}
+        {!hasMore && items.length > 0 && <span className="text-micro text-text-3">没有更多了</span>}
+      </div>
+    </div>
+  );
+}
