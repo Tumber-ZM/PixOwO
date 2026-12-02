@@ -94,6 +94,23 @@ export default function App() {
       ),
     );
 
+    // 头像更新进度（独立事件，别混进订阅下载的文案）
+    track(
+      listen<{ current: number; total: number; imported?: number; message: string }>(
+        "avatar-progress",
+        (event) => {
+          const payload = event.payload;
+          setScanTask({
+            current: payload.current,
+            total: payload.total,
+            imported: payload.imported ?? 0,
+            message: payload.message,
+            kind: "avatars",
+          });
+        },
+      ),
+    );
+
     // 图片校验（补缺页）进度
     track(
       listen<{ current: number; total: number; imported: number; message: string }>(

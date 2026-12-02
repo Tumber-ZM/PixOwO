@@ -10,6 +10,7 @@ const TITLES: Record<string, string> = {
   sync: "同步元数据",
   subs: "更新订阅",
   repair: "校验图片",
+  avatars: "更新头像",
 };
 
 /**
@@ -72,11 +73,14 @@ export function TaskProgress() {
       ? "已下载"
       : task.kind === "repair"
         ? "已补齐"
-        : task.kind === "sync"
+        : task.kind === "sync" || task.kind === "avatars"
           ? "已更新"
           : "已导入";
   const showDone =
-    task.kind === "scan" || task.kind === "subs" || task.kind === "repair";
+    task.kind === "scan" ||
+    task.kind === "subs" ||
+    task.kind === "repair" ||
+    task.kind === "avatars";
   const countText = task.total > 0 ? `${task.current} / ${task.total}` : "处理中";
 
   const cancel = async () => {

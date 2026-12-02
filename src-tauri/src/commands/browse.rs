@@ -586,10 +586,11 @@ async fn refresh_avatars_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> App
             break;
         }
         let _ = app.emit(
-            "sub-progress",
+            "avatar-progress",
             &serde_json::json!({
                 "current": index,
                 "total": total,
+                "imported": updated,
                 "message": format!("更新作者头像 {}/{}", index + 1, total),
             }),
         );

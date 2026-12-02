@@ -70,7 +70,7 @@ export interface ScanTask {
   backlog?: number;
   message: string;
   /** 浮窗标题用：扫描 / 同步元数据 / 订阅下载 / 校验图片 */
-  kind?: "scan" | "sync" | "subs" | "repair";
+  kind?: "scan" | "sync" | "subs" | "repair" | "avatars";
 }
 
 /** 任务完成后的收尾结果 */

@@ -28,7 +28,7 @@ function RefreshAvatarsButton() {
     if (refreshing) return;
     setRefreshing(true);
     setNotice(null);
-    setScanTask({ current: 0, total: 0, imported: 0, message: "更新作者头像…", kind: "subs" });
+    setScanTask({ current: 0, total: 0, imported: 0, message: "更新作者头像…", kind: "avatars" });
     try {
       const updated = await call<number>(CMD.refreshAuthorAvatars);
       bumpData();

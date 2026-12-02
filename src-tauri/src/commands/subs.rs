@@ -428,9 +428,12 @@ async fn check_one(
                 break;
             }
 
+            // 待下载数必须每件实时取：批头那次取值只说明进批时的存量，
+            // 用它当整批的 backlog 会让浮窗上的「待下载」一直不动。
+            let backlog = download::queue_len(conn)?;
             emit(
                 app,
-                handled + idx + 1,
+                handled + 1,
                 total,
                 result.downloaded,
                 backlog,
