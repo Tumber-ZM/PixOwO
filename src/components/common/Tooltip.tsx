@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 interface TooltipProps {
   /** 悬浮说明文本 */
   text: string;
+  /** 是否带虚线下划线（默认 true）；info 图标触发时传 false */
+  underline?: boolean;
   children: ReactNode;
 }
 
@@ -18,7 +20,7 @@ const ESTIMATED_HEIGHT = 84;
  * 气泡挂到 body 上（fixed 定位），否则会被设置面板的 overflow-y-auto 裁掉；
  * 左右与上下都做边界收敛，贴边时不会出屏。
  */
-export function Tooltip({ text, children }: TooltipProps) {
+export function Tooltip({ text, underline = true, children }: TooltipProps) {
   const anchor = useRef<HTMLSpanElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
@@ -39,7 +41,9 @@ export function Tooltip({ text, children }: TooltipProps) {
       <span
         ref={anchor}
         tabIndex={0}
-        className="inline-flex cursor-help items-center self-start underline decoration-dotted decoration-line-hover underline-offset-4"
+        className={`inline-flex cursor-help items-center self-start${
+          underline ? " underline decoration-dotted decoration-line-hover underline-offset-4" : ""
+        }`}
         style={{ textDecorationColor: "var(--color-text-3)" }}
         onMouseEnter={show}
         onMouseLeave={() => setPos(null)}

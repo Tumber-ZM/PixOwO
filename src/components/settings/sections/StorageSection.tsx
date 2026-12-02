@@ -1,6 +1,5 @@
 import type { DataSizes } from "../../../types/ipc";
 import { Button, Field, SectionCard } from "../../ui";
-import { Tooltip } from "../../common/Tooltip";
 
 function formatSize(bytes: number | undefined): string {
   if (!bytes) return "0 B";
@@ -68,12 +67,8 @@ export function StorageSection({
 
       <SectionCard title="备份与迁移">
         <Field
-          label={
-            <Tooltip text="把数据库、缩略图、元数据打成一个 zip，换机器时导入即可还原。">
-              导出数据包
-            </Tooltip>
-          }
-          description="数据库、缩略图与元数据打包成 zip"
+          label="导出数据包"
+          description="把数据库、缩略图、元数据打成一个 zip，换机器时导入即可还原。"
         >
           <Button
             className="shrink-0"
@@ -84,12 +79,8 @@ export function StorageSection({
           </Button>
         </Field>
         <Field
-          label={
-            <Tooltip text="导入前会自动备份现有库；缩略图/元数据按同名合并覆盖。">
-              导入数据包
-            </Tooltip>
-          }
-          description="替换当前库，执行前自动备份"
+          label="导入数据包"
+          description="导入前会自动备份现有库；缩略图/元数据按同名合并覆盖。"
         >
           <Button
             variant="danger"
@@ -110,12 +101,8 @@ export function StorageSection({
           </Button>
         </Field>
         <Field
-          label={
-            <Tooltip text="先选择旧项目所在目录，再复制其中的 archive.db、缩略图与元数据（旧目录只读）。">
-              导入旧项目数据
-            </Tooltip>
-          }
-          description="从旧目录复制 archive.db、缩略图与元数据"
+          label="导入旧项目数据"
+          description="先选择旧项目所在目录，再复制其中的 archive.db、缩略图与元数据（旧目录只读）。"
         >
           <Button
             className="shrink-0"

@@ -1,5 +1,4 @@
 import { Button, Field, NumberField, SectionCard, Select } from "../../ui";
-import { Tooltip } from "../../common/Tooltip";
 
 const MODE_OPTIONS = [
   { value: "direct", label: "直连（普通 HTTPS）" },
@@ -67,13 +66,13 @@ export function NetworkSection({
 }: NetworkSectionProps) {
   return (
     <div className="flex flex-col gap-5">
-      <SectionCard title="账号">
+      <SectionCard
+        title="账号"
+        description="网页会话（PHPSESSID）由上面的「网页登录」自动获取并保存，不需要手动填写。"
+      >
         <Field
-          label={
-            <Tooltip text="token 只保存在本机 settings.json；在线浏览、同步元数据与「收藏订阅」下载都需要它。">
-              Pixiv Refresh Token
-            </Tooltip>
-          }
+          label="Pixiv Refresh Token"
+          description="token 只保存在本机 settings.json；在线浏览、同步元数据与「收藏订阅」下载都需要它。"
         >
           <input
             className="box-input w-[320px]"
@@ -104,9 +103,6 @@ export function NetworkSection({
           {hasWebSession
             ? "已获取网页会话（R18 发现可用）"
             : "尚未获取网页会话（R18 发现需要它）"}
-        </p>
-        <p className="mt-1 text-micro text-text-3">
-          网页会话（PHPSESSID）由上面的「网页登录」自动获取并保存，不需要手动填写。
         </p>
         {webLoginMessage && <p className="mt-1 text-micro text-text-2">{webLoginMessage}</p>}
         {selfCheck && <p className="mt-1 break-all text-micro text-text-2">{selfCheck}</p>}
@@ -145,13 +141,13 @@ export function NetworkSection({
         </Field>
       </SectionCard>
 
-      <SectionCard title="请求参数">
+      <SectionCard
+        title="请求参数"
+        description="间隔调大更稳，但列表加载会慢一些；被 429 限流后程序会自动暂停 60 秒。"
+      >
         <Field
-          label={
-            <Tooltip text="同步元数据与订阅下载每次请求之间的等待时间，默认 200 毫秒；0 表示不限速。">
-              本地任务请求间隔
-            </Tooltip>
-          }
+          label="本地任务请求间隔"
+          description="同步元数据与订阅下载每次请求之间的等待时间，默认 200 毫秒；0 表示不限速。"
         >
           <div className="w-[150px]">
             <NumberField
@@ -165,12 +161,8 @@ export function NetworkSection({
           </div>
         </Field>
         <Field
-          label={
-            <Tooltip text="同时下载的图片数量（1–8），默认 2。数值越大越快，也越容易触发 Pixiv 限流。">
-              本地下载并发
-            </Tooltip>
-          }
-          description="数值越大下载越快，也越容易触发 Pixiv 限流。"
+          label="本地下载并发"
+          description="同时下载的图片数量（1–8），默认 2。数值越大越快，也越容易触发 Pixiv 限流。"
         >
           <div className="w-[150px]">
             <NumberField
@@ -184,12 +176,8 @@ export function NetworkSection({
           </div>
         </Field>
         <Field
-          label={
-            <Tooltip text="两次在线接口请求之间的最小间隔（200–2000 毫秒），默认 600。调大更不容易触发风控。">
-              在线浏览请求间隔
-            </Tooltip>
-          }
-          description="仅在线模式"
+          label="在线浏览请求间隔"
+          description="两次在线接口请求之间的最小间隔（200–2000 毫秒），默认 600。调大更不容易触发风控。仅在线模式。"
         >
           <div className="w-[150px]">
             <NumberField
@@ -203,12 +191,8 @@ export function NetworkSection({
           </div>
         </Field>
         <Field
-          label={
-            <Tooltip text="在线图片同时请求数量（1–8），默认 4。和下载队列的并发分开算。">
-              在线图片并发
-            </Tooltip>
-          }
-          description="仅在线模式"
+          label="在线图片并发"
+          description="在线图片同时请求数量（1–8），默认 4。和下载队列的并发分开算。仅在线模式。"
         >
           <div className="w-[150px]">
             <NumberField
@@ -221,9 +205,6 @@ export function NetworkSection({
             />
           </div>
         </Field>
-        <p className="mt-2 text-micro text-text-3">
-          间隔调大更稳，但列表加载会慢一些；被 429 限流后程序会自动暂停 60 秒。
-        </p>
       </SectionCard>
     </div>
   );

@@ -1,7 +1,6 @@
 import { X } from "lucide-react";
 
 import { Button, Field, IconButton, SectionCard, SegmentedControl, Switch } from "../../ui";
-import { Tooltip } from "../../common/Tooltip";
 import { useUi } from "../../../stores/ui";
 
 const PREVIEW_QUALITY_OPTIONS = [
@@ -89,13 +88,13 @@ export function BrowseSection({
 
   return (
     <div className="flex flex-col gap-5">
-      <SectionCard title="在线画质">
+      <SectionCard
+        title="在线画质"
+        description="原图档只建议在大屏和高带宽下用。"
+      >
         <Field
-          label={
-            <Tooltip text="列表缩略图：中图 540px 单张约 45 KB，大图 1200px 约 195 KB，原图可达数 MB。">
-              列表画质
-            </Tooltip>
-          }
+          label="列表画质"
+          description="列表缩略图：中图 540px 单张约 45 KB，大图 1200px 约 195 KB，原图可达数 MB。"
         >
           <SegmentedControl
             value={previewQuality}
@@ -105,11 +104,8 @@ export function BrowseSection({
           />
         </Field>
         <Field
-          label={
-            <Tooltip text="查看器用的清晰度：大图 1200px 已够看清；原图单张可能十几 MB，按页加载。">
-              详情画质
-            </Tooltip>
-          }
+          label="详情画质"
+          description="查看器用的清晰度：大图 1200px 已够看清；原图单张可能十几 MB，按页加载。"
         >
           <SegmentedControl
             value={detailQuality}
@@ -118,7 +114,6 @@ export function BrowseSection({
             ariaLabel="详情画质"
           />
         </Field>
-        <p className="mt-2 text-micro text-text-3">原图档只建议在大屏和高带宽下用。</p>
       </SectionCard>
 
       <SectionCard title="内容显示">

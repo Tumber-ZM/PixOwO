@@ -1,5 +1,4 @@
 import { Button, Field, SectionCard, SegmentedControl, Switch } from "../../ui";
-import { Tooltip } from "../../common/Tooltip";
 import { useUi, type Theme } from "../../../stores/ui";
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
@@ -31,11 +30,8 @@ export function GeneralSection({
     <div className="flex flex-col gap-5">
       <SectionCard title="图片目录">
         <Field
-          label={
-            <Tooltip text="扫描图片时直接从这个目录读取；「收藏订阅」下载的图片也落到这里。文件名需包含 7–10 位 Pixiv 作品 ID，多图作品请用 123123_p0、123123_p1 这样的页码后缀命名，否则会被当作本地文件单独入库。">
-              图片目录
-            </Tooltip>
-          }
+          label="图片目录"
+          description="扫描图片时直接从这个目录读取；「收藏订阅」下载的图片也落到这里。文件名需包含 7–10 位 Pixiv 作品 ID，多图作品请用 123123_p0、123123_p1 这样的页码后缀命名，否则会被当作本地文件单独入库。"
         >
           <div className="flex w-[320px] max-w-full items-center gap-2">
             <div className="min-w-0 flex-1">
