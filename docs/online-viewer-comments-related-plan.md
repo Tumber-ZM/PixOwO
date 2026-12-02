@@ -34,18 +34,25 @@
 │ ◉ 用户名            2024-01-01 │
 │   评论正文第一行……              │
 │   可能多行，保留换行             │
+│   ♡ 3                          │  ← 点赞按钮 + 赞数（有则显示）
 │ ─────────────────────────────│
 │ ◉ 另一位用户        2024-01-02 │
 │   评论正文……                   │
+│   ♡                            │
 │           [ 加载更多 ]          │
+├──────────────────────────────┤
+│ [写下你的评论…              ]  │  ← 底部固定输入区
+│                       [发送]   │
 └──────────────────────────────┘
 ```
 - 列表项：24px 圆头像（懒加载、失败回退首字母）+ 用户名 + 日期（只显示 `YYYY-MM-DD`）+ 评论正文（`text-body`，`whitespace-pre-wrap`，纯文本）；
+- **点赞**：每条评论下方 `Heart` 图标按钮（14px）；已赞填充 + `accent-text`；有赞数则显示数字；点击调用点赞接口，乐观更新，失败回滚并提示；
+- **发布**：评论面板底部固定输入区（`textarea` 2 行自适应、最多 500 字、剩余字数提示）+「发送」按钮；发送中禁用、成功后清空输入并把新评论插入列表顶部（不等重新拉取）；失败保留草稿并提示；
 - 分页：首次 20 条；有 `next` 时显示「加载更多」按钮，追加而非替换；
 - 状态：加载中骨架 3 条 / 空态「还没有评论」/ 错误提示 + 重试按钮；
 - 返回：回到详情视图，**不重置**当前作品、页码、收藏状态；
 - 切换作品（上一件/下一件/相关推荐）时自动退回详情视图并清空评论列表；
-- 评论面板不做回复、点赞、楼中楼（本期只读平铺）。
+- 本期不做**回复**（楼中楼）与评论删除，只做发布 + 点赞 + 平铺展示。
 
 ### 2.3 相关推荐区域
 - 位置：详情视图底部，「描述」之后新增「相关作品」分区；
@@ -67,6 +74,10 @@ pub struct OnlineComment {
     pub user_avatar: Option<String>,
     pub comment: String,
     pub date: Option<String>,
+    /// 服务端返回的已赞状态（无此字段时前端按本地乐观状态处理）
+    pub is_liked: bool,
+    /// 赞数（服务端不返回时为 None，前端不显示数字）
+    pub like_count: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -81,17 +92,29 @@ pub async fn illust_comments(&self, illust_id: i64, offset: Option<i64>) -> AppR
 ```
 - URL：`/v1/illust/comments?illust_id={id}&offset={offset}&limit=20`
 - 用 `api_get_online`（带 OAuth / Referer / 缓存）
-- 解析：`comments[]` → `id` / `comment` / `date` / `user{id,name,profile.image_urls.px_50x50}`
+- 解析：`comments[]` → `id` / `comment` / `date` / `user{id,name,profile.image_urls.px_50x50}`；`is_liked` 取 `is_liked`（缺省 false）；`like_count` 取 `like_count`/`likes`（缺省 None）
 - `next` 取 `next_url`
-- 评论可能为贴图（`comment` 为空、`stamp` 非空）：`comment` 为空时文本置为「[贴图]」占位（前端原样显示）
+- 评论可能为贴图（`comment` 为空、`stamp` 非空）：`comment` 为空时文本置为「[贴图]」占位
+
+**新增发布/点赞方法**（POST，参照 `set_bookmark` 的鉴权/重试/风控写法）：
+```rust
+pub async fn add_comment(&self, illust_id: i64, comment: &str) -> AppResult<()>
+```
+- `POST /v1/illust/comment/add`，form：`illust_id`、`comment`
+- 成功后由前端重新拉第一页（或把返回的评论对象插入本地列表）
+
+```rust
+pub async fn set_comment_like(&self, comment_id: i64, liked: bool) -> AppResult<()>
+```
+- `POST /v1/illust/comment/like`，form：`comment_id`、`action = "add" | "remove"`
+
+> 端点说明：以上为 Pixiv App API 逆向接口（与现有 `set_bookmark` 同类）。若实测 404，备选为 `/v2/illust/comment/add` 与 `/v2/illust/comment/like`；施工时以实际返回为准，只改常量不改结构。
 
 **新增命令**（`src-tauri/src/commands/online.rs`）：
 ```rust
-pub async fn online_illust_comments(
-    state: tauri::State<'_, OnlineClient>,
-    illust_id: i64,
-    offset: Option<i64>,
-) -> AppResult<OnlineCommentPage>
+pub async fn online_illust_comments(state, illust_id, offset: Option<i64>) -> AppResult<OnlineCommentPage>
+pub async fn online_add_comment(state, illust_id: i64, comment: String) -> AppResult<()>
+pub async fn online_comment_like(state, comment_id: i64, liked: bool) -> AppResult<()>
 ```
 
 ### 3.2 相关推荐
@@ -113,7 +136,7 @@ pub async fn online_illust_related(
 
 ### 3.3 前端类型与 IPC
 - `src/types/ipc.ts`：`OnlineComment`、`OnlineCommentPage`；
-- `src/lib/ipc.ts`：`onlineIllustComments: "online_illust_comments"`、`onlineIllustRelated: "online_illust_related"`。
+- `src/lib/ipc.ts`：`onlineIllustComments`、`onlineAddComment`、`onlineCommentLike`、`onlineIllustRelated`。
 
 ## 4. 前端结构
 
@@ -145,11 +168,13 @@ src/components/online/
 | B | 评论区用侧栏二级视图（非弹窗、非跳页），保留图片区 | 采纳 |
 | C | 评论入口放底部操作条左侧（收藏左边） | 采纳 |
 | D | 相关推荐放描述下方，2 列 12 个，点击切换当前作品 | 采纳 |
-| E | 评论只读平铺（不做回复/点赞/楼中楼） | 采纳（本期） |
-| F | 评论为空贴图显示「[贴图]」占位 | 采纳 |
+| E | 评论支持发布（底部固定输入框 + 发送）与点赞（每条评论下方） | 采纳 |
+| F | 是否显示评论赞数：接口返回才显示，不返回只显示已赞状态 | 采纳 |
+| G | 评论为空贴图显示「[贴图]」占位 | 采纳 |
+| H | 本期不做回复（楼中楼）与删除评论 | 采纳 |
 
 ## 7. 非目标
-- 不做评论发布/回复/点赞；
+- 不做评论回复（楼中楼）与评论删除；
 - 不做相关推荐的筛选或排序；
 - 不改本地查看器；
 - 不改在线列表/搜索。
