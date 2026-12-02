@@ -1,6 +1,7 @@
 import { Heart, Images, RefreshCw, Trash2 } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
+import { Button } from "../ui";
 
 interface BatchBarProps {
   count: number;
@@ -37,40 +38,20 @@ export function BatchBar({
       <span className="text-body text-text">已选 {count} 件</span>
 
       <div className="ml-6 flex items-center gap-2">
-        <button type="button" className="btn" onClick={onSelectAll}>
-          全选
-        </button>
-        <button type="button" className="btn inline-flex items-center gap-2" onClick={onFavorite}>
-          <Heart size={14} />
+        <Button onClick={onSelectAll}>全选</Button>
+        <Button icon={<Heart size={14} />} onClick={onFavorite}>
           收藏
-        </button>
-        <button
-          type="button"
-          className="btn inline-flex items-center gap-2"
-          onClick={onRegenerateThumbnails}
-        >
-          <Images size={14} />
+        </Button>
+        <Button icon={<Images size={14} />} onClick={onRegenerateThumbnails}>
           重生成缩略图
-        </button>
-        <button
-          type="button"
-          className="btn inline-flex items-center gap-2"
-          onClick={onSyncMetadata}
-        >
-          <RefreshCw size={14} />
+        </Button>
+        <Button icon={<RefreshCw size={14} />} onClick={onSyncMetadata}>
           重新同步元数据
-        </button>
-        <button
-          type="button"
-          className="btn btn-danger-solid inline-flex items-center gap-2"
-          onClick={onDelete}
-        >
-          <Trash2 size={14} />
+        </Button>
+        <Button variant="danger-solid" icon={<Trash2 size={14} />} onClick={onDelete}>
           删除
-        </button>
-        <button type="button" className="btn" onClick={onClear}>
-          取消选择
-        </button>
+        </Button>
+        <Button onClick={onClear}>取消选择</Button>
       </div>
     </div>
   );

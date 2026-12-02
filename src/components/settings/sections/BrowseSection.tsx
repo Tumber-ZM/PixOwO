@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 
-import { Field, IconButton, SectionCard, SegmentedControl, Switch } from "../../ui";
+import { Button, Field, IconButton, SectionCard, SegmentedControl, Switch } from "../../ui";
 import { Tooltip } from "../../common/Tooltip";
 import { useUi } from "../../../stores/ui";
 
@@ -143,14 +143,13 @@ export function BrowseSection({
                 }}
               />
             </div>
-            <button
-              type="button"
-              className="btn shrink-0"
+            <Button
+              className="shrink-0"
               disabled={muteBusy || !tagDraft.trim()}
               onClick={onAddTag}
             >
               添加
-            </button>
+            </Button>
           </div>
           {muteTags.length === 0 ? (
             <p className="text-micro text-text-3">还没有屏蔽任何标签。</p>
@@ -185,14 +184,13 @@ export function BrowseSection({
                 }}
               />
             </div>
-            <button
-              type="button"
-              className="btn shrink-0"
+            <Button
+              className="shrink-0"
               disabled={muteBusy || !userDraft.trim()}
               onClick={onAddUser}
             >
               添加
-            </button>
+            </Button>
           </div>
           {muteUsers.length === 0 ? (
             <p className="text-micro text-text-3">

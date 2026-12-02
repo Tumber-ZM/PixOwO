@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { UserCheck, UserPlus } from "lucide-react";
 
 import { OnlineFeed } from "../../components/online/OnlineFeed";
+import { Button } from "../../components/ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { openUserPage } from "../../lib/pixivWeb";
@@ -77,24 +78,20 @@ export function OnlineAuthorView({ userId }: { userId: number }) {
           </p>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            className="btn"
+          <Button
             disabled={!user || followBusy}
             onClick={() => void toggleFollow()}
             title={followed ? "取消关注（公开关注）" : "关注该作者（公开关注）"}
+            icon={followed ? <UserCheck size={14} /> : <UserPlus size={14} />}
           >
-            {followed ? <UserCheck size={14} /> : <UserPlus size={14} />}
             {followed ? "已关注" : "关注"}
-          </button>
-          <button
-            type="button"
-            className="btn"
+          </Button>
+          <Button
             onClick={() => openUserPage(userId)}
             title="在系统浏览器打开作者主页"
           >
             在浏览器打开
-          </button>
+          </Button>
         </div>
       </div>
 

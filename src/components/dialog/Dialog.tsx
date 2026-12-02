@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 
+import { Button } from "../ui";
+
 interface DialogProps {
   open: boolean;
   title: string;
@@ -107,22 +109,21 @@ export function Dialog({
         {children && <div className="mt-3 text-body text-text-2">{children}</div>}
 
         <div className="mt-6 flex justify-end gap-2">
-          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          <Button onClick={onCancel} disabled={busy}>
             {cancelLabel}
-          </button>
+          </Button>
           {secondaryLabel && onSecondary && (
-            <button type="button" className="btn" onClick={onSecondary} disabled={busy}>
+            <Button onClick={onSecondary} disabled={busy}>
               {secondaryLabel}
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
-            className={danger ? "btn btn-danger-solid" : "btn btn-primary"}
+          <Button
+            variant={danger ? "danger-solid" : "primary"}
             onClick={onConfirm}
             disabled={busy}
           >
             {confirmLabel}
-          </button>
+          </Button>
         </div>
       </div>
     </div>

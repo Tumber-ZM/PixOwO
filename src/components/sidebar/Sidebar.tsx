@@ -26,6 +26,7 @@ import { Dialog } from "../dialog/Dialog";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi, type Theme, type ViewKey } from "../../stores/ui";
 import type { RepairReport, Stats, SubResult, SyncReport } from "../../types/ipc";
+import { IconButton } from "../ui";
 
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
   { key: "gallery", label: "画廊", Icon: Images },
@@ -214,15 +215,12 @@ export function Sidebar() {
         className={`flex h-12 shrink-0 items-center px-4 ${collapsed ? "justify-center" : "justify-between"}`}
       >
         {!collapsed && <span className="text-body text-text">PixOwO</span>}
-        <button
-          type="button"
-          className="icon-btn"
+        <IconButton
+          label={collapsed ? "展开侧栏" : "折叠侧栏"}
           onClick={toggleSidebar}
-          title={collapsed ? "展开侧栏" : "折叠侧栏"}
-          aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
         >
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-        </button>
+        </IconButton>
       </div>
 
       <nav className="mt-6 flex flex-col gap-1 px-2">

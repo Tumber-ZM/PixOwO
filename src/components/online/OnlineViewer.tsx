@@ -9,6 +9,7 @@ import { sanitizeRichText } from "../../lib/richText";
 import { useUi } from "../../stores/ui";
 import type { OnlineDetail } from "../../types/ipc";
 import { ViewerImage, type ViewerImageHandle } from "../viewer/ViewerImage";
+import { Button, IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 
 function AuthorAvatar({ url, name }: { url: string | null; name: string }) {
@@ -204,9 +205,9 @@ export function OnlineViewer() {
           <p className="text-heading" style={{ color: "var(--viewer-text)" }}>
             {detail?.title ?? item.title}
           </p>
-          <button type="button" className="icon-btn shrink-0" onClick={close} title="关闭（Esc）">
+          <IconButton className="shrink-0" label="关闭（Esc）" onClick={close}>
             <X size={16} />
-          </button>
+          </IconButton>
         </div>
 
         <button
@@ -222,26 +223,27 @@ export function OnlineViewer() {
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className="btn" disabled={busy} onClick={toggleBookmark}>
-            <Heart size={14} fill={isBookmarked ? "currentColor" : "none"} />
+          <Button
+            disabled={busy}
+            onClick={toggleBookmark}
+            icon={<Heart size={14} fill={isBookmarked ? "currentColor" : "none"} />}
+          >
             {isBookmarked ? "已收藏" : "收藏"}
-          </button>
-          <button type="button" className="btn" onClick={() => openIllustPage(item.illust_id)}>
+          </Button>
+          <Button onClick={() => openIllustPage(item.illust_id)}>
             在浏览器打开
-          </button>
-          <button
-            type="button"
-            className="btn"
+          </Button>
+          <Button
             disabled={downloadTask?.status === "running" || downloadTask?.status === "done"}
             onClick={() => downloadOnlineIllust(item)}
+            icon={<Download size={14} />}
           >
-            <Download size={14} />
             {downloadTask?.status === "done"
               ? "已入库"
               : downloadTask?.status === "running"
                 ? "下载中…"
                 : "下载到本地"}
-          </button>
+          </Button>
         </div>
 
         {downloadTask?.status === "failed" && (

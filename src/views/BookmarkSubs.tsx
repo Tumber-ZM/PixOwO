@@ -3,6 +3,7 @@ import { Bookmark, Plus, Search } from "lucide-react";
 
 import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
+import { Button } from "../components/ui";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { useUi } from "../stores/ui";
 import type { BookmarkSub, SubPreview, SubResult } from "../types/ipc";
@@ -186,14 +187,13 @@ export function BookmarkSubs() {
     <div className="px-6 py-4">
       <div className="mb-4 flex h-10 items-center">
         <span className="text-body text-text">订阅列表</span>
-        <button
-          type="button"
-          className="btn ml-auto inline-flex items-center gap-2"
+        <Button
+          className="ml-auto"
           onClick={() => setAddOpen(true)}
+          icon={<Plus size={14} />}
         >
-          <Plus size={14} />
           订阅收藏
-        </button>
+        </Button>
       </div>
 
       {error ? (
@@ -235,9 +235,7 @@ export function BookmarkSubs() {
 
               <Switch on={row.auto_download} onToggle={() => toggleAuto(row)} />
 
-              <button
-                type="button"
-                className="btn"
+              <Button
                 disabled={checking !== null}
                 title="左键检查新作品；右键全量检查（翻完所有收藏页，需确认）"
                 onClick={() => checkOne(row, false)}
@@ -247,14 +245,10 @@ export function BookmarkSubs() {
                 }}
               >
                 {checking === row.pixiv_user_id ? "检查中…" : "检查"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={() => setRemoveTarget(row)}
-              >
+              </Button>
+              <Button variant="danger" onClick={() => setRemoveTarget(row)}>
                 退订
-              </button>
+              </Button>
             </div>
           ))}
         </div>
@@ -285,9 +279,9 @@ export function BookmarkSubs() {
             }}
             autoFocus
           />
-          <button type="button" className="btn shrink-0" onClick={doPreview}>
+          <Button className="shrink-0" onClick={doPreview}>
             查询
-          </button>
+          </Button>
         </div>
 
         {preview && (

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import type { ArtworkDetail, FavoriteRow } from "../../types/ipc";
+import { Checkbox } from "../ui";
 import { Dialog } from "../dialog/Dialog";
 
 interface FavoritePickerProps {
@@ -108,15 +109,20 @@ export function FavoritePicker({ artworkIds, onClose, onSaved }: FavoritePickerP
       ) : (
         <div className="flex max-h-[240px] flex-col gap-1 overflow-y-auto">
           {favorites.map((favorite) => (
-            <label key={favorite.id} className="flex items-center gap-2 py-1">
-              <input
-                type="checkbox"
+            <div key={favorite.id} className="py-1">
+              <Checkbox
                 checked={selected.has(favorite.id)}
                 onChange={() => toggle(favorite.id)}
+                label={
+                  <>
+                    <span className="text-body text-text">{favorite.name}</span>
+                    <span className="ml-2 text-micro text-text-3">
+                      {favorite.artwork_count} 件
+                    </span>
+                  </>
+                }
               />
-              <span className="text-body text-text">{favorite.name}</span>
-              <span className="text-micro text-text-3">{favorite.artwork_count} 件</span>
-            </label>
+            </div>
           ))}
         </div>
       )}

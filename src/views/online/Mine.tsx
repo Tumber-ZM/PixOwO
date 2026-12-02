@@ -5,6 +5,7 @@ import { EmptyState } from "../../components/common/EmptyState";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call, isAppError } from "../../lib/ipc";
+import { Button } from "../../components/ui";
 import { useUi } from "../../stores/ui";
 import type { OnlineSelf } from "../../types/ipc";
 import { OnlineAuthorView } from "./OnlineAuthorView";
@@ -48,9 +49,9 @@ export function Mine() {
         icon={UserRound}
       >
         {error && (
-          <button type="button" className="btn" onClick={() => setAttempt((value) => value + 1)}>
+          <Button onClick={() => setAttempt((value) => value + 1)}>
             重试
-          </button>
+          </Button>
         )}
       </EmptyState>
     );

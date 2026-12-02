@@ -9,6 +9,7 @@ import { openIllustPage } from "../../lib/pixivWeb";
 import type { OnlineIllust } from "../../types/ipc";
 import { ContextMenu, type MenuItem } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
+import { TriButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 
 interface OnlineCardProps {
@@ -230,11 +231,9 @@ export function OnlineCard({ item, onOpen, onBookmark, bookmarked }: OnlineCardP
           </p>
           <div className="flex flex-wrap gap-2">
             {item.tags.map((tag) => (
-              <button
+              <TriButton
                 key={tag}
-                type="button"
-                className="tri-btn"
-                data-active={mutedHere.has(tag)}
+                active={mutedHere.has(tag)}
                 disabled={mutedHere.has(tag)}
                 onClick={() => {
                   setMutedHere((previous) => new Set(previous).add(tag));
@@ -249,7 +248,7 @@ export function OnlineCard({ item, onOpen, onBookmark, bookmarked }: OnlineCardP
                 }}
               >
                 {tag}
-              </button>
+              </TriButton>
             ))}
           </div>
           {muteError && <p className="text-micro text-danger">{muteError}</p>}

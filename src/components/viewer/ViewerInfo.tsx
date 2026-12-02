@@ -268,7 +268,7 @@ export function ViewerInfo({
       >
         <Button
           icon={<Star size={14} fill={isFaved ? "currentColor" : "none"} />}
-          className={isFaved ? undefined : "btn-primary"}
+          variant={isFaved ? "outline" : "primary"}
           style={
             isFaved
               ? {

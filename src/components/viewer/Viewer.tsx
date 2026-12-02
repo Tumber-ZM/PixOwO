@@ -7,6 +7,7 @@ import { useUi } from "../../stores/ui";
 import type { AppError, ArtworkDetail } from "../../types/ipc";
 import { ContextMenu } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
+import { Button, Checkbox, IconButton } from "../ui";
 import { FavoritePicker } from "./FavoritePicker";
 import { ViewerImage, type ViewerImageHandle } from "./ViewerImage";
 import { ViewerInfo } from "./ViewerInfo";
@@ -193,45 +194,37 @@ export function Viewer({
 
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="flex h-12 shrink-0 items-center gap-3 px-4">
-          <button
-            type="button"
-            className="btn inline-flex items-center gap-2"
+          <Button
             style={{ color: "var(--viewer-text)", borderColor: "var(--viewer-line)" }}
             onClick={onClose}
+            icon={<ArrowLeft size={14} />}
           >
-            <ArrowLeft size={14} />
             返回
-          </button>
+          </Button>
 
           <div className="ml-2 flex items-center gap-1">
-            <button
-              type="button"
-              className="icon-btn"
+            <IconButton
               style={{ color: "var(--viewer-text-2)" }}
+              label="上一个作品（←）"
               onClick={goPrev}
               disabled={index <= 0}
-              title="上一个作品（←）"
-              aria-label="上一个作品"
             >
               <ChevronLeft size={16} />
-            </button>
+            </IconButton>
             <span
               className="min-w-[52px] text-center text-micro"
               style={{ color: "var(--viewer-text-2)" }}
             >
               {index + 1} / {artworkIds.length}
             </span>
-            <button
-              type="button"
-              className="icon-btn"
+            <IconButton
               style={{ color: "var(--viewer-text-2)" }}
+              label="下一个作品（→）"
               onClick={goNext}
               disabled={index >= artworkIds.length - 1}
-              title="下一个作品（→）"
-              aria-label="下一个作品"
             >
               <ChevronRight size={16} />
-            </button>
+            </IconButton>
           </div>
           {error && (
             <span className="text-micro" style={{ color: "var(--color-danger)" }}>
@@ -307,14 +300,9 @@ export function Viewer({
         onConfirm={handleDelete}
       >
         <p>将从库中移除「{detail?.title ?? `Pixiv ${detail?.pixiv_id}`}」。</p>
-        <label className="mt-3 flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={deleteFiles}
-            onChange={(event) => setDeleteFiles(event.currentTarget.checked)}
-          />
-          <span>同时删除本地源文件</span>
-        </label>
+        <div className="mt-3">
+          <Checkbox checked={deleteFiles} onChange={setDeleteFiles} label="同时删除本地源文件" />
+        </div>
       </Dialog>
     </div>
   );

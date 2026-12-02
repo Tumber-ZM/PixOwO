@@ -2,6 +2,7 @@ import { Cloud, KeyRound, type LucideIcon } from "lucide-react";
 
 import { EmptyState } from "../../components/common/EmptyState";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
+import { Button } from "../../components/ui";
 import { useUi } from "../../stores/ui";
 
 interface OnlineEmptyProps {
@@ -32,9 +33,9 @@ export function OnlineEmpty({ label, icon: Icon, query }: OnlineEmptyProps) {
         hint="在线内容用设置里保存的 token 访问 Pixiv。填好之后回到这里即可。"
         icon={KeyRound}
       >
-        <button type="button" className="btn mt-1" onClick={() => setSettingsOpen(true)}>
+        <Button className="mt-1" onClick={() => setSettingsOpen(true)}>
           打开设置
-        </button>
+        </Button>
       </EmptyState>
     );
   }

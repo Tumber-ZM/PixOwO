@@ -387,6 +387,53 @@ a {
   }
 }
 
+/* ── 勾选框 ─────────────────────────────────────────────── */
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  cursor: pointer;
+}
+
+.checkbox-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-badge);
+  background: var(--color-surface);
+  color: var(--color-on-accent);
+  transition: background var(--dur-hover) var(--ease),
+    border-color var(--dur-hover) var(--ease);
+}
+
+.checkbox:hover .checkbox-box {
+  border-color: var(--color-accent-text);
+}
+
+.checkbox input:checked + .checkbox-box {
+  background: var(--color-accent-text);
+  border-color: var(--color-accent-text);
+}
+
+.checkbox:has(input:disabled) {
+  color: var(--color-text-3);
+  cursor: default;
+}
+
+/* sr-only 的 input 自己看不见焦点，把焦点环画在方盒上 */
+.checkbox:focus-within .checkbox-box {
+  outline: 1px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+[data-theme="dark"] .checkbox-box {
+  background: var(--color-surface-2);
+}
+
 /* 角标：全系统唯一允许 400 字重的地方 */
 .badge {
   display: inline-flex;
@@ -740,7 +787,7 @@ a {
    放在卡片规则之后，保证覆盖各组件自己的 outline 设定。 */
 :where(.btn, .icon-btn, .nav-item, .tri-btn, .page-btn, .viewer-chip,
        .ctx-item, .wall-card, .wall-tile, .tag-tile, .author-card,
-       .switch, .seg-item):focus-visible {
+       .switch, .seg-item, .checkbox):focus-visible {
   outline: 1px solid var(--color-focus);
   outline-offset: 2px;
 }

@@ -1,5 +1,5 @@
 import type { AppInfo } from "../../../types/ipc";
-import { Field, SectionCard } from "../../ui";
+import { Button, Field, SectionCard } from "../../ui";
 
 export interface AboutSectionProps {
   about: AppInfo | null;
@@ -34,9 +34,9 @@ export function AboutSection({
       </Field>
       <Field label="检查更新" description="启动时检查更新已移到「通用」">
         <div className="flex flex-wrap items-center justify-end gap-3">
-          <button type="button" className="btn" disabled={checking} onClick={onCheckNow}>
+          <Button disabled={checking} onClick={onCheckNow}>
             {checking ? "检查中…" : "检查更新"}
-          </button>
+          </Button>
           {updateMessage && <span className="text-micro text-text-2">{updateMessage}</span>}
         </div>
       </Field>
@@ -45,9 +45,9 @@ export function AboutSection({
           <span className="max-w-[240px] truncate text-micro text-text-3" title={repoUrl}>
             {repoUrl}
           </span>
-          <button type="button" className="btn shrink-0" onClick={onOpenRepo}>
+          <Button className="shrink-0" onClick={onOpenRepo}>
             打开仓库
-          </button>
+          </Button>
         </div>
       </Field>
     </SectionCard>

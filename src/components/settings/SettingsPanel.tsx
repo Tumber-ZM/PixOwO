@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Dialog } from "../dialog/Dialog";
+import { Button, IconButton } from "../ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { clearOnlineImageCache } from "../../lib/onlineImage";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
@@ -754,14 +755,13 @@ export function SettingsPanel() {
                 <p className="text-subheading text-text">{activeTab.label}</p>
                 <p className="mt-0.5 text-micro text-text-2">{activeTab.description}</p>
               </div>
-              <button
-                type="button"
-                className="icon-btn shrink-0"
+              <IconButton
+                className="shrink-0"
+                label="关闭设置"
                 onClick={requestClose}
-                aria-label="关闭设置"
               >
                 <X size={16} />
-              </button>
+              </IconButton>
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{section}</div>
@@ -779,22 +779,21 @@ export function SettingsPanel() {
                 )}
                 {error && <span className="break-all text-micro text-danger">{error}</span>}
               </div>
-              <button
-                type="button"
-                className="btn shrink-0"
+              <Button
+                className="shrink-0"
                 disabled={busy || !dirty}
                 onClick={discardChanges}
               >
                 放弃修改
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary shrink-0"
+              </Button>
+              <Button
+                variant="primary"
+                className="shrink-0"
                 disabled={busy || !dirty}
                 onClick={() => void saveAll()}
               >
                 {busy ? "保存中…" : "保存"}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

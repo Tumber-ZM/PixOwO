@@ -5,6 +5,7 @@ import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call } from "../../lib/ipc";
+import { TriButton } from "../../components/ui";
 import { useUi } from "../../stores/ui";
 import type { OnlinePage } from "../../types/ipc";
 import { OnlineEmpty } from "./OnlineEmpty";
@@ -76,14 +77,13 @@ export function SearchView() {
             <p className="text-micro text-text-3">最近搜索</p>
             <div className="flex flex-wrap gap-2">
               {history.map((word) => (
-                <button
+                <TriButton
                   key={word}
-                  type="button"
-                  className="tri-btn"
+                  active={false}
                   onClick={() => submitOnlineQuery(word)}
                 >
                   {word}
-                </button>
+                </TriButton>
               ))}
             </div>
           </div>

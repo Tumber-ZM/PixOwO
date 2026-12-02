@@ -1,4 +1,4 @@
-import { Field, NumberField, SectionCard, Select } from "../../ui";
+import { Button, Field, NumberField, SectionCard, Select } from "../../ui";
 import { Tooltip } from "../../common/Tooltip";
 
 const MODE_OPTIONS = [
@@ -85,24 +85,20 @@ export function NetworkSection({
         </Field>
 
         <div className="flex flex-wrap items-center gap-2 pt-3">
-          <button
-            type="button"
-            className="btn"
+          <Button
             disabled={webLoginBusy || busy}
             onClick={onWebLogin}
             title="打开 Pixiv 网页登录窗口，自动获取 Refresh Token 和 PHPSESSID"
           >
             {webLoginBusy ? "等待登录…" : "网页登录 Pixiv"}
-          </button>
-          <button
-            type="button"
-            className="btn"
+          </Button>
+          <Button
             disabled={selfChecking || busy}
             onClick={onDiagnoseSelf}
             title="用已保存的 token 查一下我是谁、私密收藏能读到多少"
           >
             {selfChecking ? "检查中…" : "检查私密收藏"}
-          </button>
+          </Button>
         </div>
         <p className="mt-2 text-micro text-text-2">
           {hasWebSession

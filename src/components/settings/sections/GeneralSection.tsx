@@ -1,4 +1,4 @@
-import { Field, SectionCard, SegmentedControl, Switch } from "../../ui";
+import { Button, Field, SectionCard, SegmentedControl, Switch } from "../../ui";
 import { Tooltip } from "../../common/Tooltip";
 import { useUi, type Theme } from "../../../stores/ui";
 
@@ -46,9 +46,9 @@ export function GeneralSection({
                 onChange={(event) => onDirChange(event.currentTarget.value)}
               />
             </div>
-            <button type="button" className="btn shrink-0" onClick={onPickDirectory}>
+            <Button className="shrink-0" onClick={onPickDirectory}>
               浏览…
-            </button>
+            </Button>
           </div>
         </Field>
       </SectionCard>

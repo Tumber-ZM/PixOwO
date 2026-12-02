@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { useUi, type Theme } from "../../stores/ui";
+import { IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 import { ONLINE_NAV } from "./nav";
 
@@ -57,15 +58,12 @@ export function OnlineSidebar() {
             <span className="text-micro text-text-3">在线</span>
           </span>
         )}
-        <button
-          type="button"
-          className="icon-btn"
+        <IconButton
+          label={collapsed ? "展开侧栏" : "折叠侧栏"}
           onClick={toggleSidebar}
-          title={collapsed ? "展开侧栏" : "折叠侧栏"}
-          aria-label={collapsed ? "展开侧栏" : "折叠侧栏"}
         >
           {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-        </button>
+        </IconButton>
       </div>
 
       <nav className="mt-6 flex flex-col gap-1 px-2">

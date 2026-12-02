@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 
 import { CMD, call } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
+import { IconButton } from "../ui";
 
 const TITLES: Record<string, string> = {
   scan: "正在扫描",
@@ -92,16 +93,14 @@ export function TaskProgress() {
     <div className="fixed bottom-6 right-6 z-50 w-[320px] rounded-card border border-line bg-surface p-4">
       <div className="flex items-center gap-2">
         <span className="text-body text-text">{title}</span>
-        <button
-          type="button"
-          className="icon-btn ml-auto"
+        <IconButton
+          className="ml-auto"
+          label={cancelling ? "正在取消…" : "取消任务"}
           onClick={cancel}
           disabled={cancelling}
-          title={cancelling ? "正在取消…" : "取消任务"}
-          aria-label="取消任务"
         >
           <X size={14} />
-        </button>
+        </IconButton>
       </div>
 
       <div className="mt-3 h-[2px] w-full overflow-hidden bg-surface-2">

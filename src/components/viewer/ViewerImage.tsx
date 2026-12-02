@@ -1,6 +1,8 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
+import { Button, IconButton } from "../ui";
+
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
 export interface ViewerImageHandle {
   zoomIn: () => void;
@@ -237,9 +239,9 @@ export function ViewerImage({
           }}
         />
       ) : error ? (
-        <button type="button" className="btn" onClick={onRetry}>
+        <Button onClick={onRetry}>
           图片加载失败，重试
-        </button>
+        </Button>
       ) : loading ? (
         <Loader2 size={20} className="animate-spin" style={{ color: "var(--viewer-text-2)" }} />
       ) : (
@@ -273,32 +275,28 @@ export function ViewerImage({
 
       {pageCount > 1 && (
         <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-2">
-          <button
-            type="button"
-            className="icon-btn"
+          <IconButton
             style={{ color: "var(--viewer-text-2)" }}
+            label="上一页"
             onClick={() => onPageChange(pageIndex - 1)}
             disabled={pageIndex <= 0}
-            aria-label="上一页"
           >
             <ChevronLeft size={14} />
-          </button>
+          </IconButton>
           <span
             className="text-label"
             style={{ color: "var(--viewer-text-2)", letterSpacing: "0.1em" }}
           >
             {pageIndex + 1} / {pageCount}
           </span>
-          <button
-            type="button"
-            className="icon-btn"
+          <IconButton
             style={{ color: "var(--viewer-text-2)" }}
+            label="下一页"
             onClick={() => onPageChange(pageIndex + 1)}
             disabled={pageIndex >= pageCount - 1}
-            aria-label="下一页"
           >
             <ChevronRight size={14} />
-          </button>
+          </IconButton>
         </div>
       )}
     </div>

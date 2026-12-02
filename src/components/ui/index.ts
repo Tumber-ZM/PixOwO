@@ -2,6 +2,8 @@ export { Badge } from "./Badge";
 export type { BadgeProps, BadgeTone } from "./Badge";
 export { Button } from "./Button";
 export type { ButtonProps } from "./Button";
+export { Checkbox } from "./Checkbox";
+export type { CheckboxProps } from "./Checkbox";
 export { Chip } from "./Chip";
 export type { ChipProps } from "./Chip";
 export { Dropdown } from "./Dropdown";

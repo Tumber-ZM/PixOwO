@@ -6,6 +6,7 @@ import { isOnlineIllustMuted } from "../../lib/mute";
 import { useUi } from "../../stores/ui";
 import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { EmptyState } from "../common/EmptyState";
+import { Button } from "../ui";
 import { OnlineGrid } from "./OnlineGrid";
 
 interface OnlineFeedProps {
@@ -200,9 +201,7 @@ export function OnlineFeed({
 
       {visible.length === 0 && !loading && error && (
         <EmptyState title="加载失败" hint={error.message}>
-          <button
-            type="button"
-            className="btn"
+          <Button
             onClick={() => {
               void call(CMD.onlineResetClient).catch(() => undefined);
               generation.current += 1;
@@ -213,7 +212,7 @@ export function OnlineFeed({
             }}
           >
             重试
-          </button>
+          </Button>
         </EmptyState>
       )}
 

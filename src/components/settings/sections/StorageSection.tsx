@@ -1,5 +1,5 @@
 import type { DataSizes } from "../../../types/ipc";
-import { Field, SectionCard } from "../../ui";
+import { Button, Field, SectionCard } from "../../ui";
 import { Tooltip } from "../../common/Tooltip";
 
 function formatSize(bytes: number | undefined): string {
@@ -59,14 +59,9 @@ export function StorageSection({
             <span className="text-label text-text-2">
               已缓存 {cacheBytes === null ? "…" : formatSize(cacheBytes)}
             </span>
-            <button
-              type="button"
-              className="btn"
-              disabled={cacheBusy}
-              onClick={onClearCache}
-            >
+            <Button disabled={cacheBusy} onClick={onClearCache}>
               {cacheBusy ? "清理中…" : "清空缓存"}
-            </button>
+            </Button>
           </div>
         </Field>
       </SectionCard>
@@ -80,14 +75,13 @@ export function StorageSection({
           }
           description="数据库、缩略图与元数据打包成 zip"
         >
-          <button
-            type="button"
-            className="btn shrink-0"
+          <Button
+            className="shrink-0"
             disabled={migrating}
             onClick={onExportBundle}
           >
             选择目录并导出…
-          </button>
+          </Button>
         </Field>
         <Field
           label={
@@ -97,24 +91,23 @@ export function StorageSection({
           }
           description="替换当前库，执行前自动备份"
         >
-          <button
-            type="button"
-            className="btn btn-danger shrink-0"
+          <Button
+            variant="danger"
+            className="shrink-0"
             disabled={migrating}
             onClick={onChooseBundle}
           >
             选择数据包…
-          </button>
+          </Button>
         </Field>
         <Field label="重新关联图片路径" description="图片搬家后按新位置重新关联">
-          <button
-            type="button"
-            className="btn shrink-0"
+          <Button
+            className="shrink-0"
             disabled={migrating}
             onClick={onRelink}
           >
             重新关联…
-          </button>
+          </Button>
         </Field>
         <Field
           label={
@@ -124,14 +117,13 @@ export function StorageSection({
           }
           description="从旧目录复制 archive.db、缩略图与元数据"
         >
-          <button
-            type="button"
-            className="btn shrink-0"
+          <Button
+            className="shrink-0"
             disabled={migrating}
             onClick={onPickLegacySource}
           >
             选择目录…
-          </button>
+          </Button>
         </Field>
 
         {migrating && <p className="mt-2 text-micro text-text-2">处理中…</p>}

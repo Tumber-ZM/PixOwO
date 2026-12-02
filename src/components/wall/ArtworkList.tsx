@@ -8,6 +8,7 @@ import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
 import { EmptyState } from "../common/EmptyState";
 import { Dialog } from "../dialog/Dialog";
+import { Button, Checkbox } from "../ui";
 import { FavoritePicker } from "../viewer/FavoritePicker";
 import { Viewer } from "../viewer/Viewer";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -301,14 +302,9 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
       {showBar && (
         <div className="mb-4 flex h-10 items-center gap-3">
           {onBack && (
-            <button
-              type="button"
-              className="btn inline-flex items-center gap-2"
-              onClick={onBack}
-            >
-              <ArrowLeft size={14} />
-              返回
-            </button>
+            <Button onClick={onBack} icon={<ArrowLeft size={14} />}>
+                返回
+              </Button>
           )}
           {heading && <span className="text-body text-text">{heading}</span>}
           {filtered && <span className="text-micro text-text-2">{summary}</span>}
@@ -325,9 +321,9 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
       ) : items.length === 0 ? (
         filtered ? (
           <EmptyState title="没有符合条件的作品" hint="换个关键词，或清除筛选条件">
-            <button type="button" className="btn mt-2" onClick={clearFilters}>
+            <Button className="mt-2" onClick={clearFilters}>
               清除筛选
-            </button>
+            </Button>
           </EmptyState>
         ) : (
           <EmptyState
@@ -494,14 +490,9 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
         onConfirm={runBatchDelete}
       >
         <p>将从库中移除选中的 {selected.size} 件作品。</p>
-        <label className="mt-3 flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={deleteFiles}
-            onChange={(event) => setDeleteFiles(event.currentTarget.checked)}
-          />
-          <span>同时删除本地源文件</span>
-        </label>
+        <div className="mt-3">
+          <Checkbox checked={deleteFiles} onChange={setDeleteFiles} label="同时删除本地源文件" />
+        </div>
       </Dialog>
 
       <Dialog

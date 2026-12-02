@@ -3,6 +3,7 @@ import { ChevronDown, Search } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { Dialog } from "../dialog/Dialog";
+import { TriButton } from "../ui";
 import { RANK_MODES, RANK_MODE_LABELS } from "./rankModes";
 
 /** 顶栏里的小下拉：和本地排序菜单同一套 tri-btn + 浮层样式 */
@@ -31,16 +32,15 @@ function Menu({
 
   return (
     <div className="relative" ref={ref}>
-      <button
-        type="button"
-        className="tri-btn inline-flex items-center gap-1"
-        data-active={active}
+      <TriButton
+        className="inline-flex items-center gap-1"
+        active={Boolean(active)}
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
       >
         {label}
         <ChevronDown size={12} />
-      </button>
+      </TriButton>
       {open && (
         <div
           className={`absolute left-0 top-full z-20 mt-2 ${width} rounded-btn border border-line bg-surface p-1`}
@@ -171,11 +171,9 @@ function RankModeMenu() {
           </p>
           <div className="flex flex-wrap gap-2">
             {RANK_MODES.map(({ key, label }) => (
-              <button
+              <TriButton
                 key={key}
-                type="button"
-                className="tri-btn"
-                data-active={draft.includes(key)}
+                active={draft.includes(key)}
                 onClick={() =>
                   setDraft((previous) =>
                     previous.includes(key)
@@ -185,7 +183,7 @@ function RankModeMenu() {
                 }
               >
                 {label}
-              </button>
+              </TriButton>
             ))}
           </div>
         </div>
@@ -201,23 +199,19 @@ function RecommendModeToggle() {
 
   return (
     <div className="flex items-center gap-1">
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={mode === "home"}
+      <TriButton
+        active={mode === "home"}
         onClick={() => setMode("home")}
       >
         推荐
-      </button>
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={mode === "r18"}
+      </TriButton>
+      <TriButton
+        active={mode === "r18"}
         onClick={() => setMode("r18")}
         title="网页版 discovery 的 R18 发现，需要在设置 → 在线填网页会话"
       >
         R18 发现
-      </button>
+      </TriButton>
     </div>
   );
 }
@@ -229,22 +223,18 @@ function FollowRestrictToggle() {
 
   return (
     <div className="flex items-center gap-1">
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={restrict === "public"}
+      <TriButton
+        active={restrict === "public"}
         onClick={() => setRestrict("public")}
       >
         公开关注
-      </button>
-      <button
-        type="button"
-        className="tri-btn"
-        data-active={restrict === "private"}
+      </TriButton>
+      <TriButton
+        active={restrict === "private"}
         onClick={() => setRestrict("private")}
       >
         私密关注
-      </button>
+      </TriButton>
     </div>
   );
 }

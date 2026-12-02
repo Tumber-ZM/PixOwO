@@ -5,6 +5,7 @@ import { Heart, Plus, Search } from "lucide-react";
 import { ContextMenu } from "../components/common/ContextMenu";
 import { EmptyState } from "../components/common/EmptyState";
 import { Dialog } from "../components/dialog/Dialog";
+import { Button } from "../components/ui";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { useUi } from "../stores/ui";
@@ -158,14 +159,13 @@ export function Favorites() {
     <div className="px-6 py-4">
       <div className="mb-4 flex h-10 items-center">
         <span className="text-body text-text">本地收藏</span>
-        <button
-          type="button"
-          className="btn ml-auto inline-flex items-center gap-2"
+        <Button
+          className="ml-auto"
           onClick={() => setCreateOpen(true)}
+          icon={<Plus size={14} />}
         >
-          <Plus size={14} />
           新建本地收藏
-        </button>
+        </Button>
       </div>
 
       {error ? (

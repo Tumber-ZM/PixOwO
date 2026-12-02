@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { CMD, call } from "../../lib/ipc";
 import type { SettingsView, UpdateInfo } from "../../types/ipc";
+import { Button, IconButton } from "../ui";
 
 /** 启动后延迟多久检查：错开首屏加载，晚一点再联网。 */
 const START_DELAY_MS = 4000;
@@ -56,26 +57,17 @@ export function UpdateToast() {
       <p className="text-label text-text">发现新版本 {info.latest}</p>
       <p className="mt-1 text-micro text-text-2">当前版本 v{info.current}</p>
       <div className="mt-3 flex items-center gap-2">
-        <button
-          type="button"
-          className="btn"
+        <Button
           onClick={() => {
             void openUrl(info.url);
           }}
         >
           前往下载
-        </button>
-        <button type="button" className="btn" onClick={ignore}>
-          忽略此版本
-        </button>
-        <button
-          type="button"
-          className="icon-btn ml-auto"
-          onClick={() => setInfo(null)}
-          aria-label="关闭"
-        >
+        </Button>
+        <Button onClick={ignore}>忽略此版本</Button>
+        <IconButton className="ml-auto" label="关闭" onClick={() => setInfo(null)}>
           ×
-        </button>
+        </IconButton>
       </div>
     </div>
   );

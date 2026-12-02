@@ -3,6 +3,7 @@ import { Search } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi, type PageSearchKey, type ViewKey } from "../../stores/ui";
+import { TriButton } from "../ui";
 
 const PLACEHOLDERS: Record<PageSearchKey, string> = {
   authors: "搜索作者…",
@@ -43,15 +44,15 @@ function RefreshAvatarsButton() {
 
   return (
     <div className="flex items-center gap-3">
-      <button
-        type="button"
-        className="tri-btn shrink-0"
+      <TriButton
+        active={false}
+        className="shrink-0"
         onClick={refresh}
         disabled={refreshing}
         title="用作者 ID 从 Pixiv 重新获取并覆盖本地头像"
       >
         {refreshing ? "更新中…" : "更新作者头像"}
-      </button>
+      </TriButton>
       {notice && <span className="text-micro text-text-2">{notice}</span>}
     </div>
   );
