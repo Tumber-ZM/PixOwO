@@ -84,15 +84,17 @@ pub async fn scan_directory(
     joined
 }
 
-/// 在资源管理器里定位文件。
+/// 在资源管理器里定位文件，或者直接打开一个目录。
 ///
-/// 用 `explorer /select,"path"`：它会打开父目录并选中目标文件。
-/// 路径里如果带引号会破坏参数解析，先剔掉；文件不存在就直接报错，
+/// 文件用 `explorer /select,"path"`：它会打开父目录并选中目标文件。
+/// 路径里如果带引号会破坏参数解析，先剔掉；目标不存在就直接报错，
 /// 否则 explorer 会静默打开「此电脑」，用户以为按钮没生效。
 #[tauri::command]
 pub fn open_in_folder(path: String) -> AppResult<()> {
     let target = PathBuf::from(&path);
-    if !target.is_file() {
+    // 目录也要支持：设置页「打开日志目录」是直接把目录本身打开。
+    let is_dir = target.is_dir();
+    if !is_dir && !target.is_file() {
         return Err(AppError::not_found(format!("文件不存在：{path}")));
     }
 
@@ -105,8 +107,14 @@ pub fn open_in_folder(path: String) -> AppResult<()> {
         // 于是退回到默认目录（文档）——正是"只定位到文档文件夹"的症状。
         // raw_arg 不转义，生成的命令行是 `explorer /select,"C:\My Files\a.jpg"`。
         let cleaned = path.replace('"', "");
+        let arg = if is_dir {
+            // 目录：直接打开它自己
+            format!("\"{cleaned}\"")
+        } else {
+            format!("/select,\"{cleaned}\"")
+        };
         std::process::Command::new("explorer")
-            .raw_arg(format!("/select,\"{cleaned}\""))
+            .raw_arg(arg)
             .spawn()
             .map_err(|error| AppError::internal(format!("调用资源管理器失败：{error}")))?;
         return Ok(());

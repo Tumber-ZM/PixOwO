@@ -1,6 +1,7 @@
 mod commands;
 mod db;
 mod error;
+pub mod logging;
 pub mod migration;
 mod models;
 mod net;
@@ -20,6 +21,10 @@ pub fn run() {
         unsafe {
             std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &webview);
         }
+
+        // 运行日志：每次启动新建 data/logs/pixowo-*.log，保留最近 20 个。
+        // 初始化失败只降级成 stderr，不能拦住启动。
+        let _ = logging::init();
     }
 
     tauri::Builder::default()
@@ -86,6 +91,8 @@ pub fn run() {
             commands::favorites::delete_favorite,
             commands::favorites::list_favorites,
             commands::favorites::remove_from_favorite,
+            commands::log::log_directory,
+            commands::log::log_frontend,
             commands::migration::import_legacy,
             commands::migration::data_sizes,
             commands::migration::export_data_bundle,

@@ -1881,6 +1881,7 @@ impl PixivClient {
             ));
         }
         if status == reqwest::StatusCode::NOT_FOUND {
+            crate::logging::write("WARN", "online", &format!("HTTP 404: {}", response.url()));
             return Err(AppError::not_found("Pixiv 上没有找到这个资源"));
         }
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -2145,6 +2146,11 @@ impl PixivClient {
             }
             self.note_success();
             self.invalidate_comment_cache(illust_id);
+            crate::logging::write(
+                "INFO",
+                "comment",
+                &format!("发布评论成功 illust={illust_id} parent={parent_comment_id:?}"),
+            );
             return Ok(());
         }
     }
@@ -2208,6 +2214,11 @@ impl PixivClient {
                 )));
             }
             self.note_success();
+            crate::logging::write(
+                "INFO",
+                "comment",
+                &format!("删除评论成功 comment={comment_id}"),
+            );
             return Ok(());
         }
     }

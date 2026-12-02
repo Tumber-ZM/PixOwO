@@ -10,9 +10,13 @@ pub struct AppError {
 
 impl AppError {
     pub fn new(code: &str, message: impl Into<String>) -> Self {
+        let message = message.into();
+        // 所有构造都走 new，这里打一行就覆盖了全部后端错误。
+        // logging::write 不构造 AppError，不会递归。
+        crate::logging::write("ERROR", "app_error", &format!("[{code}] {message}"));
         Self {
             code: code.to_string(),
-            message: message.into(),
+            message,
         }
     }
 

@@ -50,6 +50,9 @@ export const CMD = {
   importLegacy: "import_legacy",
   appInfo: "app_info",
   checkUpdate: "check_update",
+  // 运行日志
+  logFrontend: "log_frontend",
+  logDirectory: "log_directory",
   // 在线模式
   onlineRecommended: "online_recommended",
   onlineDiscovery: "online_discovery",

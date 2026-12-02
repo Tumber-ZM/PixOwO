@@ -2,6 +2,7 @@ pub mod artworks;
 pub mod browse;
 pub mod download;
 pub mod favorites;
+pub mod log;
 pub mod migration;
 pub mod mute;
 pub mod online;
