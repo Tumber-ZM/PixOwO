@@ -68,7 +68,7 @@ fn cache_ttl(url: &str) -> Duration {
     } else if url.contains("/v1/user/detail") {
         // 关注状态会变：缓存太久会让作者页一直显示「未关注」
         Duration::from_secs(120)
-    } else if url.contains("/v1/illust/comments") {
+    } else if url.contains("/illust/comments") {
         // 点赞状态与新增评论变化快：短缓存，发评论后还有显式失效
         Duration::from_secs(60)
     } else if url.contains("/v1/illust/ranking")
@@ -1551,6 +1551,45 @@ mod tests {
         assert_eq!(parsed[0].name, "作者");
         assert!(parsed[0].is_followed);
     }
+
+    #[test]
+    fn parses_comment_avatar_across_v3_and_v1() {
+        // v3：头像在 profile_image_urls.medium
+        let v3: Value = serde_json::from_str(
+            r#"{
+                "id": 1,
+                "comment": "hi",
+                "user": {
+                    "id": 2,
+                    "name": "u",
+                    "profile_image_urls": { "medium": "https://i.pximg.net/v3.jpg" }
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_comment(&v3).and_then(|c| c.user_avatar).as_deref(),
+            Some("https://i.pximg.net/v3.jpg")
+        );
+
+        // v1：头像在 px_50x50
+        let v1: Value = serde_json::from_str(
+            r#"{
+                "id": 2,
+                "comment": "hi",
+                "user": {
+                    "id": 2,
+                    "name": "u",
+                    "profile_image_urls": { "px_50x50": "https://i.pximg.net/v1.jpg" }
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            parse_comment(&v1).and_then(|c| c.user_avatar).as_deref(),
+            Some("https://i.pximg.net/v1.jpg")
+        );
+    }
 }
 
 // ── 在线浏览 ──────────────────────────────────────────────────
@@ -1970,24 +2009,32 @@ impl PixivClient {
     fn invalidate_comment_cache(&self, illust_id: i64) {
         if let Ok(mut guard) = self.api_cache.lock() {
             guard.retain(|key, _| {
-                !key.contains(&format!("/v1/illust/comments?illust_id={illust_id}"))
+                // v3 与 v1 的评论列表都要清：免得发完评论还看到旧列表
+                !key.contains(&format!("/illust/comments?illust_id={illust_id}"))
             });
         }
     }
 
     /// 发布评论。成功后清评论缓存，列表下次拉取能看到新评论。
+    ///
+    /// 2024 年 4 月起 Pixiv 的评论写接口迁到 v3（v1 返回 404）：
+    /// 候选顺序为 v1 → v3，只有 404 才换下一个候选，其它错误立即返回。
     pub async fn add_comment(&self, illust_id: i64, comment: &str) -> AppResult<()> {
-        let url = format!("{API_BASE}/v1/illust/comment/add");
+        let candidates = [
+            format!("{API_BASE}/v1/illust/comment/add"),
+            format!("{API_BASE}/v3/illust/comment/add"),
+        ];
         let form = vec![
             ("illust_id", illust_id.to_string()),
             ("comment", comment.to_string()),
         ];
         let mut auth_retried = false;
+        let mut candidate = 0usize;
         loop {
             self.ensure_online_ready()?;
             self.throttle_online().await;
             let token = self.access_token().await?;
-            let response = stamp(self.http.post(&url))
+            let response = stamp(self.http.post(&candidates[candidate]))
                 .bearer_auth(token)
                 .form(&form)
                 .timeout(REQUEST_TIMEOUT)
@@ -2019,6 +2066,11 @@ impl PixivClient {
                     "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
                 ));
             }
+            // v1 已下线时返回 404：换 v3 再发一次，其它错误按原逻辑处理
+            if status == reqwest::StatusCode::NOT_FOUND && candidate + 1 < candidates.len() {
+                candidate += 1;
+                continue;
+            }
             if !status.is_success() {
                 let body: Value = response.json().await.unwrap_or(Value::Null);
                 let message = body
@@ -2041,18 +2093,24 @@ impl PixivClient {
     }
 
     /// 点赞 / 取消点赞评论。
+    ///
+    /// 与发布评论同理：候选 v1 → v3，只有 404 才换下一个候选。
     pub async fn set_comment_like(&self, comment_id: i64, liked: bool) -> AppResult<()> {
-        let url = format!("{API_BASE}/v1/illust/comment/like");
+        let candidates = [
+            format!("{API_BASE}/v1/illust/comment/like"),
+            format!("{API_BASE}/v3/illust/comment/like"),
+        ];
         let form = vec![
             ("comment_id", comment_id.to_string()),
             ("action", if liked { "add".to_string() } else { "remove".to_string() }),
         ];
         let mut auth_retried = false;
+        let mut candidate = 0usize;
         loop {
             self.ensure_online_ready()?;
             self.throttle_online().await;
             let token = self.access_token().await?;
-            let response = stamp(self.http.post(&url))
+            let response = stamp(self.http.post(&candidates[candidate]))
                 .bearer_auth(token)
                 .form(&form)
                 .timeout(REQUEST_TIMEOUT)
@@ -2083,6 +2141,11 @@ impl PixivClient {
                 return Err(AppError::internal(
                     "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
                 ));
+            }
+            // v1 已下线时返回 404：换 v3 再发一次，其它错误按原逻辑处理
+            if status == reqwest::StatusCode::NOT_FOUND && candidate + 1 < candidates.len() {
+                candidate += 1;
+                continue;
             }
             if !status.is_success() {
                 let body: Value = response.json().await.unwrap_or(Value::Null);
@@ -2401,23 +2464,24 @@ impl PixivClient {
 
     /// 一页评论。offset 为页偏移（0 起，步长 20）。
     ///
-    /// 个别作品/风控场景下 v1 会返回 404（伪装成资源不存在），
-    /// 这里对 404 再试一次 v2，仍失败则给出可读文案而不是「资源不存在」。
+    /// 2024 年 4 月起 Pixiv 把作品评论接口从 `/v1/illust/comments` 迁到
+    /// `/v3/illust/comments`，v1/v2 都返回 404：这里 v3 优先，只有 404
+    /// 才回退 v1 兜底旧环境，仍失败则给出可读文案而不是「资源不存在」。
     pub async fn illust_comments(
         &self,
         illust_id: i64,
         offset: Option<i64>,
     ) -> AppResult<OnlineCommentPage> {
         let offset = offset.unwrap_or(0).max(0);
-        let v1 =
-            format!("{API_BASE}/v1/illust/comments?illust_id={illust_id}&offset={offset}&limit=20");
-        match self.api_get_online(&v1).await {
+        let v3 =
+            format!("{API_BASE}/v3/illust/comments?illust_id={illust_id}&offset={offset}&limit=20");
+        match self.api_get_online(&v3).await {
             Ok(value) => Ok(parse_comment_page(&value)),
             Err(error) if error.code == "NOT_FOUND" => {
-                let v2 = format!(
-                    "{API_BASE}/v2/illust/comments?illust_id={illust_id}&offset={offset}&limit=20"
+                let v1 = format!(
+                    "{API_BASE}/v1/illust/comments?illust_id={illust_id}&offset={offset}&limit=20"
                 );
-                match self.api_get_online(&v2).await {
+                match self.api_get_online(&v1).await {
                     Ok(value) => Ok(parse_comment_page(&value)),
                     Err(second) if second.code == "NOT_FOUND" => Err(AppError::not_found(
                         "该作品的评论不可读取：可能已关闭评论、作品已删除或当前账号不可见",
@@ -2619,10 +2683,11 @@ fn parse_comment(value: &Value) -> Option<OnlineComment> {
             .unwrap_or("")
             .to_string(),
         user_avatar: user
-            // 评论里的 user 直接把 profile_image_urls 铺在顶层（不像详情嵌在 user.profile），
-            // 两种形态都兜住，避免头像永远为空
+            // 评论里的 user 直接把 profile_image_urls 铺在顶层（不像详情嵌在 user.profile）。
+            // v3 的头像在 profile_image_urls.medium，v1 是 px_50x50：依次兜住。
             .and_then(|u| {
-                u.pointer("/profile_image_urls/px_50x50")
+                u.pointer("/profile_image_urls/medium")
+                    .or_else(|| u.pointer("/profile_image_urls/px_50x50"))
                     .or_else(|| u.pointer("/profile/image_urls/px_50x50"))
             })
             .and_then(Value::as_str)
