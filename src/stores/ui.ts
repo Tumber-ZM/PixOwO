@@ -176,6 +176,9 @@ interface UiState {
 
   /** 安全模式：全局模糊所有图片，防止内容外泄 */
   safeMode: boolean;
+  /** 在线模式收藏后自动下载到本地库：设置页保存时写入，收藏时读取 */
+  autoDownloadOnBookmark: boolean;
+  setAutoDownloadOnBookmark: (value: boolean) => void;
   settingsOpen: boolean;
 
   /** 右下角通知堆叠：同步/订阅/校验完成等一次性反馈 */
@@ -268,6 +271,7 @@ export const useUi = create<UiState>()(
       onlineAuthor: null,
       onlineDownloads: [],
       safeMode: false,
+      autoDownloadOnBookmark: false,
       settingsOpen: false,
       toasts: [],
       pendingTag: null,
@@ -355,6 +359,7 @@ export const useUi = create<UiState>()(
           theme: s.theme === "light" ? "dark" : s.theme === "dark" ? "system" : "light",
         })),
       toggleSafeMode: () => set((s) => ({ safeMode: !s.safeMode })),
+      setAutoDownloadOnBookmark: (autoDownloadOnBookmark) => set({ autoDownloadOnBookmark }),
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       pushToast: (toast) => {
         const id = nextToastId++;

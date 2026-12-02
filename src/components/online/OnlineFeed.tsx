@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { isOnlineIllustMuted } from "../../lib/mute";
+import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useUi } from "../../stores/ui";
 import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { EmptyState } from "../common/EmptyState";
@@ -142,6 +143,10 @@ export function OnlineFeed({
         ),
       );
       setOnlineBookmark(item.illust_id, nextBookmarked);
+      // 收藏成功且开关打开时，顺带入库一份（下载内部自己去重）
+      if (nextBookmarked && useUi.getState().autoDownloadOnBookmark) {
+        downloadOnlineIllust({ ...item, is_bookmarked: true });
+      }
       setBookmarkError(null);
     } catch (reason: unknown) {
       setBookmarkError(isAppError(reason) ? reason.message : String(reason));

@@ -20,6 +20,8 @@ export interface BrowseSectionProps {
   onPreviewQualityChange: (value: string) => void;
   detailQuality: string;
   onDetailQualityChange: (value: string) => void;
+  autoDownloadOnBookmark: boolean;
+  onAutoDownloadOnBookmarkChange: (value: boolean) => void;
 
   tagDraft: string;
   onTagDraftChange: (value: string) => void;
@@ -67,6 +69,8 @@ export function BrowseSection({
   onPreviewQualityChange,
   detailQuality,
   onDetailQualityChange,
+  autoDownloadOnBookmark,
+  onAutoDownloadOnBookmarkChange,
   tagDraft,
   onTagDraftChange,
   userDraft,
@@ -120,6 +124,16 @@ export function BrowseSection({
       <SectionCard title="内容显示">
         <Field label="安全模式" description="模糊所有图片，侧栏可快速切换">
           <Switch checked={safeMode} onChange={() => toggleSafeMode()} label="安全模式" />
+        </Field>
+        <Field
+          label="收藏后自动下载"
+          description="在在线模式收藏作品后，自动把原图下载进本地资料库"
+        >
+          <Switch
+            checked={autoDownloadOnBookmark}
+            onChange={onAutoDownloadOnBookmarkChange}
+            label="收藏后自动下载"
+          />
         </Field>
       </SectionCard>
 

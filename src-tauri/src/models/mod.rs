@@ -210,6 +210,8 @@ pub struct SettingsView {
     pub check_update_on_start: bool,
     /// 用户点过「忽略此版本」时记下的版本号
     pub skipped_version: Option<String>,
+    /// 在线模式收藏作品后自动下载到本地资料库
+    pub online_auto_download_on_bookmark: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -231,6 +233,7 @@ pub struct SettingsInput {
     pub theme: Option<String>,
     pub check_update_on_start: Option<bool>,
     pub skipped_version: Option<String>,
+    pub online_auto_download_on_bookmark: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]

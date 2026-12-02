@@ -260,6 +260,8 @@ export interface SettingsView {
   theme: string;
   check_update_on_start: boolean;
   skipped_version: string | null;
+  /** 在线模式收藏后自动下载到本地资料库 */
+  online_auto_download_on_bookmark: boolean;
 }
 
 /** 保存设置时只传改动的字段。 */
@@ -281,6 +283,7 @@ export interface SettingsInput {
   theme?: string;
   check_update_on_start?: boolean;
   skipped_version?: string;
+  online_auto_download_on_bookmark?: boolean;
 }
 
 /** 「关于」页展示的应用信息。 */

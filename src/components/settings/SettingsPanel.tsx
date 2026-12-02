@@ -72,6 +72,7 @@ interface SettingsSnapshot {
   onlineConcurrency: string;
   onlineDelay: string;
   checkOnStart: boolean;
+  autoDownloadOnBookmark: boolean;
 }
 
 /**
@@ -118,6 +119,8 @@ export function SettingsPanel() {
   const [detailQuality, setDetailQuality] = useState("large");
   const [onlineConcurrency, setOnlineConcurrency] = useState("4");
   const [onlineDelay, setOnlineDelay] = useState("600");
+  /** 在线模式收藏后自动下载到本地库 */
+  const [autoDownloadOnBookmark, setAutoDownloadOnBookmark] = useState(false);
   const [cacheBytes, setCacheBytes] = useState<number | null>(null);
   const [cacheBusy, setCacheBusy] = useState(false);
 
@@ -218,6 +221,7 @@ export function SettingsPanel() {
         setOnlineConcurrency(String(view.online_concurrency));
         setOnlineDelay(String(view.online_api_delay_ms));
         setCheckOnStart(view.check_update_on_start);
+        setAutoDownloadOnBookmark(view.online_auto_download_on_bookmark);
         setHasToken(view.has_token);
         setHasWebSession(view.has_web_session);
         setToken("");
@@ -240,6 +244,7 @@ export function SettingsPanel() {
           onlineConcurrency: String(view.online_concurrency),
           onlineDelay: String(view.online_api_delay_ms),
           checkOnStart: view.check_update_on_start,
+          autoDownloadOnBookmark: view.online_auto_download_on_bookmark,
         });
       })
       .catch((reason: unknown) => {
@@ -295,6 +300,7 @@ export function SettingsPanel() {
         online_concurrency: Math.min(8, Math.max(1, Math.floor(Number(onlineConcurrency) || 4))),
         online_api_delay_ms: Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600))),
         check_update_on_start: checkOnStart,
+        online_auto_download_on_bookmark: autoDownloadOnBookmark,
       };
       // token 留空表示「不修改」，避免误清空
       if (nextToken) input.refresh_token = nextToken;
@@ -318,7 +324,10 @@ export function SettingsPanel() {
         onlineConcurrency: String(Math.min(8, Math.max(1, Math.floor(Number(onlineConcurrency) || 4)))),
         onlineDelay: String(Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600)))),
         checkOnStart,
+        autoDownloadOnBookmark,
       });
+      // 收藏触发读的是全局状态，保存成功后立刻同步
+      useUi.getState().setAutoDownloadOnBookmark(autoDownloadOnBookmark);
       if (nextToken) {
         setHasToken(true);
         // 后端保存 token 成功后会自动把当前账号加进「收藏订阅」，通知列表重新取数
@@ -349,6 +358,7 @@ export function SettingsPanel() {
       onlineConcurrency !== snapshot.onlineConcurrency ||
       onlineDelay !== snapshot.onlineDelay ||
       checkOnStart !== snapshot.checkOnStart ||
+      autoDownloadOnBookmark !== snapshot.autoDownloadOnBookmark ||
       // token 输入框留空表示「不修改」，填了就是未保存的改动
       token.trim() !== "");
 
@@ -367,6 +377,7 @@ export function SettingsPanel() {
     setOnlineConcurrency(snapshot.onlineConcurrency);
     setOnlineDelay(snapshot.onlineDelay);
     setCheckOnStart(snapshot.checkOnStart);
+    setAutoDownloadOnBookmark(snapshot.autoDownloadOnBookmark);
     setToken("");
     setError(null);
   };
@@ -675,6 +686,8 @@ export function SettingsPanel() {
             onPreviewQualityChange={setPreviewQuality}
             detailQuality={detailQuality}
             onDetailQualityChange={setDetailQuality}
+            autoDownloadOnBookmark={autoDownloadOnBookmark}
+            onAutoDownloadOnBookmarkChange={setAutoDownloadOnBookmark}
             tagDraft={tagDraft}
             onTagDraftChange={setTagDraft}
             userDraft={userDraft}

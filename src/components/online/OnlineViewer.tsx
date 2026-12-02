@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Heart, X } from "lucide-react";
+import { Bookmark, Download, X } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
@@ -77,6 +77,10 @@ export function OnlineViewer() {
       });
       setBookmarked(nextBookmarked);
       setOnlineBookmark(item.illust_id, nextBookmarked);
+      // 收藏成功且开关打开时，顺带入库一份（下载内部自己去重）
+      if (nextBookmarked && useUi.getState().autoDownloadOnBookmark) {
+        downloadOnlineIllust({ ...item, is_bookmarked: true });
+      }
       setError(null);
     } catch (reason: unknown) {
       setError(isAppError(reason) ? reason.message : String(reason));
@@ -226,7 +230,7 @@ export function OnlineViewer() {
           <Button
             disabled={busy}
             onClick={toggleBookmark}
-            icon={<Heart size={14} fill={isBookmarked ? "currentColor" : "none"} />}
+            icon={<Bookmark size={14} fill={isBookmarked ? "currentColor" : "none"} />}
           >
             {isBookmarked ? "已收藏" : "收藏"}
           </Button>

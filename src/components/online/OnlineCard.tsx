@@ -1,4 +1,4 @@
-import { Bookmark, Download, Heart, Layers, RotateCw } from "lucide-react";
+import { Bookmark, Download, Layers, RotateCw } from "lucide-react";
 import { useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
@@ -184,11 +184,7 @@ export function OnlineCard({ item, onOpen, onBookmark, bookmarked }: OnlineCardP
               onBookmark(item);
             }}
           >
-            {bookmarked ? (
-              <Heart size={11} fill="currentColor" />
-            ) : (
-              <Bookmark size={11} />
-            )}
+            <Bookmark size={11} fill={bookmarked ? "currentColor" : "none"} />
           </button>
 
           <button

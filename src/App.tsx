@@ -12,6 +12,7 @@ import { applyTheme, watchSystemTheme } from "./lib/theme";
 import { CMD, call } from "./lib/ipc";
 import { refreshMuteRules } from "./lib/mute";
 import { useUi, type ScanTask } from "./stores/ui";
+import type { SettingsView } from "./types/ipc";
 
 export default function App() {
   const theme = useUi((state) => state.theme);
@@ -140,6 +141,13 @@ export default function App() {
     void call<string | null>(CMD.takeStartupNotice)
       .then((notice) => {
         if (notice) setStartupNotice(notice);
+      })
+      .catch(() => undefined);
+
+    // 在线「收藏后自动下载」开关存在设置文件里：启动时同步一次到全局状态
+    void call<SettingsView>(CMD.getSettings)
+      .then((view) => {
+        useUi.getState().setAutoDownloadOnBookmark(view.online_auto_download_on_bookmark);
       })
       .catch(() => undefined);
   }, []);

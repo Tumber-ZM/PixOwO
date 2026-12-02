@@ -69,6 +69,8 @@ struct SettingsFile {
     thumbnail_size: Option<u32>,
     check_update_on_start: Option<bool>,
     skipped_version: Option<String>,
+    #[serde(default)]
+    online_auto_download_on_bookmark: Option<bool>,
 }
 
 fn settings_path() -> AppResult<PathBuf> {
@@ -182,6 +184,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
         theme: file.theme.clone().unwrap_or_else(|| "system".to_string()),
         check_update_on_start: file.check_update_on_start.unwrap_or(true),
         skipped_version: file.skipped_version.clone(),
+        online_auto_download_on_bookmark: file.online_auto_download_on_bookmark.unwrap_or(false),
     }
 }
 
@@ -303,6 +306,9 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     if let Some(value) = input.skipped_version {
         file.skipped_version = non_empty(Some(value));
     }
+    if let Some(value) = input.online_auto_download_on_bookmark {
+        file.online_auto_download_on_bookmark = Some(value);
+    }
 
     write_file(&file)?;
     Ok((file, token_saved))
@@ -348,6 +354,7 @@ mod tests {
         assert_eq!(view.thumbnail_size, DEFAULT_THUMBNAIL_SIZE);
         assert_eq!(view.theme, "system");
         assert!(view.check_update_on_start, "更新检查默认开启");
+        assert!(!view.online_auto_download_on_bookmark);
         assert!(view.skipped_version.is_none());
     }
 
