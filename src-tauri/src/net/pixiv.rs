@@ -2400,16 +2400,33 @@ impl PixivClient {
     }
 
     /// 一页评论。offset 为页偏移（0 起，步长 20）。
+    ///
+    /// 个别作品/风控场景下 v1 会返回 404（伪装成资源不存在），
+    /// 这里对 404 再试一次 v2，仍失败则给出可读文案而不是「资源不存在」。
     pub async fn illust_comments(
         &self,
         illust_id: i64,
         offset: Option<i64>,
     ) -> AppResult<OnlineCommentPage> {
         let offset = offset.unwrap_or(0).max(0);
-        let url =
+        let v1 =
             format!("{API_BASE}/v1/illust/comments?illust_id={illust_id}&offset={offset}&limit=20");
-        let value = self.api_get_online(&url).await?;
-        Ok(parse_comment_page(&value))
+        match self.api_get_online(&v1).await {
+            Ok(value) => Ok(parse_comment_page(&value)),
+            Err(error) if error.code == "NOT_FOUND" => {
+                let v2 = format!(
+                    "{API_BASE}/v2/illust/comments?illust_id={illust_id}&offset={offset}&limit=20"
+                );
+                match self.api_get_online(&v2).await {
+                    Ok(value) => Ok(parse_comment_page(&value)),
+                    Err(second) if second.code == "NOT_FOUND" => Err(AppError::not_found(
+                        "该作品的评论不可读取：可能已关闭评论、作品已删除或当前账号不可见",
+                    )),
+                    Err(second) => Err(second),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// 相关作品，复用在线列表解析。

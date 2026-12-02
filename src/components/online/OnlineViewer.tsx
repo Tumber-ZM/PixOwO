@@ -299,14 +299,16 @@ export function OnlineViewer() {
           )}
 
           {error && <p className="mt-2 text-micro text-danger">{error}</p>}
+        </div>
 
-          {/* 相关推荐：点一下切到那件作品 */}
+        {/* 相关推荐：固定在内容区下方、底部操作条上方，仅详情面板显示 */}
+        {panel === "detail" && (
           <OnlineRelated
             key={item.illust_id}
             illustId={item.illust_id}
             onOpen={openOnlineViewer}
           />
-        </div>
+        )}
 
         {/* 底部固定条：右下角三个图标按钮 */}
         <div
