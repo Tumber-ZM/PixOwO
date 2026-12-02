@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tauri::webview::PageLoadPayload;
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::commands::{online, settings};
@@ -53,8 +52,9 @@ pub struct WebLoginResult {
 /// 打开 Pixiv 的 App PKCE 登录窗口。
 ///
 /// 用户登录成功后，窗口会跳到 `/web/v1/users/auth/pixiv/callback?code=...`。
-/// 这里用 `on_page_load` 让回调页真正加载一次——回调响应里的 Set-Cookie 只有
-/// 在真正发出请求后才会生效——再异步用 code + code_verifier 换票并保存凭据。
+/// 这里用 `on_navigation` 在导航发起阶段捕获回调（外部页面加载事件不可靠），
+/// 命中后异步用 code + code_verifier 换票并保存凭据；回调导航仍然放行，
+/// 让回调页真正加载一次——回调响应里的 Set-Cookie 只有真正发出请求后才会生效。
 #[tauri::command]
 pub async fn web_login_start(
     app: AppHandle,
@@ -81,7 +81,7 @@ pub async fn web_login_start(
         .parse()
         .map_err(|error| AppError::internal(format!("登录地址无效：{error}")))?;
 
-    let app_for_load = app.clone();
+    let app_for_nav = app.clone();
     let window = WebviewWindowBuilder::new(
         &app,
         LOGIN_WINDOW_LABEL,
@@ -90,8 +90,12 @@ pub async fn web_login_start(
     .title("登录 Pixiv")
     .inner_size(520.0, 760.0)
     .center()
-    .on_page_load(move |_window, payload| {
-        handle_callback(&app_for_load, payload);
+    .on_navigation(move |url| {
+        // 在导航阶段捕获回调，比 on_page_load 可靠：外部页面可能不触发页面加载事件。
+        // 命中回调时提取 code、消费 PendingLogin 并异步换票。
+        handle_callback(&app_for_nav, url);
+        // 始终放行（含回调页）：回调响应里的 Set-Cookie 只有在真正发出请求后才会生效。
+        true
     })
     .build()
     .map_err(|error| AppError::internal(format!("打开 Pixiv 登录窗口失败：{error}")))?;
@@ -116,9 +120,8 @@ pub async fn web_login_start(
     Ok(())
 }
 
-/// 处理真正加载的页面：只认 Pixiv 的 HTTPS 回调，其余页面放行。
-fn handle_callback(app: &AppHandle, payload: PageLoadPayload<'_>) {
-    let url = payload.url();
+/// 处理导航目标：只认 Pixiv 的 HTTPS 回调，其余 URL 放行。
+fn handle_callback(app: &AppHandle, url: &Url) {
     if !is_callback_url(url) {
         return;
     }
@@ -137,7 +140,7 @@ fn handle_callback(app: &AppHandle, payload: PageLoadPayload<'_>) {
         return;
     };
 
-    // Started / Finished 会对同一个回调各触发一次，只有第一次能拿到 pending。
+    // 重定向或页面生命周期可能让同一回调多次触发，只有第一次能拿到 pending。
     let Some(pending) = app.state::<WebLoginState>().take() else {
         return;
     };
@@ -179,7 +182,7 @@ async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
         }
     };
 
-    // 回调页已经在 on_page_load 里真实加载过，cookie 可能还要一点时间落盘：
+    // 回调导航已在 on_navigation 中放行，回调页会真实加载，cookie 可能还要一点时间落盘：
     // 轮询到「新值」为止，最多 SESSION_WAIT，拿不到才认为没有会话。
     let web_session = match app.get_webview_window(LOGIN_WINDOW_LABEL) {
         Some(window) => wait_for_web_session(&window, pending.previous_session.as_deref()).await,
