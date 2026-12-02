@@ -2067,6 +2067,15 @@ impl PixivClient {
         }
     }
 
+    /// 删除评论时只有 comment_id、拿不到作品 ID：直接清掉所有评论列表/回复缓存。
+    fn invalidate_all_comment_caches(&self) {
+        if let Ok(mut guard) = self.api_cache.lock() {
+            guard.retain(|key, _| {
+                !key.contains("/illust/comments") && !key.contains("/illust/comment/replies")
+            });
+        }
+    }
+
     /// 评论写操作要求 `X-User-Id`（当前登录用户 ID）；缺失时 Pixiv 返回 404。
     async fn comment_user_id(&self) -> AppResult<String> {
         let (user_id, _) = self.self_user().await?;
@@ -2214,6 +2223,7 @@ impl PixivClient {
                 )));
             }
             self.note_success();
+            self.invalidate_all_comment_caches();
             crate::logging::write(
                 "INFO",
                 "comment",

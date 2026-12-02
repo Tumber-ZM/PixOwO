@@ -364,14 +364,17 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
   };
 
   const confirmDelete = async () => {
-    if (!deleteTarget) return;
+    const target = deleteTarget;
+    if (!target) return;
     setDeleting(true);
     setError(null);
     try {
-      await call(CMD.onlineDeleteComment, { commentId: deleteTarget.id });
+      await call(CMD.onlineDeleteComment, { commentId: target.id });
       setDeleteTarget(null);
+      // 先从本地列表移除，避免缓存/分页导致「删了还在」
+      setItems((prev) => prev.filter((comment) => comment.id !== target.id));
+      // 已展开的回复列表重载（后端缓存已清）
       setRepliesVersion((prev) => prev + 1);
-      await loadFirstPage();
     } catch (reason: unknown) {
       report(reason);
     } finally {
