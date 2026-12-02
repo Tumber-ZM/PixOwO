@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 
+import { IdLookup } from "../../components/online/IdLookup";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
@@ -72,6 +73,7 @@ export function SearchView() {
         <p className="text-micro text-text-2">
           在顶栏输入关键词后回车。右侧可以调搜索范围、排序、收藏量下限和日期区间。
         </p>
+        <IdLookup />
         {history.length > 0 && (
           <div className="flex flex-col gap-2">
             <p className="text-micro text-text-3">最近搜索</p>
