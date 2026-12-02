@@ -51,6 +51,9 @@ struct AccountFile {
     name: String,
     refresh_token: String,
     web_session: Option<String>,
+    /// Pixiv 用户 ID；网页登录能拿到，手工粘贴 token 时为 None
+    #[serde(default)]
+    user_id: Option<i64>,
 }
 
 /// `data_dir/settings.json` 的落盘结构。
@@ -188,6 +191,7 @@ fn ensure_accounts(file: &mut SettingsFile) -> bool {
                     name: "账号 1".to_string(),
                     refresh_token: token,
                     web_session,
+                    user_id: None,
                 });
             changed = true;
         }
@@ -264,6 +268,7 @@ fn push_account(
     refresh_token: String,
     web_session: Option<String>,
     name: Option<String>,
+    user_id: Option<i64>,
 ) -> String {
     let id = next_account_id(accounts);
     let name = non_empty(name).unwrap_or_else(|| format!("账号 {}", account_number(&id)));
@@ -272,6 +277,7 @@ fn push_account(
         name,
         refresh_token,
         web_session,
+        user_id,
     });
     id
 }
@@ -378,9 +384,17 @@ pub fn replace_refresh_token(expected: &str, new_token: &str) -> AppResult<bool>
     Ok(true)
 }
 
-/// 网页登录成功后一次性写回 refresh token 与网页会话。
+/// 网页登录成功后一次性写回 refresh token 与网页会话，并成为当前账号。
+///
+/// 按 `user_id`（有的话）或 `refresh_token` 匹配已有账号：匹配到就更新，
+/// 匹配不到就新增。这样重复登录同一账号只更新，不会堆出一串重复账号。
 /// `web_session` 为 None 表示这次没捕获到新会话：清空旧值，避免新旧账号混用。
-pub fn save_web_login(refresh_token: &str, web_session: Option<&str>) -> AppResult<()> {
+pub fn save_web_login(
+    refresh_token: &str,
+    web_session: Option<&str>,
+    user_id: Option<i64>,
+    name: Option<&str>,
+) -> AppResult<()> {
     let _guard = lock_settings_io();
     let mut file = read_file()?;
     let token = non_empty(Some(refresh_token.to_string()))
@@ -388,18 +402,35 @@ pub fn save_web_login(refresh_token: &str, web_session: Option<&str>) -> AppResu
     // 会话以本次登录结果为准。换账号时如果沿用旧 PHPSESSID，会出现
     // 「refresh token 属新账号、网页会话属旧账号」的半新半旧状态。
     let session = non_empty(web_session.map(str::to_string));
+    let display_name = non_empty(name.map(str::to_string));
 
-    if active_account(&file).is_some() {
-        if let Some(account) = active_account_mut(&mut file) {
+    let existing = file.accounts.as_deref().and_then(|accounts| {
+        accounts.iter().position(|account| match user_id {
+            Some(id) => account.user_id == Some(id),
+            None => account.refresh_token.trim() == token,
+        })
+    });
+
+    let active_id = match existing {
+        Some(index) => {
+            let accounts = file.accounts.get_or_insert_with(Vec::new);
+            let account = &mut accounts[index];
+            if let Some(id) = user_id {
+                account.user_id = Some(id);
+            }
+            if let Some(name) = display_name {
+                account.name = name;
+            }
             account.refresh_token = token;
             account.web_session = session;
+            account.id.clone()
         }
-    } else {
-        // 没有账号时创建一个并设为当前，登录结果不能丢
-        let accounts = file.accounts.get_or_insert_with(Vec::new);
-        let id = push_account(accounts, token, session, None);
-        file.active_account_id = Some(id);
-    }
+        None => {
+            let accounts = file.accounts.get_or_insert_with(Vec::new);
+            push_account(accounts, token, session, display_name, user_id)
+        }
+    };
+    file.active_account_id = Some(active_id);
     write_file(&file)
 }
 
@@ -420,18 +451,20 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     if let Some(value) = input.image_source_dir {
         file.image_source_dir = non_empty(Some(value));
     }
+    // token 输入框现在只用于「添加账号」：粘贴新 token 就新增一条并切换过去。
     if let Some(value) = input.refresh_token {
-        let token = non_empty(Some(value));
-        if active_account(&file).is_some() {
-            // 已有账号：token 输入框作用于当前账号
-            if let Some(account) = active_account_mut(&mut file) {
-                account.refresh_token = token.unwrap_or_default();
+        if let Some(token) = non_empty(Some(value)) {
+            let known = file.accounts.as_deref().map_or(false, |accounts| {
+                accounts
+                    .iter()
+                    .any(|account| account.refresh_token.trim() == token)
+            });
+            // 同一 token 再存一次不重复添加，也不切换当前账号
+            if !known {
+                let accounts = file.accounts.get_or_insert_with(Vec::new);
+                let id = push_account(accounts, token, None, None, None);
+                file.active_account_id = Some(id);
             }
-        } else if let Some(token) = token {
-            // 还没有账号（全新配置）：建一个并设为当前
-            let accounts = file.accounts.get_or_insert_with(Vec::new);
-            let id = push_account(accounts, token, None, None);
-            file.active_account_id = Some(id);
         }
     }
     if let Some(value) = input.web_session {
@@ -541,31 +574,6 @@ pub fn list_accounts() -> AppResult<Vec<AccountView>> {
     let _guard = lock_settings_io();
     let file = read_file()?;
     Ok(account_views(&file))
-}
-
-/// 追加一个账号；不自动切换，返回新账号（`is_active` 恒为 false）。
-#[tauri::command]
-pub fn add_account(refresh_token: String, name: Option<String>) -> AppResult<AccountView> {
-    let _guard = lock_settings_io();
-    let mut file = read_file()?;
-    let token = non_empty(Some(refresh_token))
-        .ok_or_else(|| AppError::invalid("refresh token 不能为空"))?;
-    let accounts = file.accounts.get_or_insert_with(Vec::new);
-    let id = push_account(accounts, token, None, name);
-    let name = accounts
-        .last()
-        .expect("push_account 刚追加过账号")
-        .name
-        .clone();
-    let view = AccountView {
-        id,
-        name,
-        is_active: false,
-        has_token: true,
-        has_web_session: false,
-    };
-    write_file(&file)?;
-    Ok(view)
 }
 
 /// 切换当前账号。在线状态由前端负责清空（旧的 access token 不能带过去）。
@@ -696,6 +704,7 @@ mod tests {
                 name: "账号 1".to_string(),
                 refresh_token: "t1".to_string(),
                 web_session: None,
+                user_id: None,
             }]),
             active_account_id: Some("missing".to_string()),
             ..Default::default()
@@ -796,15 +805,32 @@ mod tests {
         assert_eq!(list[0].id, "a1");
         assert!(list[0].is_active);
 
-        // 添加第二个账号：不自动切换
-        let added = add_account("second-token".to_string(), Some("小号".to_string()))
-            .expect("添加账号");
-        assert_eq!(added.id, "a2");
+        // 网页登录 / 保存新 token 走同一条 upsert：新增第二个账号并成为当前账号
+        save_web_login("second-token", None, Some(42), Some("小号")).expect("新增账号");
+        let accounts = list_accounts().expect("列出账号");
+        assert_eq!(accounts.len(), 2);
+        let added = accounts
+            .iter()
+            .find(|account| account.id == "a2")
+            .expect("新账号 a2")
+            .clone();
         assert_eq!(added.name, "小号");
-        assert!(!added.is_active);
-        assert_eq!(list_accounts().expect("列出账号").len(), 2);
+        assert!(added.is_active, "新账号应成为当前账号");
+
+        // 再登录同一账号（user_id 相同、token 已轮换）：更新而非重复新增
+        save_web_login("second-token-rotated", None, Some(42), Some("小号改名"))
+            .expect("更新账号");
+        let accounts = list_accounts().expect("列出账号");
+        assert_eq!(accounts.len(), 2, "同一 user_id 不应重复添加");
+        let updated = accounts
+            .iter()
+            .find(|account| account.id == "a2")
+            .expect("账号 a2");
+        assert_eq!(updated.name, "小号改名");
+        assert!(updated.is_active);
 
         // 切换后立即持久化，重新读文件仍然是新账号（模拟重启）
+        switch_account("a1".to_string()).expect("切回旧账号");
         switch_account(added.id.clone()).expect("切换账号");
         let list = list_accounts().expect("列出账号");
         assert_eq!(
@@ -851,18 +877,21 @@ mod tests {
                 name: "账号 2".to_string(),
                 refresh_token: "t".to_string(),
                 web_session: None,
+                user_id: None,
             },
             AccountFile {
                 id: "a7".to_string(),
                 name: "账号 7".to_string(),
                 refresh_token: "t".to_string(),
                 web_session: None,
+                user_id: None,
             },
         ];
         assert_eq!(next_account_id(&accounts), "a8");
-        let id = push_account(&mut accounts, "new".to_string(), None, None);
+        let id = push_account(&mut accounts, "new".to_string(), None, None, Some(7));
         assert_eq!(id, "a8");
         assert_eq!(accounts.last().unwrap().name, "账号 8");
         assert_eq!(accounts.last().unwrap().refresh_token, "new");
+        assert_eq!(accounts.last().unwrap().user_id, Some(7));
     }
 }

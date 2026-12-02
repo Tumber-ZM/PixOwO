@@ -137,7 +137,6 @@ pub fn run() {
             commands::settings::get_settings,
             commands::settings::save_settings,
             commands::settings::list_accounts,
-            commands::settings::add_account,
             commands::settings::switch_account,
             commands::settings::remove_account,
             commands::settings::rename_account,

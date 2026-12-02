@@ -113,7 +113,6 @@ export function SettingsPanel() {
   const [proxy, setProxy] = useState("");
   const [mirror, setMirror] = useState("");
   const [token, setToken] = useState("");
-  const [hasToken, setHasToken] = useState(false);
   const [hasWebSession, setHasWebSession] = useState(false);
   const [delay, setDelay] = useState("200");
   const [concurrency, setConcurrency] = useState("2");
@@ -205,7 +204,6 @@ export function SettingsPanel() {
       const list = await call<AccountView[]>(CMD.listAccounts);
       setAccounts(list);
       const active = list.find((account) => account.is_active);
-      setHasToken(active?.has_token ?? false);
       setHasWebSession(active?.has_web_session ?? false);
     } catch (reason: unknown) {
       setError(isAppError(reason) ? reason.message : String(reason));
@@ -240,7 +238,6 @@ export function SettingsPanel() {
         setOnlineDelay(String(view.online_api_delay_ms));
         setCheckOnStart(view.check_update_on_start);
         setAutoDownloadOnBookmark(view.online_auto_download_on_bookmark);
-        setHasToken(view.has_token);
         setHasWebSession(view.has_web_session);
         setToken("");
         call<OnlineCacheStats>(CMD.onlineCacheStats)
@@ -321,7 +318,7 @@ export function SettingsPanel() {
         check_update_on_start: checkOnStart,
         online_auto_download_on_bookmark: autoDownloadOnBookmark,
       };
-      // token 留空表示「不修改」，避免误清空
+      // token 框只用于「添加账号」：留空表示这次不新增账号
       if (nextToken) input.refresh_token = nextToken;
 
       await call(CMD.saveSettings, { input });
@@ -348,7 +345,6 @@ export function SettingsPanel() {
       // 收藏触发读的是全局状态，保存成功后立刻同步
       useUi.getState().setAutoDownloadOnBookmark(autoDownloadOnBookmark);
       if (nextToken) {
-        setHasToken(true);
         // 后端保存 token 成功后会自动把当前账号加进「收藏订阅」，通知列表重新取数
         bumpData();
       }
@@ -380,7 +376,7 @@ export function SettingsPanel() {
       onlineDelay !== snapshot.onlineDelay ||
       checkOnStart !== snapshot.checkOnStart ||
       autoDownloadOnBookmark !== snapshot.autoDownloadOnBookmark ||
-      // token 输入框留空表示「不修改」，填了就是未保存的改动
+      // token 输入框留空表示「不新增账号」，填了就是未保存的改动
       token.trim() !== "");
 
   /** 放弃修改：所有快照字段回到已保存值，token 输入框清空 */
@@ -448,7 +444,6 @@ export function SettingsPanel() {
       setWebLoginBusy(false);
       setWebLoginMessage(result.message);
       if (result.ok) {
-        setHasToken(true);
         setHasWebSession(result.has_web_session);
         setToken("");
         void call(CMD.onlineResetClient).catch(() => undefined);
@@ -680,7 +675,6 @@ export function SettingsPanel() {
             onDialogOpenChange={setAccountDialogOpen}
             token={token}
             onTokenChange={setToken}
-            hasToken={hasToken}
             hasWebSession={hasWebSession}
             webLoginBusy={webLoginBusy}
             webLoginMessage={webLoginMessage}

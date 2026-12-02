@@ -41,7 +41,6 @@ export const CMD = {
   saveSettings: "save_settings",
   // 多账号
   listAccounts: "list_accounts",
-  addAccount: "add_account",
   switchAccount: "switch_account",
   removeAccount: "remove_account",
   renameAccount: "rename_account",

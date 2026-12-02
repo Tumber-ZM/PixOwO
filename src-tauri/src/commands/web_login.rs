@@ -186,7 +186,12 @@ async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
         None => None,
     };
 
-    if let Err(error) = settings::save_web_login(&tokens.refresh_token, web_session.as_deref()) {
+    if let Err(error) = settings::save_web_login(
+        &tokens.refresh_token,
+        web_session.as_deref(),
+        tokens.user_id,
+        tokens.name.as_deref(),
+    ) {
         let _ = app.emit(
             "web-login-result",
             WebLoginResult {

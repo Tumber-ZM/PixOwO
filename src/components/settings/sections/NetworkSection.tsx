@@ -22,7 +22,6 @@ export interface NetworkSectionProps {
 
   token: string;
   onTokenChange: (value: string) => void;
-  hasToken: boolean;
   hasWebSession: boolean;
   webLoginBusy: boolean;
   webLoginMessage: string | null;
@@ -56,7 +55,6 @@ export function NetworkSection({
   onDialogOpenChange,
   token,
   onTokenChange,
-  hasToken,
   hasWebSession,
   webLoginBusy,
   webLoginMessage,
@@ -83,7 +81,6 @@ export function NetworkSection({
   const pushToast = useUi((state) => state.pushToast);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
-  const [newToken, setNewToken] = useState("");
   const [renameTarget, setRenameTarget] = useState<AccountView | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [removeTarget, setRemoveTarget] = useState<AccountView | null>(null);
@@ -93,25 +90,6 @@ export function NetworkSection({
     onDialogOpenChange(renameTarget !== null || removeTarget !== null);
   }, [renameTarget, removeTarget, onDialogOpenChange]);
   useEffect(() => () => onDialogOpenChange(false), [onDialogOpenChange]);
-
-  const addAccount = () => {
-    const refreshToken = newToken.trim();
-    if (!refreshToken || accountBusy) return;
-    void (async () => {
-      setAccountBusy(true);
-      setAccountError(null);
-      try {
-        await call<AccountView>(CMD.addAccount, { refreshToken });
-        setNewToken("");
-        onRefreshAccounts();
-        pushToast({ title: "账号已添加", tone: "info" });
-      } catch (reason: unknown) {
-        setAccountError(isAppError(reason) ? reason.message : String(reason));
-      } finally {
-        setAccountBusy(false);
-      }
-    })();
-  };
 
   const switchAccount = (account: AccountView) => {
     if (accountBusy) return;
@@ -193,7 +171,7 @@ export function NetworkSection({
     <div className="flex flex-col gap-5">
       <SectionCard
         title="账号"
-        description="网页会话（PHPSESSID）由上面的「网页登录」自动获取并保存，不需要手动填写。"
+        description="网页会话（PHPSESSID）由下方「网页登录添加账号」自动获取并保存，不需要手动填写。"
       >
         <div className="flex flex-col gap-2 pt-3">
           {accounts.length === 0 && (
@@ -239,31 +217,13 @@ export function NetworkSection({
         {accountError && <p className="mt-2 break-all text-micro text-danger">{accountError}</p>}
 
         <Field
-          label="添加账号"
-          description="粘贴另一个 Pixiv 账号的 refresh token；添加后不会自动切换。"
-        >
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              className="box-input w-[320px]"
-              type="password"
-              placeholder="粘贴 refresh_token"
-              value={newToken}
-              onChange={(event) => setNewToken(event.currentTarget.value)}
-            />
-            <Button disabled={accountBusy || !newToken.trim()} onClick={addAccount}>
-              添加
-            </Button>
-          </div>
-        </Field>
-
-        <Field
-          label="Pixiv Refresh Token"
-          description="token 只保存在本机 settings.json；在线浏览、同步元数据与「收藏订阅」下载都需要它。"
+          label="添加账号（Refresh Token）"
+          description="粘贴另一个 Pixiv 账号的 refresh token，点底部「保存」后加入账号列表并切换。"
         >
           <input
             className="box-input w-[320px]"
             type="password"
-            placeholder={hasToken ? "已保存；留空则不修改" : "粘贴 refresh_token"}
+            placeholder="粘贴 refresh_token"
             value={token}
             onChange={(event) => onTokenChange(event.currentTarget.value)}
           />
@@ -273,9 +233,9 @@ export function NetworkSection({
           <Button
             disabled={webLoginBusy || busy}
             onClick={onWebLogin}
-            title="打开 Pixiv 网页登录窗口，自动获取 Refresh Token 和 PHPSESSID"
+            title="打开 Pixiv 网页登录窗口，登录成功后自动创建账号并切换"
           >
-            {webLoginBusy ? "等待登录…" : "网页登录 Pixiv"}
+            {webLoginBusy ? "等待登录…" : "网页登录添加账号"}
           </Button>
           <Button
             disabled={selfChecking || busy}
