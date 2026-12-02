@@ -1,29 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Download, X } from "lucide-react";
+import { Bookmark, Download, ExternalLink, X } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { resolveOnlineImage, useOnlineImage } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
-import { sanitizeRichText } from "../../lib/richText";
 import { useUi } from "../../stores/ui";
 import type { OnlineDetail } from "../../types/ipc";
+import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
 import { ViewerImage, type ViewerImageHandle } from "../viewer/ViewerImage";
-import { Button, IconButton } from "../ui";
+import { IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
-
-function AuthorAvatar({ url, name }: { url: string | null; name: string }) {
-  const { src, handleImageError } = useOnlineImage(url);
-  return (
-    <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-micro text-text-2">
-      {src ? (
-        <img src={src} alt="" className="h-full w-full object-cover" onError={handleImageError} />
-      ) : (
-        (name.trim().charAt(0) || "?").toUpperCase()
-      )}
-    </span>
-  );
-}
 
 /**
  * 在线作品查看器：信息栏 + 大图，翻页、收藏、跳作者。
@@ -36,6 +23,7 @@ export function OnlineViewer() {
   const close = useUi((state) => state.closeOnlineViewer);
   const openAuthor = useUi((state) => state.openOnlineAuthor);
   const openOnlineViewer = useUi((state) => state.openOnlineViewer);
+  const submitOnlineQuery = useUi((state) => state.submitOnlineQuery);
   // 打开查看器的那个分区里的列表：用来切「上一个 / 下一个作品」
   const list = useUi((state) =>
     state.onlineSourceKey ? (state.onlineLists[state.onlineSourceKey] ?? null) : null,
@@ -124,6 +112,8 @@ export function OnlineViewer() {
       : [];
   const currentUrl = urls[Math.min(page, Math.max(urls.length - 1, 0))] ?? null;
   const currentImage = useOnlineImage(currentUrl);
+  // 头像同样要走后端缓存：WebView 直接请求 i.pximg.net 会被 Referer 校验拒绝
+  const authorAvatarImage = useOnlineImage(authorAvatar);
 
   // 预取下一页：翻页时不必再等一轮网络
   useEffect(() => {
@@ -192,6 +182,7 @@ export function OnlineViewer() {
 
   if (!item) return null;
 
+  const title = detail?.title ?? item.title;
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
 
@@ -202,84 +193,152 @@ export function OnlineViewer() {
       style={{ background: "var(--viewer-bg)" }}
     >
       <aside
-        className="flex w-[360px] shrink-0 flex-col gap-5 overflow-y-auto border-r p-6"
+        className="flex w-[360px] shrink-0 flex-col border-r"
         style={{ background: "var(--viewer-panel)", borderColor: "var(--viewer-line)" }}
       >
-        <div className="flex items-start justify-between gap-3">
-          <p className="text-heading" style={{ color: "var(--viewer-text)" }}>
-            {detail?.title ?? item.title}
-          </p>
-          <IconButton className="shrink-0" label="关闭（Esc）" onClick={close}>
-            <X size={16} />
-          </IconButton>
-        </div>
-
-        <button
-          type="button"
-          className="flex items-center gap-2 self-start"
-          onClick={() => openAuthor(authorId, authorName)}
-          title={`查看 ${authorName} 的主页`}
-        >
-          <AuthorAvatar url={authorAvatar} name={authorName} />
-          <span className="text-body" style={{ color: "var(--viewer-text)" }}>
-            {authorName}
-          </span>
-        </button>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            disabled={busy}
-            onClick={toggleBookmark}
-            icon={<Bookmark size={14} fill={isBookmarked ? "currentColor" : "none"} />}
-          >
-            {isBookmarked ? "已收藏" : "收藏"}
-          </Button>
-          <Button onClick={() => openIllustPage(item.illust_id)}>
-            在浏览器打开
-          </Button>
-          <Button
-            disabled={downloadTask?.status === "running" || downloadTask?.status === "done"}
-            onClick={() => downloadOnlineIllust(item)}
-            icon={<Download size={14} />}
-          >
-            {downloadTask?.status === "done"
-              ? "已入库"
-              : downloadTask?.status === "running"
-                ? "下载中…"
-                : "下载到本地"}
-          </Button>
-        </div>
-
-        {downloadTask?.status === "failed" && (
-          <p className="text-micro text-danger">{downloadTask.message}</p>
-        )}
-
-        <div className="flex flex-wrap gap-1.5">
-          {tags.map((tag) => (
-            <span
-              key={tag.name}
-              className="rounded-full border px-2 py-0.5 text-micro"
-              style={{ borderColor: "var(--viewer-line)", color: "var(--viewer-text-2)" }}
+        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+          {/* 标题 + 关闭 */}
+          <div className="flex items-start justify-between gap-3">
+            <p
+              className="line-clamp-3 text-subheading"
+              title={title}
+              style={{ color: "var(--viewer-text)" }}
             >
-              {tag.name}
-            </span>
-          ))}
+              {title}
+            </p>
+            <IconButton className="shrink-0" label="关闭（Esc）" onClick={close}>
+              <X size={16} />
+            </IconButton>
+          </div>
+
+          {/* 作者行（有头像） */}
+          <AuthorRow
+            name={authorName}
+            avatar={authorAvatarImage.src}
+            onClick={() => openAuthor(authorId, authorName)}
+          />
+
+          {/* 徽章 */}
+          <div className="mt-2">
+            <BadgeRow
+              r18={item.is_r18}
+              ai={item.ai_type === 2}
+              gif={item.is_ugoira}
+              pages={pageCount}
+            />
+          </div>
+
+          {/* Pixiv 数据块 */}
+          <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
+            <SectionTitle>Pixiv 数据</SectionTitle>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-subheading" style={{ color: "var(--viewer-text)" }}>
+                  {item.total_bookmarks.toLocaleString("en-US")}
+                </p>
+                <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
+                  收藏
+                </p>
+              </div>
+              <div>
+                <p className="text-subheading" style={{ color: "var(--viewer-text)" }}>
+                  {item.total_view.toLocaleString("en-US")}
+                </p>
+                <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
+                  浏览
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* 标签：可点搜索 */}
+          {tags.length > 0 && (
+            <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
+              <SectionTitle
+                extra={
+                  <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
+                    共 {tags.length} 个
+                  </span>
+                }
+              >
+                标签
+              </SectionTitle>
+              <TagList
+                tags={tags.map((tag) => ({
+                  key: tag.name,
+                  label: tag.translated_name ?? tag.name,
+                  title: `搜索 #${tag.name}`,
+                }))}
+                onTag={(label) => {
+                  // 列表显示翻译名，搜索仍用原始标签名（Pixiv 按原名匹配）
+                  const name =
+                    tags.find((tag) => (tag.translated_name ?? tag.name) === label)?.name ?? label;
+                  close();
+                  submitOnlineQuery(name);
+                }}
+              />
+            </section>
+          )}
+
+          {/* 描述 */}
+          {detail?.description && (
+            <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
+              <SectionTitle>描述</SectionTitle>
+              <DescBlock html={detail.description} color="var(--viewer-text-2)" />
+            </section>
+          )}
+
+          {error && <p className="mt-2 text-micro text-danger">{error}</p>}
         </div>
 
-        <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-          Pixiv {item.illust_id} · {pageCount} 页 · 收藏 {item.total_bookmarks} · 浏览{" "}
-          {item.total_view}
-        </p>
-
-        {detail?.description && (
-          <div
-            className="viewer-rich"
-            style={{ color: "var(--viewer-text-2)" }}
-            dangerouslySetInnerHTML={{ __html: sanitizeRichText(detail.description) }}
-          />
-        )}
-
-        {error && <p className="text-micro text-danger">{error}</p>}
+        {/* 底部固定条：右下角三个图标按钮 */}
+        <div
+          className="flex shrink-0 items-center gap-2 border-t px-6 py-4"
+          style={{ borderColor: "var(--viewer-line)" }}
+        >
+          {downloadTask?.status === "running" && (
+            <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
+              下载中…
+            </span>
+          )}
+          {downloadTask?.status === "done" && (
+            <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
+              已入库
+            </span>
+          )}
+          {downloadTask?.status === "failed" && (
+            <span className="text-micro text-danger">{downloadTask.message}</span>
+          )}
+          <div className="ml-auto flex items-center gap-2">
+            <IconButton
+              label={isBookmarked ? "已收藏（F）" : "收藏（F）"}
+              active={isBookmarked}
+              disabled={busy}
+              style={{
+                color: isBookmarked ? "var(--color-accent)" : "var(--viewer-text-2)",
+              }}
+              onClick={() => void toggleBookmark()}
+            >
+              <Bookmark size={16} fill={isBookmarked ? "currentColor" : "none"} />
+            </IconButton>
+            <IconButton
+              label={
+                downloadTask?.status === "done"
+                  ? "已入库"
+                  : downloadTask?.status === "running"
+                    ? "下载中…"
+                    : "下载到本地"
+              }
+              disabled={downloadTask?.status === "running" || downloadTask?.status === "done"}
+              onClick={() => downloadOnlineIllust(item)}
+            >
+              <Download size={16} />
+            </IconButton>
+            <IconButton label="在浏览器打开" onClick={() => openIllustPage(item.illust_id)}>
+              <ExternalLink size={16} />
+            </IconButton>
+          </div>
+        </div>
       </aside>
 
       {/* 图片区与本地查看器共用同一套缩放 / 拖拽 / 换作品交互 */}

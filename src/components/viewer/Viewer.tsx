@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
@@ -42,6 +48,7 @@ export function Viewer({
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [infoCollapsed, setInfoCollapsed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const imageRef = useRef<ViewerImageHandle>(null);
 
@@ -190,6 +197,7 @@ export function Viewer({
           onClose();
           openAuthor(authorId, name);
         }}
+        collapsed={infoCollapsed}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -231,6 +239,14 @@ export function Viewer({
               {error.message}
             </span>
           )}
+
+          <IconButton
+            className="ml-auto"
+            label={infoCollapsed ? "展开信息栏" : "收起信息栏"}
+            onClick={() => setInfoCollapsed((value) => !value)}
+          >
+            {infoCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </IconButton>
         </div>
 
         <ViewerImage

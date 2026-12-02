@@ -981,3 +981,23 @@ a {
   opacity: 1;
 }
 
+/* 分区标题的短横线装饰（查看器信息区） */
+.section-title::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 1px;
+  margin-right: 6px;
+  vertical-align: middle;
+  background: var(--color-text-3);
+}
+
+/* 纵向滚动容器：可滚动但不显示滚动条 */
+.scroll-y-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scroll-y-hidden::-webkit-scrollbar {
+  display: none;
+}
+
