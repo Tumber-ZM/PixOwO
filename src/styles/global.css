@@ -542,6 +542,15 @@ a {
   white-space: nowrap;
 }
 
+/* 顶栏横向滚动容器：内容超宽时横滚，但不显示滚动条 */
+.scroll-x-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scroll-x-hidden::-webkit-scrollbar {
+  display: none;
+}
+
 /* ── 瀑布流布局（延续旧项目 .wall / .tile）─────────────────
    分列由 JS 完成（WallGrid），这里只负责卡片本身：
    图片按原始比例铺满，列宽由父容器 flex 平均分配。 */

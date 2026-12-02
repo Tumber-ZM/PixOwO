@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Search, SlidersHorizontal } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { Dialog } from "../dialog/Dialog";
-import { TriButton } from "../ui";
-import { RANK_MODES, RANK_MODE_LABELS } from "./rankModes";
+import { IconButton, TriButton } from "../ui";
+import { RANK_MODES } from "./rankModes";
 
 /** 顶栏里的小下拉：和本地排序菜单同一套 tri-btn + 浮层样式 */
 function Menu({
@@ -133,27 +133,28 @@ function RankModeMenu() {
 
   return (
     <>
-      <Menu
-        label={`榜单：${RANK_MODE_LABELS[mode] ?? "日榜"}`}
-        width="w-48"
-      >
+      <div className="scroll-x-hidden flex min-w-0 items-center gap-1 overflow-x-auto">
         {visible.map(({ key, label }) => (
-          <MenuItem key={key} active={mode === key} onClick={() => setMode(key)}>
+          <TriButton
+            key={key}
+            className="shrink-0"
+            active={mode === key}
+            onClick={() => setMode(key)}
+          >
             {label}
-          </MenuItem>
+          </TriButton>
         ))}
-        <div className="my-1 h-px bg-line" />
-        <button
-          type="button"
-          className="flex w-full items-center rounded-btn px-3 py-2 text-label text-text-2 hover:bg-surface-2"
+        <IconButton
+          className="shrink-0"
+          label="自定义榜单"
           onClick={() => {
             setDraft(modes);
             setCustomOpen(true);
           }}
         >
-          自定义榜单…
-        </button>
-      </Menu>
+          <SlidersHorizontal size={14} />
+        </IconButton>
+      </div>
 
       <Dialog
         open={customOpen}
@@ -167,7 +168,7 @@ function RankModeMenu() {
       >
         <div className="flex flex-col gap-3">
           <p className="text-micro text-text-2">
-            勾选要出现在榜单菜单里的模式，至少保留一个。设置会记住。
+            勾选要出现在排行榜顶栏的榜单，至少保留一个。设置会记住。
           </p>
           <div className="flex flex-wrap gap-2">
             {RANK_MODES.map(({ key, label }) => (
