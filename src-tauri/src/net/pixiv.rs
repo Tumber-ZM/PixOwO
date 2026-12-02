@@ -2066,20 +2066,22 @@ impl PixivClient {
         }
     }
 
+    /// 评论写操作要求 `X-User-Id`（当前登录用户 ID）；缺失时 Pixiv 返回 404。
+    async fn comment_user_id(&self) -> AppResult<String> {
+        let (user_id, _) = self.self_user().await?;
+        Ok(user_id.to_string())
+    }
+
     /// 发布评论。成功后清评论缓存，列表下次拉取能看到新评论。
     ///
-    /// 2024 年 4 月起 Pixiv 的评论写接口迁到 v3（v1 返回 404）：
-    /// 候选顺序为 v1 → v3，只有 404 才换下一个候选，其它错误立即返回。
+    /// 评论写接口固定在 v1；请求必须带 `X-User-Id`，否则 Pixiv 返回 404。
     pub async fn add_comment(
         &self,
         illust_id: i64,
         comment: &str,
         parent_comment_id: Option<i64>,
     ) -> AppResult<()> {
-        let candidates = [
-            format!("{API_BASE}/v1/illust/comment/add"),
-            format!("{API_BASE}/v3/illust/comment/add"),
-        ];
+        let endpoint = format!("{API_BASE}/v1/illust/comment/add");
         let mut form = vec![
             ("illust_id", illust_id.to_string()),
             ("comment", comment.to_string()),
@@ -2087,14 +2089,15 @@ impl PixivClient {
         if let Some(parent) = parent_comment_id {
             form.push(("parent_comment_id", parent.to_string()));
         }
+        let user_id = self.comment_user_id().await?;
         let mut auth_retried = false;
-        let mut candidate = 0usize;
         loop {
             self.ensure_online_ready()?;
             self.throttle_online().await;
             let token = self.access_token().await?;
-            let response = stamp(self.http.post(&candidates[candidate]))
+            let response = stamp(self.http.post(&endpoint))
                 .bearer_auth(token)
+                .header("X-User-Id", user_id.as_str())
                 .form(&form)
                 .timeout(REQUEST_TIMEOUT)
                 .send()
@@ -2125,11 +2128,6 @@ impl PixivClient {
                     "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
                 ));
             }
-            // v1 已下线时返回 404：换 v3 再发一次，其它错误按原逻辑处理
-            if status == reqwest::StatusCode::NOT_FOUND && candidate + 1 < candidates.len() {
-                candidate += 1;
-                continue;
-            }
             if !status.is_success() {
                 let body: Value = response.json().await.unwrap_or(Value::Null);
                 let message = body
@@ -2151,21 +2149,19 @@ impl PixivClient {
         }
     }
 
-    /// 删除自己发表的评论。候选 v1 → v3，只有 404 才换下一个候选。
+    /// 删除自己发表的评论。接口固定在 v1，且请求必须带 `X-User-Id`。
     pub async fn delete_comment(&self, comment_id: i64) -> AppResult<()> {
-        let candidates = [
-            format!("{API_BASE}/v1/illust/comment/delete"),
-            format!("{API_BASE}/v3/illust/comment/delete"),
-        ];
+        let endpoint = format!("{API_BASE}/v1/illust/comment/delete");
         let form = vec![("comment_id", comment_id.to_string())];
+        let user_id = self.comment_user_id().await?;
         let mut auth_retried = false;
-        let mut candidate = 0usize;
         loop {
             self.ensure_online_ready()?;
             self.throttle_online().await;
             let token = self.access_token().await?;
-            let response = stamp(self.http.post(&candidates[candidate]))
+            let response = stamp(self.http.post(&endpoint))
                 .bearer_auth(token)
+                .header("X-User-Id", user_id.as_str())
                 .form(&form)
                 .timeout(REQUEST_TIMEOUT)
                 .send()
@@ -2195,11 +2191,6 @@ impl PixivClient {
                 return Err(AppError::internal(
                     "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
                 ));
-            }
-            // v1 已下线时返回 404：换 v3 再删一次，其它错误按原逻辑处理
-            if status == reqwest::StatusCode::NOT_FOUND && candidate + 1 < candidates.len() {
-                candidate += 1;
-                continue;
             }
             if !status.is_success() {
                 let body: Value = response.json().await.unwrap_or(Value::Null);
