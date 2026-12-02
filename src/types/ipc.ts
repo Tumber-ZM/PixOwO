@@ -402,6 +402,8 @@ export interface OnlineComment {
   date: string | null;
   is_liked: boolean;
   like_count: number | null;
+  /** 表情/贴图地址；纯文字评论为 null */
+  stamp_url: string | null;
 }
 
 export interface OnlineCommentPage {

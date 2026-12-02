@@ -27,6 +27,23 @@ function CommentAvatar({ avatar, name }: { avatar: string | null; name: string }
   );
 }
 
+/** 评论表情：24px，走现有在线图片缓存；加载失败回退为文字 */
+function CommentStamp({ url }: { url: string }) {
+  const image = useOnlineImage(url);
+  if (image.error) {
+    return (
+      <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
+        [表情]
+      </span>
+    );
+  }
+  return image.src ? (
+    <img src={image.src} alt="表情" className="inline-block h-6 w-6 align-middle" />
+  ) : (
+    <span className="inline-block h-6 w-6 align-middle rounded bg-surface-2" />
+  );
+}
+
 /**
  * 评论面板：列表 + 加载更多 + 发布 + 点赞。
  *
@@ -171,12 +188,19 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
                       </span>
                     )}
                   </div>
-                  <p
-                    className="mt-1 whitespace-pre-wrap break-words text-body"
-                    style={{ color: "var(--viewer-text-2)" }}
-                  >
-                    {comment.comment}
-                  </p>
+                  {comment.comment && (
+                    <p
+                      className="mt-1 whitespace-pre-wrap break-words text-body"
+                      style={{ color: "var(--viewer-text-2)" }}
+                    >
+                      {comment.comment}
+                    </p>
+                  )}
+                  {comment.stamp_url && (
+                    <div className="mt-1">
+                      <CommentStamp url={comment.stamp_url} />
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="mt-1 flex items-center gap-1 text-micro"

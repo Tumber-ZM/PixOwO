@@ -1590,6 +1590,53 @@ mod tests {
             Some("https://i.pximg.net/v1.jpg")
         );
     }
+
+    #[test]
+    fn parses_comment_stamp() {
+        // 带表情的评论：stamp_url 解析出来，没有文字也不塞占位
+        let value: Value = serde_json::from_str(
+            r#"{
+                "id": 3,
+                "comment": "",
+                "user": { "id": 2, "name": "u" },
+                "stamp": {
+                    "stamp_id": 304,
+                    "stamp_url": "https://s.pximg.net/common/images/stamp/generated-stamps/304_s.jpg?20180605"
+                }
+            }"#,
+        )
+        .unwrap();
+        let comment = parse_comment(&value).unwrap();
+        assert_eq!(
+            comment.stamp_url.as_deref(),
+            Some("https://s.pximg.net/common/images/stamp/generated-stamps/304_s.jpg?20180605")
+        );
+        assert_eq!(comment.comment, "", "有表情时正文保持原样");
+    }
+
+    #[test]
+    fn parses_plain_text_comment_without_stamp() {
+        // 纯文字评论：没有 stamp，正文原样保留
+        let value: Value = serde_json::from_str(
+            r#"{
+                "id": 4,
+                "comment": "好看！",
+                "user": { "id": 2, "name": "u" },
+                "stamp": null
+            }"#,
+        )
+        .unwrap();
+        let comment = parse_comment(&value).unwrap();
+        assert!(comment.stamp_url.is_none());
+        assert_eq!(comment.comment, "好看！");
+
+        // 既无文字也无表情：仍然用占位，避免空白行
+        let empty: Value =
+            serde_json::from_str(r#"{"id": 5, "comment": "  ", "stamp": null}"#).unwrap();
+        let comment = parse_comment(&empty).unwrap();
+        assert!(comment.stamp_url.is_none());
+        assert_eq!(comment.comment, "[无可读内容]");
+    }
 }
 
 // ── 在线浏览 ──────────────────────────────────────────────────
@@ -1644,6 +1691,8 @@ pub struct OnlineComment {
     pub date: Option<String>,
     pub is_liked: bool,
     pub like_count: Option<i64>,
+    /// 表情/贴图地址；纯文字评论为 None
+    pub stamp_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2663,16 +2712,20 @@ fn parse_comment_page(value: &Value) -> OnlineCommentPage {
 fn parse_comment(value: &Value) -> Option<OnlineComment> {
     let id = value.get("id")?.as_i64()?;
     let user = value.get("user");
-    let comment = value
+    let stamp_url = value
+        .pointer("/stamp/stamp_url")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let raw_comment = value
         .get("comment")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let comment = if comment.trim().is_empty() {
-        // 贴图评论没有文本，用占位避免空白行
-        "[贴图]".to_string()
+    let comment = if raw_comment.trim().is_empty() && stamp_url.is_none() {
+        // 既没有文字也没有表情：保留占位，避免空白行
+        "[无可读内容]".to_string()
     } else {
-        comment
+        raw_comment
     };
     Some(OnlineComment {
         id,
@@ -2699,6 +2752,7 @@ fn parse_comment(value: &Value) -> Option<OnlineComment> {
             .get("like_count")
             .or_else(|| value.get("likes"))
             .and_then(Value::as_i64),
+        stamp_url,
     })
 }
 
