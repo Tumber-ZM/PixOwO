@@ -1693,6 +1693,8 @@ pub struct OnlineComment {
     pub like_count: Option<i64>,
     /// 表情/贴图地址；纯文字评论为 None
     pub stamp_url: Option<String>,
+    /// 是否还有回复（v3 评论对象字段）
+    pub has_replies: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2068,15 +2070,23 @@ impl PixivClient {
     ///
     /// 2024 年 4 月起 Pixiv 的评论写接口迁到 v3（v1 返回 404）：
     /// 候选顺序为 v1 → v3，只有 404 才换下一个候选，其它错误立即返回。
-    pub async fn add_comment(&self, illust_id: i64, comment: &str) -> AppResult<()> {
+    pub async fn add_comment(
+        &self,
+        illust_id: i64,
+        comment: &str,
+        parent_comment_id: Option<i64>,
+    ) -> AppResult<()> {
         let candidates = [
             format!("{API_BASE}/v1/illust/comment/add"),
             format!("{API_BASE}/v3/illust/comment/add"),
         ];
-        let form = vec![
+        let mut form = vec![
             ("illust_id", illust_id.to_string()),
             ("comment", comment.to_string()),
         ];
+        if let Some(parent) = parent_comment_id {
+            form.push(("parent_comment_id", parent.to_string()));
+        }
         let mut auth_retried = false;
         let mut candidate = 0usize;
         loop {
@@ -2141,18 +2151,13 @@ impl PixivClient {
         }
     }
 
-    /// 点赞 / 取消点赞评论。
-    ///
-    /// 与发布评论同理：候选 v1 → v3，只有 404 才换下一个候选。
-    pub async fn set_comment_like(&self, comment_id: i64, liked: bool) -> AppResult<()> {
+    /// 删除自己发表的评论。候选 v1 → v3，只有 404 才换下一个候选。
+    pub async fn delete_comment(&self, comment_id: i64) -> AppResult<()> {
         let candidates = [
-            format!("{API_BASE}/v1/illust/comment/like"),
-            format!("{API_BASE}/v3/illust/comment/like"),
+            format!("{API_BASE}/v1/illust/comment/delete"),
+            format!("{API_BASE}/v3/illust/comment/delete"),
         ];
-        let form = vec![
-            ("comment_id", comment_id.to_string()),
-            ("action", if liked { "add".to_string() } else { "remove".to_string() }),
-        ];
+        let form = vec![("comment_id", comment_id.to_string())];
         let mut auth_retried = false;
         let mut candidate = 0usize;
         loop {
@@ -2165,7 +2170,7 @@ impl PixivClient {
                 .timeout(REQUEST_TIMEOUT)
                 .send()
                 .await
-                .map_err(|error| AppError::internal(format!("评论点赞请求失败：{error}")))?;
+                .map_err(|error| AppError::internal(format!("评论删除请求失败：{error}")))?;
 
             let status = response.status();
             if status == reqwest::StatusCode::UNAUTHORIZED && !auth_retried {
@@ -2181,7 +2186,7 @@ impl PixivClient {
             }
             if status == reqwest::StatusCode::FORBIDDEN {
                 return Err(AppError::internal(
-                    "Pixiv 拒绝评论点赞（HTTP 403）：可能被风控，稍后再试",
+                    "Pixiv 拒绝评论删除（HTTP 403）：只能删除自己的评论",
                 ));
             }
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
@@ -2191,7 +2196,7 @@ impl PixivClient {
                     "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
                 ));
             }
-            // v1 已下线时返回 404：换 v3 再发一次，其它错误按原逻辑处理
+            // v1 已下线时返回 404：换 v3 再删一次，其它错误按原逻辑处理
             if status == reqwest::StatusCode::NOT_FOUND && candidate + 1 < candidates.len() {
                 candidate += 1;
                 continue;
@@ -2207,7 +2212,7 @@ impl PixivClient {
                     .map(|message| format!("：{message}"))
                     .unwrap_or_default();
                 return Err(AppError::internal(format!(
-                    "评论点赞失败（HTTP {}）{detail}",
+                    "评论删除失败（HTTP {}）{detail}",
                     status.as_u16()
                 )));
             }
@@ -2542,6 +2547,34 @@ impl PixivClient {
         }
     }
 
+    /// 某条评论下的回复。v2 是当前 App 使用的版本；v1 仅兜底。
+    pub async fn illust_comment_replies(
+        &self,
+        comment_id: i64,
+        offset: Option<i64>,
+    ) -> AppResult<OnlineCommentPage> {
+        let offset = offset.unwrap_or(0).max(0);
+        let v2 = format!(
+            "{API_BASE}/v2/illust/comment/replies?comment_id={comment_id}&offset={offset}&limit=20"
+        );
+        match self.api_get_online(&v2).await {
+            Ok(value) => Ok(parse_comment_page(&value)),
+            Err(error) if error.code == "NOT_FOUND" => {
+                let v1 = format!(
+                    "{API_BASE}/v1/illust/comment/replies?comment_id={comment_id}&offset={offset}&limit=20"
+                );
+                match self.api_get_online(&v1).await {
+                    Ok(value) => Ok(parse_comment_page(&value)),
+                    Err(second) if second.code == "NOT_FOUND" => Err(AppError::not_found(
+                        "该评论的回复不可读取：可能已删除或当前账号不可见",
+                    )),
+                    Err(second) => Err(second),
+                }
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// 相关作品，复用在线列表解析。
     pub async fn illust_related(&self, illust_id: i64, next: Option<&str>) -> AppResult<OnlinePage> {
         let url = match next {
@@ -2753,6 +2786,10 @@ fn parse_comment(value: &Value) -> Option<OnlineComment> {
             .or_else(|| value.get("likes"))
             .and_then(Value::as_i64),
         stamp_url,
+        has_replies: value
+            .get("has_replies")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 

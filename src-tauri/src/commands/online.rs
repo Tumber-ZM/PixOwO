@@ -350,12 +350,25 @@ pub async fn online_illust_comments(
     client(&state)?.illust_comments(illust_id, offset).await
 }
 
+/// 一条评论下的回复。offset 为页偏移（0 起，Pixiv 每页 20 条）。
+#[tauri::command]
+pub async fn online_illust_comment_replies(
+    state: tauri::State<'_, OnlineClient>,
+    comment_id: i64,
+    offset: Option<i64>,
+) -> AppResult<OnlineCommentPage> {
+    client(&state)?.illust_comment_replies(comment_id, offset).await
+}
+
 /// 发布评论：空内容与超长在命令层就挡掉，不发无意义请求。
+///
+/// `parent_comment_id` 非空表示这是对某条评论的回复。
 #[tauri::command]
 pub async fn online_add_comment(
     state: tauri::State<'_, OnlineClient>,
     illust_id: i64,
     comment: String,
+    parent_comment_id: Option<i64>,
 ) -> AppResult<()> {
     let text = comment.trim();
     if text.is_empty() {
@@ -364,16 +377,18 @@ pub async fn online_add_comment(
     if text.chars().count() > 500 {
         return Err(AppError::invalid("评论最多 500 字"));
     }
-    client(&state)?.add_comment(illust_id, text).await
+    client(&state)?
+        .add_comment(illust_id, text, parent_comment_id)
+        .await
 }
 
+/// 删除自己发表的评论。Pixiv 侧会再校验一次归属，前端只对本人评论显示入口。
 #[tauri::command]
-pub async fn online_comment_like(
+pub async fn online_delete_comment(
     state: tauri::State<'_, OnlineClient>,
     comment_id: i64,
-    liked: bool,
 ) -> AppResult<()> {
-    client(&state)?.set_comment_like(comment_id, liked).await
+    client(&state)?.delete_comment(comment_id).await
 }
 
 /// 相关推荐作品，翻页时传上一页的 next_url。

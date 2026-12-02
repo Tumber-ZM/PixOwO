@@ -404,6 +404,8 @@ export interface OnlineComment {
   like_count: number | null;
   /** 表情/贴图地址；纯文字评论为 null */
   stamp_url: string | null;
+  /** 是否还有回复 */
+  has_replies: boolean;
 }
 
 export interface OnlineCommentPage {

@@ -70,8 +70,9 @@ export const CMD = {
   onlineCacheStats: "online_cache_stats",
   onlineCacheClear: "online_cache_clear",
   onlineIllustComments: "online_illust_comments",
+  onlineIllustCommentReplies: "online_illust_comment_replies",
   onlineAddComment: "online_add_comment",
-  onlineCommentLike: "online_comment_like",
+  onlineDeleteComment: "online_delete_comment",
   onlineIllustRelated: "online_illust_related",
   // 屏蔽规则
   muteList: "mute_list",

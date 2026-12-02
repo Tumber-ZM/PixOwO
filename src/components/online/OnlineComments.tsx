@@ -1,9 +1,10 @@
-import { ArrowLeft, Heart } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
-import type { OnlineComment, OnlineCommentPage } from "../../types/ipc";
+import type { OnlineComment, OnlineCommentPage, OnlineSelf } from "../../types/ipc";
+import { Dialog } from "../dialog/Dialog";
 import { Button, IconButton } from "../ui";
 
 interface OnlineCommentsProps {
@@ -44,10 +45,198 @@ function CommentStamp({ url }: { url: string }) {
   );
 }
 
+function describe(reason: unknown): string {
+  return isAppError(reason) ? reason.message : String(reason);
+}
+
+interface CommentItemProps {
+  comment: OnlineComment;
+  selfUserId: number | null;
+  /** 0 是顶层评论，1 是回复项（回复项不再往下展开） */
+  depth: 0 | 1;
+  expanded: boolean;
+  onReply: (comment: OnlineComment) => void;
+  onToggleReplies?: (comment: OnlineComment) => void;
+  onDelete: (comment: OnlineComment) => void;
+  /** 删评论后重新拉回复列表用，变化即重载 */
+  version: number;
+}
+
+/** 单条评论：主列表与回复列表共用，差别只在 `depth` */
+function CommentItem({
+  comment,
+  selfUserId,
+  depth,
+  expanded,
+  onReply,
+  onToggleReplies,
+  onDelete,
+  version,
+}: CommentItemProps) {
+  const mine = selfUserId !== null && comment.user_id === selfUserId;
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <CommentAvatar avatar={comment.user_avatar} name={comment.user_name} />
+        <p className="min-w-0 flex-1 truncate text-body" style={{ color: "var(--viewer-text)" }}>
+          {comment.user_name}
+        </p>
+        {comment.date && (
+          <span className="shrink-0 text-micro text-text-3">{comment.date.slice(0, 10)}</span>
+        )}
+      </div>
+      {comment.comment && (
+        <p
+          className="mt-1 whitespace-pre-wrap break-words text-body"
+          style={{ color: "var(--viewer-text-2)" }}
+        >
+          {comment.comment}
+        </p>
+      )}
+      {comment.stamp_url && (
+        <div className="mt-1">
+          <CommentStamp url={comment.stamp_url} />
+        </div>
+      )}
+      <div className="mt-1 flex items-center gap-3 text-micro">
+        <button type="button" className="text-text-3" onClick={() => onReply(comment)}>
+          回复
+        </button>
+        {depth === 0 && comment.has_replies && onToggleReplies && (
+          <button type="button" className="text-text-3" onClick={() => onToggleReplies(comment)}>
+            {expanded ? "收起回复" : "查看回复"}
+          </button>
+        )}
+        {mine && (
+          <button type="button" className="text-danger" onClick={() => onDelete(comment)}>
+            删除
+          </button>
+        )}
+      </div>
+      {depth === 0 && expanded && (
+        <div className="mt-2 ml-8">
+          <CommentReplies
+            commentId={comment.id}
+            version={version}
+            selfUserId={selfUserId}
+            onReply={onReply}
+            onDelete={onDelete}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface CommentRepliesProps {
+  commentId: number;
+  version: number;
+  selfUserId: number | null;
+  onReply: (comment: OnlineComment) => void;
+  onDelete: (comment: OnlineComment) => void;
+}
+
+/** 某条评论下的回复：首屏 + 加载更多，独立于主列表分页 */
+function CommentReplies({
+  commentId,
+  version,
+  selfUserId,
+  onReply,
+  onDelete,
+}: CommentRepliesProps) {
+  const [items, setItems] = useState<OnlineComment[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const page = await call<OnlineCommentPage>(CMD.onlineIllustCommentReplies, {
+        commentId,
+        offset: 0,
+      });
+      setItems(page.items);
+      setNext(page.next);
+    } catch (reason: unknown) {
+      setError(describe(reason));
+      setItems([]);
+      setNext(null);
+    } finally {
+      setLoading(false);
+    }
+  }, [commentId]);
+
+  useEffect(() => {
+    void load();
+  }, [load, version]);
+
+  const loadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const page = await call<OnlineCommentPage>(CMD.onlineIllustCommentReplies, {
+        commentId,
+        offset: items.length,
+      });
+      setItems((prev) => [...prev, ...page.items]);
+      setNext(page.next);
+    } catch (reason: unknown) {
+      setError(describe(reason));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  if (loading && items.length === 0) {
+    return <p className="text-micro text-text-3">加载回复…</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {items.length === 0 && !error && <p className="text-micro text-text-3">还没有回复</p>}
+
+      {items.length > 0 && (
+        <ul className="flex flex-col gap-2">
+          {items.map((item) => (
+            <li key={item.id}>
+              <CommentItem
+                comment={item}
+                selfUserId={selfUserId}
+                depth={1}
+                expanded={false}
+                onReply={onReply}
+                onDelete={onDelete}
+                version={version}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {next && (
+        <Button disabled={loadingMore} onClick={() => void loadMore()}>
+          {loadingMore ? "加载中…" : "加载更多回复"}
+        </Button>
+      )}
+
+      {error && (
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 text-micro text-danger">{error}</p>
+          <Button onClick={() => void load()}>重试</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * 评论面板：列表 + 加载更多 + 发布 + 点赞。
+ * 评论面板：列表 + 加载更多 + 发布 + 回复 + 删除自己的评论。
  *
- * 点赞先本地乐观切换（`liked` 覆盖服务端的 `is_liked`），失败回滚；
+ * 回复只做一层：顶层评论可展开回复列表，回复项不再展开。
  * 发布成功后重拉第一页，新评论就在顶部。
  */
 export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
@@ -59,10 +248,17 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
   const [retryTarget, setRetryTarget] = useState<"first" | "more">("first");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
-  const [liked, setLiked] = useState<Map<number, boolean>>(() => new Map());
+  const [selfUserId, setSelfUserId] = useState<number | null>(null);
+  const [replyTo, setReplyTo] = useState<OnlineComment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<OnlineComment | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
+  const [repliesVersion, setRepliesVersion] = useState(0);
+
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const report = useCallback((reason: unknown) => {
-    setError(isAppError(reason) ? reason.message : String(reason));
+    setError(describe(reason));
   }, []);
 
   const loadFirstPage = useCallback(async () => {
@@ -82,10 +278,27 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
     }
   }, [illustId, report]);
 
-  // 换作品就是换一套评论：草稿、点赞覆盖、列表全部重置，重新拉第一页
+  // 当前账号：决定哪条评论显示「删除」
+  useEffect(() => {
+    let cancelled = false;
+    call<OnlineSelf>(CMD.onlineSelf)
+      .then((self) => {
+        if (!cancelled) setSelfUserId(self.user_id);
+      })
+      .catch(() => {
+        if (!cancelled) setSelfUserId(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // 换作品就是换一套评论：草稿、回复对象、展开状态、列表全部重置，重新拉第一页
   useEffect(() => {
     setDraft("");
-    setLiked(new Map());
+    setReplyTo(null);
+    setDeleteTarget(null);
+    setExpanded(new Set());
     setError(null);
     setItems([]);
     setNext(null);
@@ -112,14 +325,35 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
     }
   };
 
+  const startReply = (comment: OnlineComment) => {
+    setReplyTo(comment);
+    textareaRef.current?.focus();
+  };
+
+  const toggleReplies = (comment: OnlineComment) => {
+    setExpanded((prev) => {
+      const nextSet = new Set(prev);
+      if (nextSet.has(comment.id)) nextSet.delete(comment.id);
+      else nextSet.add(comment.id);
+      return nextSet;
+    });
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text || sending) return;
+    const parentId = replyTo?.id ?? null;
     setSending(true);
     setError(null);
     try {
-      await call(CMD.onlineAddComment, { illustId, comment: text });
+      await call(CMD.onlineAddComment, {
+        illustId,
+        comment: text,
+        parentCommentId: parentId,
+      });
       setDraft("");
+      setReplyTo(null);
+      if (parentId !== null) setRepliesVersion((prev) => prev + 1);
       await loadFirstPage();
     } catch (reason: unknown) {
       // 失败保留草稿：别让人重打一遍
@@ -129,16 +363,19 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
     }
   };
 
-  const toggleLike = async (comment: OnlineComment) => {
-    const target = !(liked.get(comment.id) ?? comment.is_liked);
-    setLiked((prev) => new Map(prev).set(comment.id, target));
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     setError(null);
     try {
-      await call(CMD.onlineCommentLike, { commentId: comment.id, liked: target });
+      await call(CMD.onlineDeleteComment, { commentId: deleteTarget.id });
+      setDeleteTarget(null);
+      setRepliesVersion((prev) => prev + 1);
+      await loadFirstPage();
     } catch (reason: unknown) {
-      // 失败回滚到服务端状态
-      setLiked((prev) => new Map(prev).set(comment.id, !target));
       report(reason);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -166,54 +403,24 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
 
         {items.length > 0 && (
           <ul className="flex flex-col gap-3">
-            {items.map((comment) => {
-              const isLiked = liked.get(comment.id) ?? comment.is_liked;
-              return (
-                <li
-                  key={comment.id}
-                  className="border-b pb-3 last:border-b-0"
-                  style={{ borderColor: "var(--viewer-line)" }}
-                >
-                  <div className="flex items-center gap-2">
-                    <CommentAvatar avatar={comment.user_avatar} name={comment.user_name} />
-                    <p
-                      className="min-w-0 flex-1 truncate text-body"
-                      style={{ color: "var(--viewer-text)" }}
-                    >
-                      {comment.user_name}
-                    </p>
-                    {comment.date && (
-                      <span className="shrink-0 text-micro text-text-3">
-                        {comment.date.slice(0, 10)}
-                      </span>
-                    )}
-                  </div>
-                  {comment.comment && (
-                    <p
-                      className="mt-1 whitespace-pre-wrap break-words text-body"
-                      style={{ color: "var(--viewer-text-2)" }}
-                    >
-                      {comment.comment}
-                    </p>
-                  )}
-                  {comment.stamp_url && (
-                    <div className="mt-1">
-                      <CommentStamp url={comment.stamp_url} />
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="mt-1 flex items-center gap-1 text-micro"
-                    style={{ color: isLiked ? "var(--color-accent-text)" : "var(--viewer-text-2)" }}
-                    aria-pressed={isLiked}
-                    onClick={() => void toggleLike(comment)}
-                  >
-                    <Heart size={12} fill={isLiked ? "currentColor" : "none"} />
-                    {comment.like_count != null && <span>{comment.like_count}</span>}
-                  </button>
-                </li>
-              );
-            })}
+            {items.map((comment) => (
+              <li
+                key={comment.id}
+                className="border-b pb-3 last:border-b-0"
+                style={{ borderColor: "var(--viewer-line)" }}
+              >
+                <CommentItem
+                  comment={comment}
+                  selfUserId={selfUserId}
+                  depth={0}
+                  expanded={expanded.has(comment.id)}
+                  onReply={startReply}
+                  onToggleReplies={toggleReplies}
+                  onDelete={setDeleteTarget}
+                  version={repliesVersion}
+                />
+              </li>
+            ))}
           </ul>
         )}
 
@@ -234,11 +441,23 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
       </div>
 
       <div className="shrink-0 border-t p-4" style={{ borderColor: "var(--viewer-line)" }}>
+        {replyTo && (
+          <div
+            className="mb-2 flex items-center gap-2 text-micro"
+            style={{ color: "var(--viewer-text-2)" }}
+          >
+            <span>回复 @{replyTo.user_name}</span>
+            <button type="button" onClick={() => setReplyTo(null)} className="text-text-3">
+              取消
+            </button>
+          </div>
+        )}
         <textarea
+          ref={textareaRef}
           className="box-input resize-none"
           rows={2}
           maxLength={500}
-          placeholder="写下你的评论…"
+          placeholder={replyTo ? `回复 @${replyTo.user_name}…` : "写下你的评论…"}
           value={draft}
           disabled={sending}
           onChange={(event) => setDraft(event.target.value)}
@@ -250,6 +469,18 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
           </Button>
         </div>
       </div>
+
+      <Dialog
+        open={deleteTarget !== null}
+        title="删除评论"
+        confirmLabel="删除"
+        danger
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDelete()}
+      >
+        <p>删除后无法恢复，确定删除这条评论吗？</p>
+      </Dialog>
     </div>
   );
 }
