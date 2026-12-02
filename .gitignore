@@ -31,6 +31,9 @@ tmp-seed.py
 .edge-tmp*/
 .shot-*.png
 
+# AgentTeams 运行时状态（任务/尝试记录，不属于源码）
+.agent-teams/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
