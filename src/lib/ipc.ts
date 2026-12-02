@@ -39,6 +39,12 @@ export const CMD = {
   relinkImages: "relink_images",
   getSettings: "get_settings",
   saveSettings: "save_settings",
+  // 多账号
+  listAccounts: "list_accounts",
+  addAccount: "add_account",
+  switchAccount: "switch_account",
+  removeAccount: "remove_account",
+  renameAccount: "rename_account",
   webLoginStart: "web_login_start",
   syncMetadata: "sync_metadata",
   checkBookmarkSub: "check_bookmark_sub",

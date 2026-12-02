@@ -264,6 +264,15 @@ export interface SettingsView {
   online_auto_download_on_bookmark: boolean;
 }
 
+/** 设置页账号列表的一行，字段与 Rust `AccountView` 逐字一致。 */
+export interface AccountView {
+  id: string;
+  name: string;
+  is_active: boolean;
+  has_token: boolean;
+  has_web_session: boolean;
+}
+
 /** 保存设置时只传改动的字段。 */
 export interface SettingsInput {
   refresh_token?: string;

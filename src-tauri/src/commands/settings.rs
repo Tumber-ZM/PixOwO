@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::browse;
 use crate::error::{AppError, AppResult};
-use crate::models::{SettingsInput, SettingsView};
+use crate::models::{AccountView, SettingsInput, SettingsView};
 use crate::platform::paths;
 
 const DEFAULT_SYNC_DELAY_MS: u32 = 200;
@@ -43,6 +43,16 @@ fn normalize_detail_quality(value: Option<&str>) -> String {
 }
 pub const SETTINGS_FILE_NAME: &str = "settings.json";
 
+/// 一个 Pixiv 账号：各自独立的 refresh token 与网页会话。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct AccountFile {
+    id: String,
+    name: String,
+    refresh_token: String,
+    web_session: Option<String>,
+}
+
 /// `data_dir/settings.json` 的落盘结构。
 ///
 /// 旧项目把这些塞在 `.env`（`IMAGE_SOURCE_DIR` 等）；新项目统一用 JSON，
@@ -54,6 +64,10 @@ struct SettingsFile {
     refresh_token: Option<String>,
     /// Pixiv 网页会话 cookie（PHPSESSID）。只给网页 ajax（discovery）用
     web_session: Option<String>,
+    /// 多账号列表；旧配置没有该字段，读到时由 `ensure_accounts` 迁移
+    accounts: Option<Vec<AccountFile>>,
+    /// 当前账号 id；缺失或指向已删除账号时回退到列表第一个
+    active_account_id: Option<String>,
     mode: Option<String>,
     proxy: Option<String>,
     sync_delay_ms: Option<u32>,
@@ -84,7 +98,14 @@ fn read_file() -> AppResult<SettingsFile> {
     }
     let raw = std::fs::read_to_string(&path)?;
     match serde_json::from_str::<SettingsFile>(&raw) {
-        Ok(file) => Ok(file),
+        Ok(mut file) => {
+            // 旧单 token 配置读到时顺手迁移成账号列表。幂等：迁移只发生一次，
+            // 之后旧字段已清空，不会再触发写盘。
+            if ensure_accounts(&mut file) {
+                let _ = write_file(&file);
+            }
+            Ok(file)
+        }
         // 解析失败绝不能退回默认值：调用方随后 write_file 会把整份配置覆盖掉。
         // 先把坏文件备份一份，再明确报错，让用户能修回来。
         Err(error) => {
@@ -141,12 +162,136 @@ fn non_empty(value: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// 把旧的单 token 配置迁移成账号列表；幂等。返回是否有改动。
+///
+/// 迁移成功后清空旧字段：它们只是迁移来源，继续保留会让「当前账号」和
+/// 旧字段两处 token 各自为政。
+fn ensure_accounts(file: &mut SettingsFile) -> bool {
+    let mut changed = false;
+    if file.accounts.is_none() {
+        file.accounts = Some(Vec::new());
+        changed = true;
+    }
+
+    let accounts_empty = file
+        .accounts
+        .as_ref()
+        .map_or(true, |accounts| accounts.is_empty());
+    if accounts_empty {
+        // 兜底读旧字段：token 可能带首尾空白，交给 non_empty 统一清洗
+        if let Some(token) = non_empty(file.refresh_token.take()) {
+            let web_session = non_empty(file.web_session.take());
+            file.accounts
+                .get_or_insert_with(Vec::new)
+                .push(AccountFile {
+                    id: "a1".to_string(),
+                    name: "账号 1".to_string(),
+                    refresh_token: token,
+                    web_session,
+                });
+            changed = true;
+        }
+    }
+
+    // active 指向不存在的账号时回退第一个；没有账号则置空
+    let active_ok = file
+        .active_account_id
+        .as_deref()
+        .map(|id| {
+            file.accounts
+                .as_ref()
+                .map_or(false, |accounts| accounts.iter().any(|account| account.id == id))
+        })
+        .unwrap_or(false);
+    if !active_ok {
+        let first = file
+            .accounts
+            .as_ref()
+            .and_then(|accounts| accounts.first())
+            .map(|account| account.id.clone());
+        if file.active_account_id != first {
+            file.active_account_id = first;
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn active_account(file: &SettingsFile) -> Option<&AccountFile> {
+    let id = file.active_account_id.as_deref()?;
+    file.accounts
+        .as_ref()?
+        .iter()
+        .find(|account| account.id == id)
+}
+
+fn active_account_mut(file: &mut SettingsFile) -> Option<&mut AccountFile> {
+    let id = file.active_account_id.clone()?;
+    file.accounts
+        .as_mut()?
+        .iter_mut()
+        .find(|account| account.id == id)
+}
+
+/// 当前账号的 refresh token；没有账号时返回 None，调用方再回退旧字段。
+fn current_token(file: &SettingsFile) -> Option<String> {
+    active_account(file).and_then(|account| non_empty(Some(account.refresh_token.clone())))
+}
+
+/// 当前账号的网页会话。
+fn current_web_session(file: &SettingsFile) -> Option<String> {
+    active_account(file).and_then(|account| non_empty(account.web_session.clone()))
+}
+
+/// 现有账号里找最大 `a{n}`，下一个用 n + 1。
+fn next_account_id(accounts: &[AccountFile]) -> String {
+    let max = accounts
+        .iter()
+        .filter_map(|account| account.id.strip_prefix('a'))
+        .filter_map(|rest| rest.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("a{}", max + 1)
+}
+
+fn account_number(id: &str) -> &str {
+    id.strip_prefix('a').unwrap_or("1")
+}
+
+/// 追加一个账号，返回新 id；`name` 为空时用「账号 {n}」。
+fn push_account(
+    accounts: &mut Vec<AccountFile>,
+    refresh_token: String,
+    web_session: Option<String>,
+    name: Option<String>,
+) -> String {
+    let id = next_account_id(accounts);
+    let name = non_empty(name).unwrap_or_else(|| format!("账号 {}", account_number(&id)));
+    accounts.push(AccountFile {
+        id: id.clone(),
+        name,
+        refresh_token,
+        web_session,
+    });
+    id
+}
+
+/// 把网页会话写进当前账号；没有账号时退回旧字段，避免丢失最后一次会话。
+fn set_current_web_session(file: &mut SettingsFile, session: Option<String>) {
+    if active_account(file).is_some() {
+        if let Some(account) = active_account_mut(file) {
+            account.web_session = session;
+        }
+    } else {
+        file.web_session = session;
+    }
+}
+
 fn to_view(file: &SettingsFile) -> SettingsView {
     SettingsView {
-        has_token: file
-            .refresh_token
-            .as_deref()
-            .map_or(false, |token| !token.trim().is_empty()),
+        has_token: current_token(file)
+            .or_else(|| non_empty(file.refresh_token.clone()))
+            .is_some(),
         image_source_dir: file.image_source_dir.clone(),
         mode: file.mode.clone().unwrap_or_else(|| "direct".to_string()),
         proxy: file.proxy.clone(),
@@ -161,10 +306,9 @@ fn to_view(file: &SettingsFile) -> SettingsView {
             Some("large") => "large".to_string(),
             _ => "medium".to_string(),
         },
-        has_web_session: file
-            .web_session
-            .as_deref()
-            .map_or(false, |value| !value.trim().is_empty()),
+        has_web_session: current_web_session(file)
+            .or_else(|| non_empty(file.web_session.clone()))
+            .is_some(),
         // 老配置只有一档 online_image_quality：把它当列表画质，详情仍用默认大图
         online_preview_quality: normalize_preview_quality(
             file.online_preview_quality
@@ -199,13 +343,16 @@ pub fn view() -> AppResult<SettingsView> {
 }
 
 /// 原始 refresh token，只给网络客户端用，不通过 IPC 暴露。
+/// 优先当前账号；还没迁移的旧配置回退旧字段。
 pub fn refresh_token() -> AppResult<Option<String>> {
-    Ok(non_empty(read_file()?.refresh_token))
+    let file = read_file()?;
+    Ok(current_token(&file).or_else(|| non_empty(file.refresh_token)))
 }
 
 /// Pixiv 网页会话 cookie（PHPSESSID）。网页 ajax（discovery）只认这个，不认 App token。
 pub fn web_session() -> AppResult<Option<String>> {
-    Ok(non_empty(read_file()?.web_session))
+    let file = read_file()?;
+    Ok(current_web_session(&file).or_else(|| non_empty(file.web_session)))
 }
 
 /// 换票后 Pixiv 会下发新的 refresh token，用它替换旧值。
@@ -216,11 +363,17 @@ pub fn web_session() -> AppResult<Option<String>> {
 pub fn replace_refresh_token(expected: &str, new_token: &str) -> AppResult<bool> {
     let _guard = lock_settings_io();
     let mut file = read_file()?;
-    let current = file.refresh_token.as_deref().map(str::trim);
-    if current != Some(expected.trim()) {
+    let current = current_token(&file).or_else(|| non_empty(file.refresh_token.clone()));
+    if current.as_deref().map(str::trim) != Some(expected.trim()) {
         return Ok(false);
     }
-    file.refresh_token = non_empty(Some(new_token.to_string()));
+    if active_account(&file).is_some() {
+        if let Some(account) = active_account_mut(&mut file) {
+            account.refresh_token = new_token.trim().to_string();
+        }
+    } else {
+        file.refresh_token = non_empty(Some(new_token.to_string()));
+    }
     write_file(&file)?;
     Ok(true)
 }
@@ -230,10 +383,23 @@ pub fn replace_refresh_token(expected: &str, new_token: &str) -> AppResult<bool>
 pub fn save_web_login(refresh_token: &str, web_session: Option<&str>) -> AppResult<()> {
     let _guard = lock_settings_io();
     let mut file = read_file()?;
-    file.refresh_token = non_empty(Some(refresh_token.to_string()));
+    let token = non_empty(Some(refresh_token.to_string()))
+        .ok_or_else(|| AppError::invalid("refresh token 不能为空"))?;
     // 会话以本次登录结果为准。换账号时如果沿用旧 PHPSESSID，会出现
     // 「refresh token 属新账号、网页会话属旧账号」的半新半旧状态。
-    file.web_session = non_empty(web_session.map(str::to_string));
+    let session = non_empty(web_session.map(str::to_string));
+
+    if active_account(&file).is_some() {
+        if let Some(account) = active_account_mut(&mut file) {
+            account.refresh_token = token;
+            account.web_session = session;
+        }
+    } else {
+        // 没有账号时创建一个并设为当前，登录结果不能丢
+        let accounts = file.accounts.get_or_insert_with(Vec::new);
+        let id = push_account(accounts, token, session, None);
+        file.active_account_id = Some(id);
+    }
     write_file(&file)
 }
 
@@ -255,10 +421,21 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
         file.image_source_dir = non_empty(Some(value));
     }
     if let Some(value) = input.refresh_token {
-        file.refresh_token = non_empty(Some(value));
+        let token = non_empty(Some(value));
+        if active_account(&file).is_some() {
+            // 已有账号：token 输入框作用于当前账号
+            if let Some(account) = active_account_mut(&mut file) {
+                account.refresh_token = token.unwrap_or_default();
+            }
+        } else if let Some(token) = token {
+            // 还没有账号（全新配置）：建一个并设为当前
+            let accounts = file.accounts.get_or_insert_with(Vec::new);
+            let id = push_account(accounts, token, None, None);
+            file.active_account_id = Some(id);
+        }
     }
     if let Some(value) = input.web_session {
-        file.web_session = non_empty(Some(value));
+        set_current_web_session(&mut file, non_empty(Some(value)));
     }
     if let Some(value) = input.mode {
         file.mode = non_empty(Some(value));
@@ -339,6 +516,109 @@ pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppRe
     Ok(to_view(&file))
 }
 
+fn account_views(file: &SettingsFile) -> Vec<AccountView> {
+    let active = file.active_account_id.as_deref();
+    file.accounts
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(|account| AccountView {
+            id: account.id.clone(),
+            name: account.name.clone(),
+            is_active: active == Some(account.id.as_str()),
+            has_token: !account.refresh_token.trim().is_empty(),
+            has_web_session: account
+                .web_session
+                .as_deref()
+                .map_or(false, |session| !session.trim().is_empty()),
+        })
+        .collect()
+}
+
+/// 列出全部账号；当前账号由 `is_active` 标出，不返回 token 本身。
+#[tauri::command]
+pub fn list_accounts() -> AppResult<Vec<AccountView>> {
+    let _guard = lock_settings_io();
+    let file = read_file()?;
+    Ok(account_views(&file))
+}
+
+/// 追加一个账号；不自动切换，返回新账号（`is_active` 恒为 false）。
+#[tauri::command]
+pub fn add_account(refresh_token: String, name: Option<String>) -> AppResult<AccountView> {
+    let _guard = lock_settings_io();
+    let mut file = read_file()?;
+    let token = non_empty(Some(refresh_token))
+        .ok_or_else(|| AppError::invalid("refresh token 不能为空"))?;
+    let accounts = file.accounts.get_or_insert_with(Vec::new);
+    let id = push_account(accounts, token, None, name);
+    let name = accounts
+        .last()
+        .expect("push_account 刚追加过账号")
+        .name
+        .clone();
+    let view = AccountView {
+        id,
+        name,
+        is_active: false,
+        has_token: true,
+        has_web_session: false,
+    };
+    write_file(&file)?;
+    Ok(view)
+}
+
+/// 切换当前账号。在线状态由前端负责清空（旧的 access token 不能带过去）。
+#[tauri::command]
+pub fn switch_account(id: String) -> AppResult<()> {
+    let _guard = lock_settings_io();
+    let mut file = read_file()?;
+    let exists = file
+        .accounts
+        .as_deref()
+        .map_or(false, |accounts| accounts.iter().any(|account| account.id == id));
+    if !exists {
+        return Err(AppError::invalid("账号不存在"));
+    }
+    file.active_account_id = Some(id);
+    write_file(&file)
+}
+
+/// 删除账号；至少保留一个。删掉当前账号时自动切到剩余第一个。
+#[tauri::command]
+pub fn remove_account(id: String) -> AppResult<()> {
+    let _guard = lock_settings_io();
+    let mut file = read_file()?;
+    let accounts = file.accounts.get_or_insert_with(Vec::new);
+    let index = accounts
+        .iter()
+        .position(|account| account.id == id)
+        .ok_or_else(|| AppError::invalid("账号不存在"))?;
+    if accounts.len() <= 1 {
+        return Err(AppError::invalid("至少保留一个账号"));
+    }
+    accounts.remove(index);
+    if file.active_account_id.as_deref() == Some(id.as_str()) {
+        file.active_account_id = accounts.first().map(|account| account.id.clone());
+    }
+    write_file(&file)
+}
+
+/// 改账号显示名；名字只影响设置页，不影响 Pixiv 账号本身。
+#[tauri::command]
+pub fn rename_account(id: String, name: String) -> AppResult<()> {
+    let _guard = lock_settings_io();
+    let mut file = read_file()?;
+    let name = non_empty(Some(name)).ok_or_else(|| AppError::invalid("账号名不能为空"))?;
+    let account = file
+        .accounts
+        .as_mut()
+        .and_then(|accounts| accounts.iter_mut().find(|account| account.id == id))
+        .ok_or_else(|| AppError::invalid("账号不存在"))?;
+    account.name = name;
+    write_file(&file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,5 +654,215 @@ mod tests {
         assert!(!to_view(&file).has_token);
         file.refresh_token = Some("abc".to_string());
         assert!(to_view(&file).has_token);
+    }
+
+    #[test]
+    fn migrates_single_token_into_first_account() {
+        let mut file = SettingsFile::default();
+        file.refresh_token = Some(" token ".to_string());
+        file.web_session = Some(" session ".to_string());
+
+        assert!(ensure_accounts(&mut file), "首次迁移应报告改动");
+        let accounts = file.accounts.as_ref().expect("accounts");
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].id, "a1");
+        assert_eq!(accounts[0].name, "账号 1");
+        assert_eq!(accounts[0].refresh_token, "token");
+        assert_eq!(accounts[0].web_session.as_deref(), Some("session"));
+        assert_eq!(file.active_account_id.as_deref(), Some("a1"));
+        // 旧字段迁移后清空，避免两处 token 各自为政
+        assert!(file.refresh_token.is_none());
+        assert!(file.web_session.is_none());
+        assert!(to_view(&file).has_token);
+        assert!(to_view(&file).has_web_session);
+
+        assert!(!ensure_accounts(&mut file), "迁移必须幂等");
+    }
+
+    #[test]
+    fn empty_config_has_no_active_account() {
+        let mut file = SettingsFile::default();
+        assert!(ensure_accounts(&mut file));
+        assert!(file.accounts.as_ref().unwrap().is_empty());
+        assert!(file.active_account_id.is_none());
+        assert!(!to_view(&file).has_token);
+    }
+
+    #[test]
+    fn active_account_falls_back_to_first() {
+        let mut file = SettingsFile {
+            accounts: Some(vec![AccountFile {
+                id: "a1".to_string(),
+                name: "账号 1".to_string(),
+                refresh_token: "t1".to_string(),
+                web_session: None,
+            }]),
+            active_account_id: Some("missing".to_string()),
+            ..Default::default()
+        };
+        assert!(ensure_accounts(&mut file));
+        assert_eq!(file.active_account_id.as_deref(), Some("a1"));
+        assert_eq!(current_token(&file).as_deref(), Some("t1"));
+    }
+
+    #[test]
+    fn old_settings_json_migrates_to_one_account() {
+        let raw = r#"{"refresh_token":"legacy-token","web_session":"legacy-session","theme":"dark"}"#;
+        let mut file: SettingsFile = serde_json::from_str(raw).expect("旧配置可解析");
+        assert!(ensure_accounts(&mut file));
+
+        // 其它设置项原样保留，token / 会话搬进账号
+        assert_eq!(file.theme.as_deref(), Some("dark"));
+        let accounts = file.accounts.as_ref().expect("accounts");
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].refresh_token, "legacy-token");
+        assert_eq!(accounts[0].web_session.as_deref(), Some("legacy-session"));
+        assert_eq!(file.active_account_id.as_deref(), Some("a1"));
+
+        // 落盘后再次读回：新字段都在，旧字段已清空，二次启动不会再迁移
+        let saved = serde_json::to_string(&file).expect("序列化");
+        let mut parsed: SettingsFile = serde_json::from_str(&saved).expect("新配置可解析");
+        assert_eq!(parsed.active_account_id.as_deref(), Some("a1"));
+        assert_eq!(parsed.accounts.as_ref().map(|items| items.len()), Some(1));
+        assert!(parsed.refresh_token.is_none());
+        assert!(!ensure_accounts(&mut parsed), "二次启动不再迁移");
+    }
+
+    #[test]
+    #[ignore = "会改 PIXIV_ARCHIVE_DATA_DIR 与临时目录，手动跑：cargo test --lib read_file_migrates -- --ignored"]
+    fn read_file_migrates_legacy_settings_on_disk() {
+        let dir = std::env::temp_dir().join(format!(
+            "pixowo-settings-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let previous = std::env::var_os("PIXIV_ARCHIVE_DATA_DIR");
+        // SAFETY: 这个测试带 #[ignore]，只单独运行，不会和其它读环境变量的测试并发
+        unsafe { std::env::set_var("PIXIV_ARCHIVE_DATA_DIR", &dir) };
+        std::fs::write(
+            dir.join(SETTINGS_FILE_NAME),
+            r#"{"refresh_token":"legacy","theme":"dark"}"#,
+        )
+        .expect("写旧配置");
+
+        let file = read_file().expect("读取旧配置");
+        assert_eq!(file.active_account_id.as_deref(), Some("a1"));
+        let accounts = file.accounts.as_ref().expect("accounts");
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].refresh_token, "legacy");
+
+        // read_file 自己把迁移结果写回磁盘，下次启动不用再迁移
+        let raw = std::fs::read_to_string(dir.join(SETTINGS_FILE_NAME)).expect("读回配置");
+        let saved: SettingsFile = serde_json::from_str(&raw).expect("迁移后的配置可解析");
+        assert!(saved.refresh_token.is_none());
+        assert_eq!(saved.active_account_id.as_deref(), Some("a1"));
+        assert_eq!(saved.theme.as_deref(), Some("dark"));
+
+        match previous {
+            Some(value) => unsafe { std::env::set_var("PIXIV_ARCHIVE_DATA_DIR", value) },
+            None => unsafe { std::env::remove_var("PIXIV_ARCHIVE_DATA_DIR") },
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "会改 PIXIV_ARCHIVE_DATA_DIR 与临时目录，手动跑：cargo test --lib account_commands_lifecycle -- --ignored"]
+    fn account_commands_lifecycle_on_disk() {
+        let dir = std::env::temp_dir().join(format!(
+            "pixowo-accounts-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let previous = std::env::var_os("PIXIV_ARCHIVE_DATA_DIR");
+        // SAFETY: 这个测试带 #[ignore]，只单独运行，不会和其它读环境变量的测试并发
+        unsafe { std::env::set_var("PIXIV_ARCHIVE_DATA_DIR", &dir) };
+        std::fs::write(
+            dir.join(SETTINGS_FILE_NAME),
+            r#"{"refresh_token":"legacy"}"#,
+        )
+        .expect("写旧配置");
+
+        // 旧配置先迁移成 a1 并成为当前账号
+        let list = list_accounts().expect("列出账号");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "a1");
+        assert!(list[0].is_active);
+
+        // 添加第二个账号：不自动切换
+        let added = add_account("second-token".to_string(), Some("小号".to_string()))
+            .expect("添加账号");
+        assert_eq!(added.id, "a2");
+        assert_eq!(added.name, "小号");
+        assert!(!added.is_active);
+        assert_eq!(list_accounts().expect("列出账号").len(), 2);
+
+        // 切换后立即持久化，重新读文件仍然是新账号（模拟重启）
+        switch_account(added.id.clone()).expect("切换账号");
+        let list = list_accounts().expect("列出账号");
+        assert_eq!(
+            list.iter().find(|account| account.is_active).map(|account| account.id.as_str()),
+            Some("a2")
+        );
+        assert_eq!(
+            read_file().expect("读配置").active_account_id.as_deref(),
+            Some("a2")
+        );
+
+        // 重命名生效并落盘
+        rename_account(added.id.clone(), "另一个名字".to_string()).expect("重命名");
+        let list = list_accounts().expect("列出账号");
+        assert_eq!(
+            list.iter()
+                .find(|account| account.id == "a2")
+                .map(|account| account.name.as_str()),
+            Some("另一个名字")
+        );
+
+        // 删除当前账号：自动切到剩余第一个
+        remove_account(added.id.clone()).expect("删除当前账号");
+        let list = list_accounts().expect("列出账号");
+        assert_eq!(list.len(), 1);
+        assert!(list[0].is_active);
+
+        // 删除最后一个：报错，一个都不能留
+        let error = remove_account(list[0].id.clone()).expect_err("最后一个账号不能删");
+        assert_eq!(error.message, "至少保留一个账号");
+
+        match previous {
+            Some(value) => unsafe { std::env::set_var("PIXIV_ARCHIVE_DATA_DIR", value) },
+            None => unsafe { std::env::remove_var("PIXIV_ARCHIVE_DATA_DIR") },
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn next_account_id_counts_from_largest_number() {
+        let mut accounts = vec![
+            AccountFile {
+                id: "a2".to_string(),
+                name: "账号 2".to_string(),
+                refresh_token: "t".to_string(),
+                web_session: None,
+            },
+            AccountFile {
+                id: "a7".to_string(),
+                name: "账号 7".to_string(),
+                refresh_token: "t".to_string(),
+                web_session: None,
+            },
+        ];
+        assert_eq!(next_account_id(&accounts), "a8");
+        let id = push_account(&mut accounts, "new".to_string(), None, None);
+        assert_eq!(id, "a8");
+        assert_eq!(accounts.last().unwrap().name, "账号 8");
+        assert_eq!(accounts.last().unwrap().refresh_token, "new");
     }
 }

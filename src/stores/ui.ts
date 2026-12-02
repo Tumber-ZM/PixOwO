@@ -168,6 +168,8 @@ interface UiState {
   closeOnlineViewer: () => void;
   openOnlineAuthor: (id: number, name: string) => void;
   clearOnlineAuthor: () => void;
+  /** 切换账号后清空在线列表与查看器：上一账号的数据不能留在界面上 */
+  resetOnlineSession: () => void;
   addOnlineDownload: (task: OnlineDownloadTask) => void;
   patchOnlineDownload: (
     illustId: number,
@@ -301,6 +303,14 @@ export const useUi = create<UiState>()(
       submitOnlineQuery: (onlineQuery) => set({ onlineQuery, onlineView: "search" }),
       openOnlineViewer: (onlineViewer) => set({ onlineViewer }),
       closeOnlineViewer: () => set({ onlineViewer: null }),
+      // 账号切换：列表、查看器与收藏态都清掉，等新账号重新请求
+      resetOnlineSession: () =>
+        set({
+          onlineLists: {},
+          onlineViewer: null,
+          onlineAuthor: null,
+          onlineBookmarks: {},
+        }),
       setOnlineList: (key, items) =>
         set((state) => ({ onlineLists: { ...state.onlineLists, [key]: items } })),
       setOnlineBookmark: (illustId, bookmarked) =>

@@ -214,6 +214,16 @@ pub struct SettingsView {
     pub online_auto_download_on_bookmark: bool,
 }
 
+/// 设置页账号列表的一行；只暴露状态，不返回 token 本身。
+#[derive(Debug, Clone, Serialize)]
+pub struct AccountView {
+    pub id: String,
+    pub name: String,
+    pub is_active: bool,
+    pub has_token: bool,
+    pub has_web_session: bool,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct SettingsInput {
     pub refresh_token: Option<String>,

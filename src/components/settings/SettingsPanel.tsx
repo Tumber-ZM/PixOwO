@@ -10,6 +10,7 @@ import { clearOnlineImageCache } from "../../lib/onlineImage";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
 import { useUi } from "../../stores/ui";
 import type {
+  AccountView,
   AppInfo,
   BundleImportReport,
   DataSizes,
@@ -102,6 +103,10 @@ export function SettingsPanel() {
   /** 网页登录窗口状态 */
   const [webLoginBusy, setWebLoginBusy] = useState(false);
   const [webLoginMessage, setWebLoginMessage] = useState<string | null>(null);
+  /** 多账号列表：打开设置时加载，增删改/切换后重新拉 */
+  const [accounts, setAccounts] = useState<AccountView[]>([]);
+  /** 账号弹窗打开时，Esc 只关弹窗，不关整个设置面板 */
+  const [accountDialogOpen, setAccountDialogOpen] = useState(false);
 
   // 网络
   const [mode, setMode] = useState("direct");
@@ -194,6 +199,19 @@ export function SettingsPanel() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [checkOnStart, setCheckOnStart] = useState(true);
 
+  /** 账号列表与当前账号状态一起刷新：切换后 token / 网页会话标记要跟着变。 */
+  const loadAccounts = async () => {
+    try {
+      const list = await call<AccountView[]>(CMD.listAccounts);
+      setAccounts(list);
+      const active = list.find((account) => account.is_active);
+      setHasToken(active?.has_token ?? false);
+      setHasWebSession(active?.has_web_session ?? false);
+    } catch (reason: unknown) {
+      setError(isAppError(reason) ? reason.message : String(reason));
+    }
+  };
+
   // 每次打开都重新读一遍，避免显示被别的窗口改过的旧值
   useEffect(() => {
     if (!open) return;
@@ -250,6 +268,7 @@ export function SettingsPanel() {
       .catch((reason: unknown) => {
         if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
       });
+    void loadAccounts();
     call<DataSizes>(CMD.dataSizes)
       .then((value) => {
         if (!cancelled) setSizes(value);
@@ -333,6 +352,8 @@ export function SettingsPanel() {
         // 后端保存 token 成功后会自动把当前账号加进「收藏订阅」，通知列表重新取数
         bumpData();
       }
+      // 当前账号的 token / 网页会话状态可能变了，账号列表跟着刷新
+      void loadAccounts();
       pushToast({ title: "设置已保存", tone: "info" });
       return true;
     } catch (reason: unknown) {
@@ -408,14 +429,14 @@ export function SettingsPanel() {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       // 关闭确认框 / 导入确认框自己处理 Esc，这里不要再抢
-      if (event.key !== "Escape" || closePrompt || pendingZip !== null || pendingLegacy) return;
+      if (event.key !== "Escape" || closePrompt || pendingZip !== null || pendingLegacy || accountDialogOpen) return;
       requestClose();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
     // requestClose 依赖 open / closePrompt / dirty，这几项已列入
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, closePrompt, dirty, pendingZip, pendingLegacy]);
+  }, [open, closePrompt, dirty, pendingZip, pendingLegacy, accountDialogOpen]);
 
   // 网页登录窗口的结果由后端事件回传，设置面板保持打开接收
   useEffect(() => {
@@ -431,6 +452,8 @@ export function SettingsPanel() {
         setHasWebSession(result.has_web_session);
         setToken("");
         void call(CMD.onlineResetClient).catch(() => undefined);
+        // 账号行里的「网页会话」状态要跟着变
+        void loadAccounts();
       }
     })
       .then((stop) => {
@@ -652,6 +675,9 @@ export function SettingsPanel() {
       case "network":
         return (
           <NetworkSection
+            accounts={accounts}
+            onRefreshAccounts={() => void loadAccounts()}
+            onDialogOpenChange={setAccountDialogOpen}
             token={token}
             onTokenChange={setToken}
             hasToken={hasToken}
