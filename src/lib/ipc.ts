@@ -69,6 +69,10 @@ export const CMD = {
   onlineImage: "online_image",
   onlineCacheStats: "online_cache_stats",
   onlineCacheClear: "online_cache_clear",
+  onlineIllustComments: "online_illust_comments",
+  onlineAddComment: "online_add_comment",
+  onlineCommentLike: "online_comment_like",
+  onlineIllustRelated: "online_illust_related",
   // 屏蔽规则
   muteList: "mute_list",
   muteAddTag: "mute_add_tag",

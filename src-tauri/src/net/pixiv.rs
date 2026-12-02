@@ -68,6 +68,9 @@ fn cache_ttl(url: &str) -> Duration {
     } else if url.contains("/v1/user/detail") {
         // 关注状态会变：缓存太久会让作者页一直显示「未关注」
         Duration::from_secs(120)
+    } else if url.contains("/v1/illust/comments") {
+        // 点赞状态与新增评论变化快：短缓存，发评论后还有显式失效
+        Duration::from_secs(60)
     } else if url.contains("/v1/illust/ranking")
         || url.contains("/v1/user/illusts")
         || url.contains("/v1/search/illust")
@@ -1591,6 +1594,25 @@ pub struct OnlinePage {
     pub next: Option<String>,
 }
 
+/// 一条作品评论
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineComment {
+    pub id: i64,
+    pub user_id: i64,
+    pub user_name: String,
+    pub user_avatar: Option<String>,
+    pub comment: String,
+    pub date: Option<String>,
+    pub is_liked: bool,
+    pub like_count: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineCommentPage {
+    pub items: Vec<OnlineComment>,
+    pub next: Option<String>,
+}
+
 /// 关注列表里的一行（`/v1/user/following`）
 #[derive(Debug, Clone, Serialize)]
 pub struct OnlineUserBrief {
@@ -1944,6 +1966,144 @@ impl PixivClient {
         }
     }
 
+    /// 清掉某个作品的评论缓存：发完评论必须让下一次拉取拿到新内容。
+    fn invalidate_comment_cache(&self, illust_id: i64) {
+        if let Ok(mut guard) = self.api_cache.lock() {
+            guard.retain(|key, _| {
+                !key.contains(&format!("/v1/illust/comments?illust_id={illust_id}"))
+            });
+        }
+    }
+
+    /// 发布评论。成功后清评论缓存，列表下次拉取能看到新评论。
+    pub async fn add_comment(&self, illust_id: i64, comment: &str) -> AppResult<()> {
+        let url = format!("{API_BASE}/v1/illust/comment/add");
+        let form = vec![
+            ("illust_id", illust_id.to_string()),
+            ("comment", comment.to_string()),
+        ];
+        let mut auth_retried = false;
+        loop {
+            self.ensure_online_ready()?;
+            self.throttle_online().await;
+            let token = self.access_token().await?;
+            let response = stamp(self.http.post(&url))
+                .bearer_auth(token)
+                .form(&form)
+                .timeout(REQUEST_TIMEOUT)
+                .send()
+                .await
+                .map_err(|error| AppError::internal(format!("评论发布请求失败：{error}")))?;
+
+            let status = response.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED && !auth_retried {
+                auth_retried = true;
+                self.invalidate_token();
+                continue;
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(AppError::new(
+                    "AUTH",
+                    "Pixiv 登录已失效，请在设置里更新 Refresh Token",
+                ));
+            }
+            if status == reqwest::StatusCode::FORBIDDEN {
+                return Err(AppError::internal(
+                    "Pixiv 拒绝评论发布（HTTP 403）：可能被风控，稍后再试",
+                ));
+            }
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                self.note_rate_limited();
+                self.note_blocked(60);
+                return Err(AppError::internal(
+                    "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
+                ));
+            }
+            if !status.is_success() {
+                let body: Value = response.json().await.unwrap_or(Value::Null);
+                let message = body
+                    .pointer("/error/message")
+                    .or_else(|| body.get("message"))
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty());
+                let detail = message
+                    .map(|message| format!("：{message}"))
+                    .unwrap_or_default();
+                return Err(AppError::internal(format!(
+                    "评论发布失败（HTTP {}）{detail}",
+                    status.as_u16()
+                )));
+            }
+            self.note_success();
+            self.invalidate_comment_cache(illust_id);
+            return Ok(());
+        }
+    }
+
+    /// 点赞 / 取消点赞评论。
+    pub async fn set_comment_like(&self, comment_id: i64, liked: bool) -> AppResult<()> {
+        let url = format!("{API_BASE}/v1/illust/comment/like");
+        let form = vec![
+            ("comment_id", comment_id.to_string()),
+            ("action", if liked { "add".to_string() } else { "remove".to_string() }),
+        ];
+        let mut auth_retried = false;
+        loop {
+            self.ensure_online_ready()?;
+            self.throttle_online().await;
+            let token = self.access_token().await?;
+            let response = stamp(self.http.post(&url))
+                .bearer_auth(token)
+                .form(&form)
+                .timeout(REQUEST_TIMEOUT)
+                .send()
+                .await
+                .map_err(|error| AppError::internal(format!("评论点赞请求失败：{error}")))?;
+
+            let status = response.status();
+            if status == reqwest::StatusCode::UNAUTHORIZED && !auth_retried {
+                auth_retried = true;
+                self.invalidate_token();
+                continue;
+            }
+            if status == reqwest::StatusCode::UNAUTHORIZED {
+                return Err(AppError::new(
+                    "AUTH",
+                    "Pixiv 登录已失效，请在设置里更新 Refresh Token",
+                ));
+            }
+            if status == reqwest::StatusCode::FORBIDDEN {
+                return Err(AppError::internal(
+                    "Pixiv 拒绝评论点赞（HTTP 403）：可能被风控，稍后再试",
+                ));
+            }
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                self.note_rate_limited();
+                self.note_blocked(60);
+                return Err(AppError::internal(
+                    "Pixiv 接口限流（HTTP 429），已暂停在线请求 60 秒",
+                ));
+            }
+            if !status.is_success() {
+                let body: Value = response.json().await.unwrap_or(Value::Null);
+                let message = body
+                    .pointer("/error/message")
+                    .or_else(|| body.get("message"))
+                    .and_then(Value::as_str)
+                    .filter(|message| !message.is_empty());
+                let detail = message
+                    .map(|message| format!("：{message}"))
+                    .unwrap_or_default();
+                return Err(AppError::internal(format!(
+                    "评论点赞失败（HTTP {}）{detail}",
+                    status.as_u16()
+                )));
+            }
+            self.note_success();
+            return Ok(());
+        }
+    }
+
     /// 收藏状态改变后清掉详情与收藏列表缓存，避免下次进页面还是旧状态。
     fn invalidate_bookmark_cache(&self, illust_id: i64) {
         let detail = format!("{API_BASE}/v1/illust/detail?illust_id={illust_id}");
@@ -2238,6 +2398,28 @@ impl PixivClient {
                 .unwrap_or(0),
         })
     }
+
+    /// 一页评论。offset 为页偏移（0 起，步长 20）。
+    pub async fn illust_comments(
+        &self,
+        illust_id: i64,
+        offset: Option<i64>,
+    ) -> AppResult<OnlineCommentPage> {
+        let offset = offset.unwrap_or(0).max(0);
+        let url =
+            format!("{API_BASE}/v1/illust/comments?illust_id={illust_id}&offset={offset}&limit=20");
+        let value = self.api_get_online(&url).await?;
+        Ok(parse_comment_page(&value))
+    }
+
+    /// 相关作品，复用在线列表解析。
+    pub async fn illust_related(&self, illust_id: i64, next: Option<&str>) -> AppResult<OnlinePage> {
+        let url = match next {
+            Some(next) if next.starts_with("https://app-api.pixiv.net/") => next.to_string(),
+            _ => format!("{API_BASE}/v2/illust/related?illust_id={illust_id}&filter=for_android"),
+        };
+        self.online_feed(&url).await
+    }
 }
 
 /// 列表响应 → 一页在线结果。缺 `illusts` 时按空页处理。
@@ -2381,6 +2563,61 @@ fn parse_online_page(value: &Value) -> OnlinePage {
         .filter(|url| !url.is_empty())
         .map(str::to_string);
     OnlinePage { items, next }
+}
+
+fn parse_comment_page(value: &Value) -> OnlineCommentPage {
+    let items = value
+        .get("comments")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(parse_comment).collect())
+        .unwrap_or_default();
+    let next = value
+        .get("next_url")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string);
+    OnlineCommentPage { items, next }
+}
+
+fn parse_comment(value: &Value) -> Option<OnlineComment> {
+    let id = value.get("id")?.as_i64()?;
+    let user = value.get("user");
+    let comment = value
+        .get("comment")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let comment = if comment.trim().is_empty() {
+        // 贴图评论没有文本，用占位避免空白行
+        "[贴图]".to_string()
+    } else {
+        comment
+    };
+    Some(OnlineComment {
+        id,
+        user_id: user.and_then(|u| u.get("id")).and_then(Value::as_i64).unwrap_or(0),
+        user_name: user
+            .and_then(|u| u.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        user_avatar: user
+            // 评论里的 user 直接把 profile_image_urls 铺在顶层（不像详情嵌在 user.profile），
+            // 两种形态都兜住，避免头像永远为空
+            .and_then(|u| {
+                u.pointer("/profile_image_urls/px_50x50")
+                    .or_else(|| u.pointer("/profile/image_urls/px_50x50"))
+            })
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        comment,
+        date: value.get("date").and_then(Value::as_str).map(str::to_string),
+        is_liked: value.get("is_liked").and_then(Value::as_bool).unwrap_or(false),
+        like_count: value
+            .get("like_count")
+            .or_else(|| value.get("likes"))
+            .and_then(Value::as_i64),
+    })
 }
 
 fn parse_online_illust(value: &Value) -> Option<OnlineIllust> {

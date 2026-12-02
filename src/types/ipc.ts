@@ -392,6 +392,23 @@ export interface OnlineDetail {
   total_bookmarks: number;
 }
 
+/** 一条作品评论 */
+export interface OnlineComment {
+  id: number;
+  user_id: number;
+  user_name: string;
+  user_avatar: string | null;
+  comment: string;
+  date: string | null;
+  is_liked: boolean;
+  like_count: number | null;
+}
+
+export interface OnlineCommentPage {
+  items: OnlineComment[];
+  next: string | null;
+}
+
 /** 当前登录的 Pixiv 账号 */
 export interface OnlineSelf {
   user_id: number;

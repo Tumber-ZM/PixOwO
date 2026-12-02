@@ -9,7 +9,8 @@ use crate::commands::{download, settings};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::net::pixiv::{
-    IllustData, OnlineDetail, OnlinePage, OnlineUser, OnlineUserPage, PixivClient,
+    IllustData, OnlineCommentPage, OnlineDetail, OnlinePage, OnlineUser, OnlineUserPage,
+    PixivClient,
 };
 use crate::platform::paths;
 
@@ -337,6 +338,52 @@ pub async fn online_illust_detail(
     illust_id: i64,
 ) -> AppResult<OnlineDetail> {
     client(&state)?.online_detail(illust_id).await
+}
+
+/// 一页作品评论。offset 为页偏移（0 起，Pixiv 每页 20 条）。
+#[tauri::command]
+pub async fn online_illust_comments(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+    offset: Option<i64>,
+) -> AppResult<OnlineCommentPage> {
+    client(&state)?.illust_comments(illust_id, offset).await
+}
+
+/// 发布评论：空内容与超长在命令层就挡掉，不发无意义请求。
+#[tauri::command]
+pub async fn online_add_comment(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+    comment: String,
+) -> AppResult<()> {
+    let text = comment.trim();
+    if text.is_empty() {
+        return Err(AppError::invalid("评论内容不能为空"));
+    }
+    if text.chars().count() > 500 {
+        return Err(AppError::invalid("评论最多 500 字"));
+    }
+    client(&state)?.add_comment(illust_id, text).await
+}
+
+#[tauri::command]
+pub async fn online_comment_like(
+    state: tauri::State<'_, OnlineClient>,
+    comment_id: i64,
+    liked: bool,
+) -> AppResult<()> {
+    client(&state)?.set_comment_like(comment_id, liked).await
+}
+
+/// 相关推荐作品，翻页时传上一页的 next_url。
+#[tauri::command]
+pub async fn online_illust_related(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+    cursor: Option<String>,
+) -> AppResult<OnlinePage> {
+    client(&state)?.illust_related(illust_id, cursor.as_deref()).await
 }
 
 #[tauri::command]

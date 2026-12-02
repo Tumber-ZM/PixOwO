@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Download, ExternalLink, X } from "lucide-react";
+import { Bookmark, Download, ExternalLink, Eye, Heart, MessageSquare, X } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
@@ -11,6 +11,8 @@ import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer
 import { ViewerImage, type ViewerImageHandle } from "../viewer/ViewerImage";
 import { IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
+import { OnlineComments } from "./OnlineComments";
+import { OnlineRelated } from "./OnlineRelated";
 
 /**
  * 在线作品查看器：信息栏 + 大图，翻页、收藏、跳作者。
@@ -36,6 +38,7 @@ export function OnlineViewer() {
   const [bookmarked, setBookmarked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [panel, setPanel] = useState<"detail" | "comments">("detail");
 
   const isBookmarked = item ? (onlineBookmarks[item.illust_id] ?? bookmarked) : false;
 
@@ -95,6 +98,11 @@ export function OnlineViewer() {
       cancelled = true;
     };
   }, [item]);
+
+  // 换作品就回详情：评论面板属于「上一件作品」，不跟着带过去
+  useEffect(() => {
+    setPanel("detail");
+  }, [item?.illust_id]);
 
   const { detailQuality } = useOnlineAuth();
   // 列表接口偶尔缺 user 字段（尤其是网页 discovery），详情里作者信息更完整
@@ -196,7 +204,17 @@ export function OnlineViewer() {
         className="flex w-[360px] shrink-0 flex-col border-r"
         style={{ background: "var(--viewer-panel)", borderColor: "var(--viewer-line)" }}
       >
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
+        {/* 评论面板：占用侧栏内容区，自带输入区；底部条仍留在下面 */}
+        {panel === "comments" && (
+          <OnlineComments
+            key={item.illust_id}
+            illustId={item.illust_id}
+            onBack={() => setPanel("detail")}
+          />
+        )}
+        <div
+          className={panel === "comments" ? "hidden" : "min-h-0 flex-1 overflow-y-auto p-6"}
+        >
           {/* 标题 + 关闭 */}
           <div className="flex items-start justify-between gap-3">
             <p
@@ -228,28 +246,20 @@ export function OnlineViewer() {
             />
           </div>
 
-          {/* Pixiv 数据块 */}
-          <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
-            <SectionTitle>Pixiv 数据</SectionTitle>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-subheading" style={{ color: "var(--viewer-text)" }}>
-                  {item.total_bookmarks.toLocaleString("en-US")}
-                </p>
-                <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-                  收藏
-                </p>
-              </div>
-              <div>
-                <p className="text-subheading" style={{ color: "var(--viewer-text)" }}>
-                  {item.total_view.toLocaleString("en-US")}
-                </p>
-                <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-                  浏览
-                </p>
-              </div>
-            </div>
-          </section>
+          {/* 数据条：图标 + 千分位数字，一行放下，不再占一整块 */}
+          <div
+            className="mt-2 flex items-center gap-4 text-label"
+            style={{ color: "var(--viewer-text-2)" }}
+          >
+            <span className="inline-flex items-center gap-1">
+              <Heart size={14} />
+              {item.total_bookmarks.toLocaleString("en-US")}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Eye size={14} />
+              {item.total_view.toLocaleString("en-US")}
+            </span>
+          </div>
 
           {/* 标签：可点搜索 */}
           {tags.length > 0 && (
@@ -289,6 +299,13 @@ export function OnlineViewer() {
           )}
 
           {error && <p className="mt-2 text-micro text-danger">{error}</p>}
+
+          {/* 相关推荐：点一下切到那件作品 */}
+          <OnlineRelated
+            key={item.illust_id}
+            illustId={item.illust_id}
+            onOpen={openOnlineViewer}
+          />
         </div>
 
         {/* 底部固定条：右下角三个图标按钮 */}
@@ -309,6 +326,10 @@ export function OnlineViewer() {
           {downloadTask?.status === "failed" && (
             <span className="text-micro text-danger">{downloadTask.message}</span>
           )}
+          {/* 左侧组：评论入口，与右侧三个操作分开 */}
+          <IconButton label="评论" onClick={() => setPanel("comments")}>
+            <MessageSquare size={16} />
+          </IconButton>
           <div className="ml-auto flex items-center gap-2">
             <IconButton
               label={isBookmarked ? "已收藏（F）" : "收藏（F）"}
