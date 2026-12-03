@@ -8,6 +8,7 @@ import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
 import { EmptyState } from "../common/EmptyState";
 import { Dialog } from "../dialog/Dialog";
+import { hasKeyboardLayer, isEditingText } from "../dialog/useKeyboardLayer";
 import { Button, Checkbox } from "../ui";
 import { FavoritePicker } from "../viewer/FavoritePicker";
 import { Viewer } from "../viewer/Viewer";
@@ -53,7 +54,7 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
 
   const [debouncedQ, setDebouncedQ] = useState(q);
   const [items, setItems] = useState<ArtworkCard[]>([]);
-  const [page, setPage] = useState(1);
+  const [request, setRequest] = useState({ key: "", page: 1, retry: 0 });
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -66,6 +67,7 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   const [batchFavoriteOpen, setBatchFavoriteOpen] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<number[]>([]);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [busy, setBusy] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; card: ArtworkCard } | null>(null);
@@ -76,43 +78,43 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   // 防止同一批被重复请求（快速滚动时哨兵会连续触发）
   const inFlight = useRef(false);
 
-  // extraQuery 每次渲染都是新对象，用序列化结果做依赖
-  const extraKey = JSON.stringify(extraQuery ?? {});
+  const queryKey = JSON.stringify({
+    page_size: PAGE_SIZE,
+    q: debouncedQ.trim() || undefined,
+    sort,
+    order,
+    r18,
+    ai,
+    gif,
+    deleted_only: deletedOnly,
+    seed: sort === "random" ? randomSeed : undefined,
+    ...extraQuery,
+  } satisfies ListQuery);
+  const listKey = JSON.stringify([queryKey, refreshKey, dataEpoch]);
+  const page = request.key === listKey ? request.page : 1;
+  const retry = request.key === listKey ? request.retry : 0;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQ(q), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [q]);
 
-  // 条件变了：清空累积结果，退回第 1 批
   useEffect(() => {
+    setRequest({ key: listKey, page: 1, retry: 0 });
     setItems([]);
     setTotal(0);
     setTotalPages(1);
-    setPage(1);
-  }, [debouncedQ, sort, order, randomSeed, r18, ai, gif, deletedOnly, extraKey, refreshKey, dataEpoch]);
+  }, [listKey]);
 
   useEffect(() => {
     let cancelled = false;
-
-    const query: ListQuery = {
-      page,
-      page_size: PAGE_SIZE,
-      q: debouncedQ.trim() || undefined,
-      sort,
-      order,
-      r18,
-      ai,
-      gif,
-      deleted_only: deletedOnly,
-      seed: sort === "random" ? randomSeed : undefined,
-      ...(extraQuery ?? {}),
-    };
-
+    const query: ListQuery = { ...JSON.parse(queryKey), page };
     const command = query.q ? CMD.searchArtworks : CMD.listArtworks;
 
-    if (page === 1) setLoading(true);
-    else setLoadingMore(true);
+    inFlight.current = true;
+    setError(null);
+    setLoading(page === 1);
+    setLoadingMore(page > 1);
 
     call<Page<ArtworkCard>>(command, { query })
       .then((result) => {
@@ -140,39 +142,42 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
 
     return () => {
       cancelled = true;
-      // 注意：不要在这里重置 inFlight。cleanup 发生在下一次请求发出之前，
-      // 提前放开会让哨兵在请求完成前再次通过检查、把 page 多推一格。
+      inFlight.current = false;
     };
-    // extraQuery 通过 extraKey 参与依赖
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, debouncedQ, sort, order, r18, ai, gif, deletedOnly, randomSeed, refreshKey, extraKey, dataEpoch]);
+  }, [listKey, queryKey, page, retry]);
+
+  const loadMore = useCallback(() => {
+    if (inFlight.current || loading || error || page >= totalPages) return;
+    inFlight.current = true;
+    setRequest({ key: listKey, page: page + 1, retry: 0 });
+  }, [listKey, loading, error, page, totalPages]);
+
+  const retryPage = () => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setRequest({ key: listKey, page, retry: retry + 1 });
+  };
 
   // 底部哨兵：出现即加载下一批。提前 800px 预取，滚动时才不会卡顿。
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel) return;
+    if (!sentinel || error) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0]?.isIntersecting) return;
-        if (inFlight.current) return;
-        if (loading || page >= totalPages) return;
-        inFlight.current = true;
-        setPage((current) => current + 1);
+        if (entries[0]?.isIntersecting) loadMore();
       },
       { rootMargin: "800px 0px" },
     );
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loading, page, totalPages]);
+  }, [error, loadMore]);
 
   // Ctrl+A 全选当前已加载的作品（输入框里不抢键）
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (viewer) return;
-      const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
+      if (useUi.getState().mode !== "local" || hasKeyboardLayer() || isEditingText(event.target)) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
         event.preventDefault();
         setSelected(new Set(items.map((card) => card.id)));
@@ -180,7 +185,7 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [items, viewer]);
+  }, [items]);
 
   const keyword = debouncedQ.trim();
   const filtered =
@@ -211,8 +216,6 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   };
 
   const refresh = useCallback(() => {
-    setItems([]);
-    setPage(1);
     setRefreshKey((key) => key + 1);
     bumpData();
     onChanged?.();
@@ -246,14 +249,6 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
     }
   };
 
-  // 查看器滚到最后一件时继续加载，加载完由 effect 把新 id 同步过去
-  const loadMoreForViewer = useCallback(() => {
-    if (inFlight.current) return;
-    if (loading || page >= totalPages) return;
-    inFlight.current = true;
-    setPage((current) => current + 1);
-  }, [loading, page, totalPages]);
-
   // 累加后把新的作品 id 补进查看器的导航列表，保持当前 index 不动
   useEffect(() => {
     if (!viewer) return;
@@ -267,6 +262,7 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
 
   const runBatchDelete = async () => {
     setBusy(true);
+    setDeleteError(null);
     try {
       await call<BatchResult>(CMD.batchDeleteArtworks, {
         artworkIds: [...selected],
@@ -276,15 +272,11 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
       setSelected(new Set());
       refresh();
     } catch (reason: unknown) {
-      setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
+      setDeleteError(isAppError(reason) ? reason.message : String(reason));
     } finally {
       setBusy(false);
     }
   };
-
-  if (error) {
-    return <EmptyState title="加载失败" hint={error.message} />;
-  }
 
   const showBar = Boolean(onBack || heading || filtered);
   const hasMore = page < totalPages;
@@ -318,6 +310,10 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
 
       {loading && items.length === 0 ? (
         <SkeletonGrid />
+      ) : items.length === 0 && error ? (
+        <EmptyState title="加载失败" hint={error.message}>
+          <Button onClick={retryPage}>重试</Button>
+        </EmptyState>
       ) : items.length === 0 ? (
         filtered ? (
           <EmptyState title="没有符合条件的作品" hint="换个关键词，或清除筛选条件">
@@ -357,15 +353,20 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
           {/* 哨兵：进入视口就取下一批 */}
           <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />
 
-          <div className="flex h-14 items-center justify-center gap-2 text-micro text-text-2">
-            {loadingMore ? (
+          <div className="flex min-h-14 flex-wrap items-center justify-center gap-2 text-micro text-text-2">
+            {error ? (
+              <>
+                <span role="status" className="text-danger">加载更多失败：{error.message}</span>
+                <Button onClick={retryPage}>重试</Button>
+              </>
+            ) : loadingMore ? (
               <>
                 <Loader2 size={13} className="animate-spin" />
                 加载中…
               </>
             ) : hasMore ? (
               /* 哨兵还没触发时的兜底入口，键盘与读屏用户也能继续 */
-              <button type="button" className="quiet-link" onClick={loadMoreForViewer}>
+              <button type="button" className="quiet-link" onClick={loadMore}>
                 加载更多
               </button>
             ) : (
@@ -399,7 +400,9 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
           artworkIds={viewer.ids}
           initialIndex={viewer.index}
           hasMore={hasMore}
-          onLoadMore={loadMoreForViewer}
+          onLoadMore={loadMore}
+          loadMoreError={page > 1 ? error?.message : undefined}
+          onRetryLoadMore={retryPage}
           onClose={() => setViewer(null)}
           onChanged={refresh}
         />
@@ -486,10 +489,14 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
         danger
         busy={busy}
         confirmLabel="删除"
-        onCancel={() => setBatchDeleteOpen(false)}
+        onCancel={() => {
+          setDeleteError(null);
+          setBatchDeleteOpen(false);
+        }}
         onConfirm={runBatchDelete}
       >
         <p>将从库中移除选中的 {selected.size} 件作品。</p>
+        {deleteError && <p role="alert" className="mt-2 text-danger">{deleteError}</p>}
         <div className="mt-3">
           <Checkbox checked={deleteFiles} onChange={setDeleteFiles} label="同时删除本地源文件" />
         </div>

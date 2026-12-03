@@ -13,6 +13,7 @@ import { useUi } from "../../stores/ui";
 import type { AppError, ArtworkDetail } from "../../types/ipc";
 import { ContextMenu } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
+import { isEditingText, useKeyboardLayer } from "../dialog/useKeyboardLayer";
 import { Button, Checkbox, IconButton } from "../ui";
 import { FavoritePicker } from "./FavoritePicker";
 import { ViewerImage, type ViewerImageHandle } from "./ViewerImage";
@@ -29,6 +30,8 @@ interface ViewerProps {
   hasMore?: boolean;
   /** 走到最后一件时请求下一批 */
   onLoadMore?: () => void;
+  loadMoreError?: string;
+  onRetryLoadMore?: () => void;
 }
 
 export function Viewer({
@@ -38,6 +41,8 @@ export function Viewer({
   onChanged,
   hasMore = false,
   onLoadMore,
+  loadMoreError,
+  onRetryLoadMore,
 }: ViewerProps) {
   const [index, setIndex] = useState(initialIndex);
   const [page, setPage] = useState(0);
@@ -57,7 +62,7 @@ export function Viewer({
   const openAuthor = useUi((state) => state.openAuthor);
   const cycleTheme = useUi((state) => state.cycleTheme);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
-  const settingsOpen = useUi((state) => state.settingsOpen);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const currentId = artworkIds[index];
 
@@ -103,10 +108,10 @@ export function Viewer({
     onLoadMore();
   }, [index, artworkIds.length, hasMore, onLoadMore]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      // 弹层打开时键盘归弹层管，避免 Esc 直接关掉整个查看器
-      if (favoriteOpen || deleteOpen || settingsOpen) return;
+  useKeyboardLayer(panelRef, {
+    onEscape: onClose,
+    onKeyDown: (event) => {
+      if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
 
       // 小键盘 +/- 的 event.key 已经是 "+"/"-"，再用 code 兜底非美式布局
       if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
@@ -119,9 +124,6 @@ export function Viewer({
       }
 
       switch (event.key) {
-        case "Escape":
-          onClose();
-          break;
         case "ArrowLeft":
           // 多页作品先翻页，到第一页才切到上一个作品
           if (page > 0) setPage(page - 1);
@@ -142,16 +144,13 @@ export function Viewer({
           break;
         case "f":
         case "F":
-          setFavoriteOpen(true);
+          if (detail) setFavoriteOpen(true);
           break;
         default:
           break;
       }
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose, goPrev, goNext, detail, page, favoriteOpen, deleteOpen, settingsOpen]);
+    },
+  });
 
   const handleDelete = async () => {
     setBusy(true);
@@ -172,6 +171,11 @@ export function Viewer({
 
   return (
     <div
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={detail?.title ?? "作品查看器"}
+      tabIndex={-1}
       className="pa-viewer fixed inset-0 z-40 flex"
       style={{ background: "var(--viewer-bg)" }}
       onContextMenu={(event) => {
@@ -238,6 +242,14 @@ export function Viewer({
             <span className="text-micro" style={{ color: "var(--color-danger)" }}>
               {error.message}
             </span>
+          )}
+          {loadMoreError && index === artworkIds.length - 1 && (
+            <>
+              <span className="truncate text-micro text-danger" title={loadMoreError}>
+                加载更多失败
+              </span>
+              <Button onClick={onRetryLoadMore}>重试</Button>
+            </>
           )}
 
           <IconButton

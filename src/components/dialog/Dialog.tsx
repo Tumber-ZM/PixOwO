@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import { Button } from "../ui";
+import { useKeyboardLayer } from "./useKeyboardLayer";
 
 interface DialogProps {
   open: boolean;
@@ -17,14 +18,6 @@ interface DialogProps {
   onCancel: () => void;
 }
 
-const FOCUSABLE =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/**
- * 通用确认框。带 `role=dialog` / `aria-modal`、打开时聚焦首个可操作元素、
- * `Esc` 关闭、Tab 焦点锁在面板内（`05-设计系统.md` §7.6）。
- * 关闭后把焦点还给打开它的元素；该元素已不在 DOM 则跳过。
- */
 export function Dialog({
   open,
   title,
@@ -39,69 +32,25 @@ export function Dialog({
   onCancel,
 }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
-
-  // Esc 走 ref 取最新回调，避免父组件每次渲染生成新函数时重跑 effect、反复还焦
-  const onCancelRef = useRef(onCancel);
-  useEffect(() => {
-    onCancelRef.current = onCancel;
-  });
-
-  const focusables = useCallback((): HTMLElement[] => {
-    const panel = panelRef.current;
-    if (!panel) return [];
-    return Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-
-    const previous = document.activeElement;
-    const previousElement = previous instanceof HTMLElement ? previous : null;
-
-    focusables()[0]?.focus();
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        onCancelRef.current();
-        return;
-      }
-      if (event.key !== "Tab") return;
-
-      const items = focusables();
-      if (items.length === 0) return;
-      const first = items[0];
-      const last = items[items.length - 1];
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      if (previousElement?.isConnected) previousElement.focus();
-    };
-  }, [open, focusables]);
+  const dismiss = () => {
+    if (!busy) onCancel();
+  };
+  useKeyboardLayer(panelRef, { open, level: 2, onEscape: dismiss });
 
   if (!open) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
+      className="fixed inset-0 z-[70] flex items-center justify-center"
       style={{ background: "var(--color-overlay)" }}
-      onClick={onCancel}
+      onClick={dismiss}
     >
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        tabIndex={-1}
         className="pop-shadow w-[440px] max-w-[92vw] rounded-card border border-line bg-surface p-6"
         onClick={(event) => event.stopPropagation()}
       >
@@ -109,7 +58,7 @@ export function Dialog({
         {children && <div className="mt-3 text-body text-text-2">{children}</div>}
 
         <div className="mt-6 flex justify-end gap-2">
-          <Button onClick={onCancel} disabled={busy}>
+          <Button onClick={dismiss} disabled={busy}>
             {cancelLabel}
           </Button>
           {secondaryLabel && onSecondary && (

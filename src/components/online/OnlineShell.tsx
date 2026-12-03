@@ -11,10 +11,16 @@ import { OnlineViewer } from "./OnlineViewer";
  */
 export function OnlineShell() {
   const view = useUi((state) => state.onlineView);
+  const session = useUi((state) => state.onlineSession);
+  const changing = useUi((state) => state.onlineSessionChanging);
   const View = ONLINE_VIEWS[view];
 
+  if (changing) {
+    return <div className="grid h-full place-items-center bg-paper text-text-2" role="status">正在更新在线账号…</div>;
+  }
+
   return (
-    <OnlineAuthProvider>
+    <OnlineAuthProvider key={session}>
       <div className="flex h-full overflow-hidden bg-paper text-text">
         <OnlineSidebar />
         <div className="flex min-w-0 flex-1 flex-col">

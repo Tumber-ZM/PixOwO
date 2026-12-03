@@ -5,7 +5,7 @@ use crate::error::{AppError, AppResult};
 use crate::models::{BatchResult, FavoriteRow};
 use crate::platform::paths;
 
-fn open_library() -> AppResult<Connection> {
+fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     if !path.is_file() {
         return Err(AppError::not_found("数据库尚未初始化，请先导入旧数据或扫描目录"));

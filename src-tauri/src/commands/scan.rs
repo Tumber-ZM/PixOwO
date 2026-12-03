@@ -14,7 +14,7 @@ pub const PROGRESS_EVENT: &str = "scan-progress";
 /// 进度节流间隔：扫描很快时没必要每张都发一次 IPC
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 
-fn open_library() -> AppResult<rusqlite::Connection> {
+fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     let data_dir = paths::data_dir()?;
     std::fs::create_dir_all(&data_dir)?;

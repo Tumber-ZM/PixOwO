@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
+import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
+
 export interface MenuItem {
   label: string;
   danger?: boolean;
@@ -27,26 +29,18 @@ const SEPARATOR_HEIGHT = 9;
  */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
+  useKeyboardLayer(ref, { level: 3, onEscape: onClose });
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
       if (ref.current?.contains(event.target as Node)) return;
       onClose();
     };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      // 阻止冒泡，否则会连带关掉下面的查看器
-      event.stopPropagation();
-      onClose();
-    };
-
     document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
     window.addEventListener("blur", onClose);
     window.addEventListener("resize", onClose);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };
@@ -62,6 +56,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   return createPortal(
     <div
       ref={ref}
+      tabIndex={-1}
       className="ctx-menu pop-shadow"
       style={{ left, top }}
       role="menu"

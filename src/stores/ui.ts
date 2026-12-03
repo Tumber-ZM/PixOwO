@@ -169,7 +169,10 @@ interface UiState {
   openOnlineAuthor: (id: number, name: string) => void;
   clearOnlineAuthor: () => void;
   /** 切换账号后清空在线列表与查看器：上一账号的数据不能留在界面上 */
+  onlineSession: number;
+  onlineSessionChanging: boolean;
   resetOnlineSession: () => void;
+  setOnlineSessionChanging: (changing: boolean) => void;
   addOnlineDownload: (task: OnlineDownloadTask) => void;
   patchOnlineDownload: (
     illustId: number,
@@ -259,6 +262,8 @@ export const useUi = create<UiState>()(
       onlineLists: {},
       onlineBookmarks: {},
       onlineSourceKey: null,
+      onlineSession: 0,
+      onlineSessionChanging: false,
       muteTags: [],
       muteUsers: [],
       onlineRecommendedMode: "home",
@@ -305,12 +310,16 @@ export const useUi = create<UiState>()(
       closeOnlineViewer: () => set({ onlineViewer: null }),
       // 账号切换：列表、查看器与收藏态都清掉，等新账号重新请求
       resetOnlineSession: () =>
-        set({
+        set((state) => ({
+          onlineSession: state.onlineSession + 1,
           onlineLists: {},
+          onlineSourceKey: null,
           onlineViewer: null,
           onlineAuthor: null,
           onlineBookmarks: {},
-        }),
+          onlineDownloads: [],
+        })),
+      setOnlineSessionChanging: (onlineSessionChanging) => set({ onlineSessionChanging }),
       setOnlineList: (key, items) =>
         set((state) => ({ onlineLists: { ...state.onlineLists, [key]: items } })),
       setOnlineBookmark: (illustId, bookmarked) =>

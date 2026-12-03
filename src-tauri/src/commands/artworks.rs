@@ -29,7 +29,7 @@ const CARD_COLUMNS: &str = "
   EXISTS(SELECT 1 FROM images i WHERE i.artwork_id = a.id AND lower(i.path) LIKE '%.gif') AS is_gif
 ";
 
-fn open_library() -> AppResult<Connection> {
+fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     if !path.is_file() {
         return Err(AppError::not_found("数据库尚未初始化，请先导入旧数据或扫描目录"));

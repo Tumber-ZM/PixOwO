@@ -1,5 +1,8 @@
+mod access;
 pub mod query;
 pub mod schema;
+
+pub use access::{ExclusiveLibrary, LibraryConnection};
 
 use std::path::{Path, PathBuf};
 
@@ -9,10 +12,11 @@ use crate::error::AppResult;
 
 /// 打开连接。参数必须与旧项目一致，否则后台任务持写事务时 UI 的并发写会报
 /// `database is locked`（旧版踩过，见 `03-数据模型与旧库兼容.md`）。
-pub fn open(path: &Path) -> AppResult<Connection> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+pub fn open(path: &Path) -> AppResult<LibraryConnection> {
+    LibraryConnection::open(path)
+}
+
+fn open_connection(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
@@ -23,15 +27,17 @@ pub fn open(path: &Path) -> AppResult<Connection> {
 }
 
 /// 打开并保证 schema 与迁移到位。新库与导入的旧库副本都走这里。
-pub fn init(path: &Path) -> AppResult<Connection> {
-    init_with(path, true)
+pub fn init(path: &Path) -> AppResult<LibraryConnection> {
+    let conn = open(path)?;
+    init_connection(&conn, path)?;
+    Ok(conn)
 }
 
 /// 启动时用：只保证表和列存在，不做去重 / 建唯一索引这类重活。
 ///
 /// 返回 `(连接, 是否修掉了旧库的 sha256 唯一索引)`。后者用于提示用户跑一次
 /// 「校验图片」——旧索引曾把跨作品同图的图片行删掉，那些作品可能只剩空壳。
-pub fn ensure_ready(path: &Path) -> AppResult<(Connection, bool)> {
+pub fn ensure_ready(path: &Path) -> AppResult<(LibraryConnection, bool)> {
     let conn = open(path)?;
     // 必须在 drop_legacy_tables 之前判断
     let legacy = schema::has_legacy_sha256_index(&conn).unwrap_or(false);
@@ -46,21 +52,17 @@ pub fn ensure_ready(path: &Path) -> AppResult<(Connection, bool)> {
     Ok((conn, legacy))
 }
 
-fn init_with(path: &Path, full: bool) -> AppResult<Connection> {
-    let conn = open(path)?;
+fn init_connection(conn: &Connection, path: &Path) -> AppResult<()> {
     // 有副作用的迁移（加列 / 去重 / 建唯一索引）之前先留一份备份，
     // 出问题时可以直接把 library.db 换回去。
-    if schema::needs_migration(&conn).unwrap_or(false) {
-        let _ = backup(path, &conn);
+    if schema::needs_migration(conn).unwrap_or(false) {
+        let _ = backup(path, conn);
     }
     conn.execute_batch(schema::SCHEMA_SQL)?;
-    schema::ensure_columns(&conn)?;
-    schema::ensure_bookmark_subs_cols(&conn)?;
-    schema::drop_legacy_tables(&conn)?;
-    if full {
-        schema::ensure_unique_indexes(&conn)?;
-    }
-    Ok(conn)
+    schema::ensure_columns(conn)?;
+    schema::ensure_bookmark_subs_cols(conn)?;
+    schema::drop_legacy_tables(conn)?;
+    schema::ensure_unique_indexes(conn)
 }
 
 /// 迁移前备份：先 checkpoint 把 WAL 合回主库，再整文件复制。

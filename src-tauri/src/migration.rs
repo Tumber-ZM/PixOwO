@@ -70,6 +70,7 @@ pub fn import_legacy(
 
     std::fs::create_dir_all(data_dir)?;
     let dst_db = data_dir.join(DB_FILE_NAME);
+    let library = db::ExclusiveLibrary::acquire(&dst_db)?;
 
     // 目标已有库先备份。WAL/SHM 边车一并挪走，否则残留会把备份库带进不一致状态。
     let backed_up_to = if dst_db.exists() {
@@ -104,7 +105,7 @@ pub fn import_legacy(
         copy_dir_all(&legacy_dir.join("metadata"), &data_dir.join("metadata"))?;
     }
 
-    let conn = db::init(&dst_db)?;
+    let conn = library.init()?;
     let artworks: i64 = conn.query_row("SELECT COUNT(*) FROM artworks", [], |r| r.get(0))?;
     let images: i64 = conn.query_row("SELECT COUNT(*) FROM images", [], |r| r.get(0))?;
     drop(conn);

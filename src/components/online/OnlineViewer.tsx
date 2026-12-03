@@ -7,6 +7,7 @@ import { resolveOnlineImage, useOnlineImage } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
 import { useUi } from "../../stores/ui";
 import type { OnlineDetail } from "../../types/ipc";
+import { isEditingText, useKeyboardLayer } from "../dialog/useKeyboardLayer";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
 import { ViewerImage, type ViewerImageHandle } from "../viewer/ViewerImage";
 import { IconButton } from "../ui";
@@ -32,6 +33,7 @@ export function OnlineViewer() {
   );
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
+  const session = useUi((state) => state.onlineSession);
 
   const [detail, setDetail] = useState<OnlineDetail | null>(null);
   const [page, setPage] = useState(0);
@@ -58,7 +60,7 @@ export function OnlineViewer() {
 
   // 提前定义：键盘 `f` 要用，不能等渲染到按钮那里才有
   const toggleBookmark = useCallback(async () => {
-    if (!item || busy) return;
+    if (!item || busy || session !== useUi.getState().onlineSession) return;
     const nextBookmarked = !isBookmarked;
     setBusy(true);
     try {
@@ -66,6 +68,7 @@ export function OnlineViewer() {
         illustId: item.illust_id,
         bookmarked: nextBookmarked,
       });
+      if (session !== useUi.getState().onlineSession) return;
       setBookmarked(nextBookmarked);
       setOnlineBookmark(item.illust_id, nextBookmarked);
       // 收藏成功且开关打开时，顺带入库一份（下载内部自己去重）
@@ -78,7 +81,7 @@ export function OnlineViewer() {
     } finally {
       setBusy(false);
     }
-  }, [item, busy, isBookmarked, setOnlineBookmark]);
+  }, [item, busy, isBookmarked, session, setOnlineBookmark]);
 
   useEffect(() => {
     if (!item) return undefined;
@@ -137,13 +140,14 @@ export function OnlineViewer() {
 
   // 键位与本地查看器一致：Esc 关闭、←/→ 先翻页再换作品、
   // ↑/↓ 与 ,/. 翻页、+/- 缩放、f 收藏
-  useEffect(() => {
-    if (!item) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        close();
-        return;
-      }
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeyboardLayer(panelRef, {
+    open: item !== null,
+    onEscape: (event) => {
+      if (!isEditingText(event.target)) close();
+    },
+    onKeyDown: (event) => {
+      if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
         event.preventDefault();
         imageRef.current?.zoomIn();
@@ -183,10 +187,8 @@ export function OnlineViewer() {
         default:
           break;
       }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [item, close, goPrev, goNext, page, pageCount, toggleBookmark]);
+    },
+  });
 
   if (!item) return null;
 
@@ -196,6 +198,11 @@ export function OnlineViewer() {
 
   return (
     <div
+      ref={panelRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      tabIndex={-1}
       className="fixed inset-0 z-50 flex"
       data-viewer
       style={{ background: "var(--viewer-bg)" }}

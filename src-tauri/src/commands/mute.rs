@@ -23,7 +23,7 @@ pub struct MuteRules {
     pub users: Vec<MutedUser>,
 }
 
-fn open() -> AppResult<Connection> {
+fn open() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     std::fs::create_dir_all(paths::data_dir()?)?;
     if !path.is_file() {
@@ -58,12 +58,14 @@ pub fn rules_of(conn: &Connection) -> AppResult<MuteRules> {
 /// 供其它模块读取（目前查询层用 SQL 直接过滤，这里留给诊断/测试）。
 #[allow(dead_code)]
 pub fn current() -> AppResult<MuteRules> {
-    rules_of(&open()?)
+    let conn = open()?;
+    rules_of(&conn)
 }
 
 #[tauri::command]
 pub fn mute_list() -> AppResult<MuteRules> {
-    rules_of(&open()?)
+    let conn = open()?;
+    rules_of(&conn)
 }
 
 #[tauri::command]

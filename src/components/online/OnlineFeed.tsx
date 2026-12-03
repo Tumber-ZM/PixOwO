@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -59,15 +59,19 @@ export function OnlineFeed({
       if (startedAt !== generation.current) return;
       setItems((previous) => {
         const seen = new Set(previous.map((item) => item.illust_id));
-        return [...previous, ...page.items.filter((item) => !seen.has(item.illust_id))];
+        const fresh = page.items.filter((item) => {
+          if (seen.has(item.illust_id)) return false;
+          seen.add(item.illust_id);
+          return true;
+        });
+        return [...previous, ...fresh];
       });
       nextRef.current = page.next;
-      setHasMore(page.next !== null && page.items.length > 0);
+      setHasMore(page.next !== null && page.next !== cursor && page.items.length > 0);
       setError(null);
     } catch (reason: unknown) {
       if (startedAt !== generation.current) return;
       setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
-      setHasMore(false);
     } finally {
       if (startedAt === generation.current) {
         inFlight.current = false;
@@ -77,40 +81,46 @@ export function OnlineFeed({
   }, []);
 
   // 条件变化：清空，从第一页重来。generation 递增让旧请求的结果作废。
-  useEffect(() => {
-    generation.current += 1;
+  useLayoutEffect(() => {
     inFlight.current = false;
     nextRef.current = null;
     setItems([]);
     setHasMore(true);
     setError(null);
-    setLoading(true);
     autoRetried.current = false;
     void fetchPage(undefined);
+    return () => {
+      generation.current += 1;
+    };
   }, [feedKey, fetchPage]);
 
-  // 首屏网络错误自动补一次；只补一次，失败后仍保留手动「重试」按钮
-  useEffect(() => {
-    if (!error || items.length > 0 || autoRetried.current) return undefined;
+  const retryPage = useCallback(async () => {
+    if (inFlight.current) return;
+    const startedAt = generation.current;
+    const cursor = nextRef.current ?? undefined;
     autoRetried.current = true;
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        // 重新建客户端，让启动后才就绪的代理/网络配置生效
-        await call(CMD.onlineResetClient).catch(() => undefined);
-        generation.current += 1;
-        inFlight.current = false;
-        setError(null);
-        setLoading(true);
-        await fetchPage(undefined);
-      })();
-    }, 3000);
+    setError(null);
+    if (cursor === undefined) {
+      // 启动时代理可能还没就绪，重试首屏前重新建客户端。
+      inFlight.current = true;
+      setLoading(true);
+      await call(CMD.onlineResetClient).catch(() => undefined);
+      if (startedAt !== generation.current) return;
+      inFlight.current = false;
+    }
+    await fetchPage(cursor);
+  }, [fetchPage]);
+
+  useEffect(() => {
+    if (!error || nextRef.current !== null || autoRetried.current) return undefined;
+    const timer = window.setTimeout(() => void retryPage(), 3000);
     return () => window.clearTimeout(timer);
-  }, [error, items.length, fetchPage]);
+  }, [error, retryPage]);
 
   // 底部哨兵：进入视口就取下一页
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel) return undefined;
+    if (!sentinel || error) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
@@ -121,13 +131,14 @@ export function OnlineFeed({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [fetchPage, hasMore, loading]);
+  }, [error, fetchPage, hasMore, loading]);
 
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
 
+  const session = useUi((state) => state.onlineSession);
   const toggleBookmark = async (item: OnlineIllust) => {
-    if (busy.has(item.illust_id)) return;
+    if (busy.has(item.illust_id) || session !== useUi.getState().onlineSession) return;
     const nextBookmarked = !item.is_bookmarked;
     setBusy((previous) => new Set(previous).add(item.illust_id));
     try {
@@ -135,6 +146,7 @@ export function OnlineFeed({
         illustId: item.illust_id,
         bookmarked: nextBookmarked,
       });
+      if (session !== useUi.getState().onlineSession) return;
       setItems((previous) =>
         previous.map((row) =>
           row.illust_id === item.illust_id
@@ -179,8 +191,8 @@ export function OnlineFeed({
   // 存的是过滤后的列表，切作品时不会跳到被 R18 开关挡住的条目。
   const setOnlineList = useUi((state) => state.setOnlineList);
   useEffect(() => {
-    setOnlineList(feedKey, visible);
-  }, [feedKey, visible, setOnlineList]);
+    if (session === useUi.getState().onlineSession) setOnlineList(feedKey, visible);
+  }, [feedKey, session, visible, setOnlineList]);
 
   // 打开查看器前记下来源分区，多份列表同时存在时才知道该用哪份
   const setOnlineSourceKey = useUi((state) => state.setOnlineSourceKey);
@@ -204,20 +216,9 @@ export function OnlineFeed({
         </div>
       )}
 
-      {visible.length === 0 && !loading && error && (
+      {items.length === 0 && !loading && error && (
         <EmptyState title="加载失败" hint={error.message}>
-          <Button
-            onClick={() => {
-              void call(CMD.onlineResetClient).catch(() => undefined);
-              generation.current += 1;
-              inFlight.current = false;
-              setError(null);
-              setLoading(true);
-              void fetchPage(undefined);
-            }}
-          >
-            重试
-          </Button>
+          <Button onClick={() => void retryPage()}>重试</Button>
         </EmptyState>
       )}
 
@@ -229,9 +230,17 @@ export function OnlineFeed({
         <OnlineGrid items={visible} onOpen={handleOpen} onBookmark={toggleBookmark} />
       )}
 
-      <div ref={sentinelRef} className="flex h-10 items-center justify-center">
+      <div ref={sentinelRef} className="flex min-h-10 flex-wrap items-center justify-center gap-2">
         {loading && items.length > 0 && <Loader2 size={16} className="animate-spin text-text-3" />}
-        {!hasMore && items.length > 0 && <span className="text-micro text-text-3">没有更多了</span>}
+        {!loading && error && items.length > 0 && (
+          <>
+            <span role="status" className="text-micro text-danger">加载更多失败：{error.message}</span>
+            <Button onClick={() => void retryPage()}>重试</Button>
+          </>
+        )}
+        {!loading && !error && !hasMore && items.length > 0 && (
+          <span className="text-micro text-text-3">没有更多了</span>
+        )}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
 import { DatabaseBackup, Globe, Images, Info, SlidersHorizontal, X } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -7,6 +8,7 @@ import { Dialog } from "../dialog/Dialog";
 import { Button, IconButton } from "../ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { clearOnlineImageCache } from "../../lib/onlineImage";
+import { changeOnlineSession } from "../../lib/onlineSession";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
 import { useUi } from "../../stores/ui";
 import type {
@@ -321,7 +323,9 @@ export function SettingsPanel() {
       // token 框只用于「添加账号」：留空表示这次不新增账号
       if (nextToken) input.refresh_token = nextToken;
 
-      await call(CMD.saveSettings, { input });
+      const save = () => call(CMD.saveSettings, { input });
+      if (nextToken) await changeOnlineSession(save);
+      else await save();
 
       setDir(nextDir);
       setDelay(String(nextDelay));
@@ -421,18 +425,14 @@ export function SettingsPanel() {
     if (ok) setOpen(false);
   };
 
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      // 关闭确认框 / 导入确认框自己处理 Esc，这里不要再抢
-      if (event.key !== "Escape" || closePrompt || pendingZip !== null || pendingLegacy || accountDialogOpen) return;
-      requestClose();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-    // requestClose 依赖 open / closePrompt / dirty，这几项已列入
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, closePrompt, dirty, pendingZip, pendingLegacy, accountDialogOpen]);
+  const panelRef = useRef<HTMLDivElement>(null);
+  useKeyboardLayer(panelRef, {
+    open,
+    level: 1,
+    onEscape: () => {
+      if (!closePrompt && pendingZip === null && !pendingLegacy && !accountDialogOpen) requestClose();
+    },
+  });
 
   // 网页登录窗口的结果由后端事件回传，设置面板保持打开接收
   useEffect(() => {
@@ -446,7 +446,7 @@ export function SettingsPanel() {
       if (result.ok) {
         setHasWebSession(result.has_web_session);
         setToken("");
-        void call(CMD.onlineResetClient).catch(() => undefined);
+        useUi.getState().resetOnlineSession();
         // 账号行里的「网页会话」状态要跟着变
         void loadAccounts();
       }
@@ -752,14 +752,16 @@ export function SettingsPanel() {
   return (
     <>
       <div
-        className="fixed inset-0 z-40 flex items-center justify-center"
+        className="fixed inset-0 z-[60] flex items-center justify-center"
         style={{ background: "var(--color-overlay)" }}
         onClick={requestClose}
-        role="dialog"
-        aria-modal="true"
-        aria-label="设置"
       >
         <div
+          ref={panelRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="设置"
+          tabIndex={-1}
           className="pop-shadow flex h-[min(84vh,860px)] w-[880px] max-w-[92vw] overflow-hidden rounded-card border border-line bg-surface"
           onClick={(event) => event.stopPropagation()}
         >

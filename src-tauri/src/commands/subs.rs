@@ -45,7 +45,7 @@ pub struct SubProgress {
     pub message: String,
 }
 
-fn open_library() -> AppResult<Connection> {
+fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     let data_dir = paths::data_dir()?;
     std::fs::create_dir_all(&data_dir)?;

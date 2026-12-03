@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { Dialog } from "../../dialog/Dialog";
 import { CMD, call, isAppError } from "../../../lib/ipc";
+import { changeOnlineSession } from "../../../lib/onlineSession";
 import { useUi } from "../../../stores/ui";
 import type { AccountView } from "../../../types/ipc";
 import { Button, Field, NumberField, SectionCard, Select } from "../../ui";
@@ -97,10 +98,7 @@ export function NetworkSection({
       setAccountBusy(true);
       setAccountError(null);
       try {
-        await call(CMD.switchAccount, { id: account.id });
-        // 旧账号的 access token 不能接着用：丢掉在线客户端缓存与界面数据
-        await call(CMD.onlineResetClient).catch(() => undefined);
-        useUi.getState().resetOnlineSession();
+        await changeOnlineSession(() => call(CMD.switchAccount, { id: account.id }));
         onRefreshAccounts();
         pushToast({ title: `已切换到 ${account.name}`, tone: "info" });
       } catch (reason: unknown) {
@@ -149,12 +147,9 @@ export function NetworkSection({
       setAccountBusy(true);
       setAccountError(null);
       try {
-        await call(CMD.removeAccount, { id: target.id });
-        // 删掉当前账号会换 active，旧 token 的在线数据必须清掉
-        if (target.is_active) {
-          await call(CMD.onlineResetClient).catch(() => undefined);
-          useUi.getState().resetOnlineSession();
-        }
+        const remove = () => call(CMD.removeAccount, { id: target.id });
+        if (target.is_active) await changeOnlineSession(remove);
+        else await remove();
         setRemoveTarget(null);
         onRefreshAccounts();
         pushToast({ title: "账号已删除", tone: "info" });
