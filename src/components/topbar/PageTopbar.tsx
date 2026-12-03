@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Search } from "lucide-react";
 
-import { CMD, call, isAppError } from "../../lib/ipc";
+import { isAppError } from "../../lib/ipc";
+import { taskIpc } from "../../lib/ipcTyped";
 import { useUi, type PageSearchKey, type ViewKey } from "../../stores/ui";
 import { TriButton } from "../ui";
 
@@ -21,16 +22,14 @@ export function isPageSearchView(view: ViewKey): view is PageSearchKey {
 function RefreshAvatarsButton() {
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const setScanTask = useUi((state) => state.setScanTask);
   const bumpData = useUi((state) => state.bumpData);
 
   const refresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
     setNotice(null);
-    setScanTask({ current: 0, total: 0, imported: 0, message: "更新作者头像…", kind: "avatars" });
     try {
-      const updated = await call<number>(CMD.refreshAuthorAvatars);
+      const updated = await taskIpc.refreshAvatars();
       bumpData();
       setNotice(`已更新 ${updated} 个头像`);
       setTimeout(() => setNotice(null), 4000);
@@ -38,7 +37,6 @@ function RefreshAvatarsButton() {
       setNotice(isAppError(reason) ? reason.message : String(reason));
     } finally {
       setRefreshing(false);
-      setScanTask(null);
     }
   };
 

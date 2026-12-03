@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { useUi, type ScanResult } from "../../stores/ui";
+import { taskIpc } from "../../lib/ipcTyped";
+import { activeTaskOf, useUi } from "../../stores/ui";
 import { Dialog } from "../dialog/Dialog";
 
 /**
@@ -12,9 +13,8 @@ import { Dialog } from "../dialog/Dialog";
  */
 export function ScanDialog() {
   const open = useUi((state) => state.scanOpen);
-  const scanTask = useUi((state) => state.scanTask);
+  const tasks = useUi((state) => state.tasks);
   const setScanOpen = useUi((state) => state.setScanOpen);
-  const setScanTask = useUi((state) => state.setScanTask);
   const setScanResult = useUi((state) => state.setScanResult);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
@@ -48,28 +48,25 @@ export function ScanDialog() {
       setError("还没有设置图片目录，请先在设置里选择");
       return;
     }
-    if (scanTask) {
+    if (activeTaskOf(tasks, "scan")) {
       setError("已有扫描任务在运行");
       return;
     }
 
     setError(null);
-    setScanTask({ current: 0, total: 0, imported: 0, message: "准备中…", kind: "scan" });
     setScanOpen(false);
 
     try {
-      const report = await call<ScanResult>(CMD.scanDirectory, {
+      const report = await taskIpc.scan({
         path: root,
         recursive: true,
         generateThumbnails: true,
       });
-      setScanTask(null);
       // 汇总交给结果面板，避免这里用 error 通道传递成功信息
       setScanResult(report);
       // 新入库的作品要让画廊立即重取
       bumpData();
     } catch (reason: unknown) {
-      setScanTask(null);
       setError(isAppError(reason) ? reason.message : String(reason));
     }
   };

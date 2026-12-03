@@ -1,19 +1,17 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rusqlite::Connection;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use super::download;
-use super::task::TaskCancel;
+use super::task::{TaskKind, TaskRegistry, TaskSlot, TaskUpdate};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::net::pixiv::{BookmarkIllust, PixivClient};
 use crate::platform::paths;
 
-pub const SUB_PROGRESS_EVENT: &str = "sub-progress";
 const MAX_PAGES: usize = 100;
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
@@ -32,17 +30,6 @@ pub struct SubResult {
     /// 用户点取消后提前结束（前端据此显示「已取消」而不是「检查完成」）
     pub cancelled: bool,
     pub error: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct SubProgress {
-    pub current: usize,
-    pub total: usize,
-    /// 本次检查已经下载入库的作品数
-    pub imported: usize,
-    /// 该订阅还没下完的队列总量（跨多次检查累计）
-    pub backlog: usize,
-    pub message: String,
 }
 
 fn open_library() -> AppResult<db::LibraryConnection> {
@@ -84,39 +71,59 @@ fn local_page_counts(conn: &Connection) -> AppResult<HashMap<i64, i64>> {
     Ok(counts)
 }
 
+/// 订阅检查的进度一律经任务槽推送：带上任务 id，前端按 id 独立显示。
 fn emit(
-    app: &AppHandle,
+    task: &TaskSlot<'_>,
     current: usize,
     total: usize,
     imported: usize,
     backlog: usize,
     message: &str,
 ) {
-    let _ = app.emit(
-        SUB_PROGRESS_EVENT,
-        &SubProgress {
-            current,
-            total,
-            imported,
-            backlog,
-            message: message.to_string(),
-        },
+    task.report(
+        TaskUpdate::default()
+            .current(current)
+            .total(total)
+            .imported(imported)
+            .backlog(backlog)
+            .message(message),
     );
+}
+
+/// 订阅检查结果的收尾：取消、认证失败、正常完成分别落不同终态。
+fn finish_subs(task: &TaskSlot<'_>, outcome: &AppResult<Vec<SubResult>>) {
+    match outcome {
+        Err(error) => task.fail(error.message.clone()),
+        Ok(results) => {
+            let new_found: usize = results.iter().map(|row| row.new_found).sum();
+            let downloaded: usize = results.iter().map(|row| row.downloaded).sum();
+            let failed: usize = results.iter().map(|row| row.failed).sum();
+            let summary = format!("新增 {new_found} · 下载 {downloaded} · 失败 {failed}");
+            // 取消可能发生在最后一件之后（循环没来得及再判一次），两处来源都看
+            let cancelled = task.is_cancelled()
+                || results.last().map(|row| row.cancelled).unwrap_or(false);
+            if cancelled {
+                task.cancelled(format!("订阅检查已取消：{summary}"));
+            } else {
+                task.succeed(format!("订阅检查完成：{summary}"));
+            }
+        }
+    }
 }
 
 /// 检查单个收藏订阅（`full` = 翻遍全部收藏页）。
 #[tauri::command]
 pub async fn check_bookmark_sub(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
     pixiv_user_id: i64,
     full: Option<bool>,
 ) -> AppResult<SubResult> {
-    let Some(cancel) = state.begin("download") else {
+    let Some(task) = state.begin_with_app(TaskKind::Subs, "准备检查订阅…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = run_checks(&app, vec![pixiv_user_id], full.unwrap_or(false), &cancel).await;
-    state.end("download");
+    let outcome = run_checks(&task, vec![pixiv_user_id], full.unwrap_or(false)).await;
+    finish_subs(&task, &outcome);
     let mut results = outcome?;
     results
         .pop()
@@ -127,7 +134,7 @@ pub async fn check_bookmark_sub(
 #[tauri::command]
 pub async fn check_all_bookmark_subs(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
     full: Option<bool>,
 ) -> AppResult<Vec<SubResult>> {
     let ids: Vec<i64> = {
@@ -146,20 +153,20 @@ pub async fn check_all_bookmark_subs(
         ));
     }
 
-    let Some(cancel) = state.begin("download") else {
+    let Some(task) = state.begin_with_app(TaskKind::Subs, "准备检查订阅…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = run_checks(&app, ids, full.unwrap_or(false), &cancel).await;
-    state.end("download");
+    let outcome = run_checks(&task, ids, full.unwrap_or(false)).await;
+    finish_subs(&task, &outcome);
     outcome
 }
 
 async fn run_checks(
-    app: &AppHandle,
+    task: &TaskSlot<'_>,
     user_ids: Vec<i64>,
     full: bool,
-    cancel: &Arc<AtomicBool>,
 ) -> AppResult<Vec<SubResult>> {
+    let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
     let source_root = crate::commands::settings::image_source_dir()?
         .map(std::path::PathBuf::from)
@@ -204,7 +211,7 @@ async fn run_checks(
         }
 
         emit(
-            app,
+            task,
             index,
             total,
             0,
@@ -222,8 +229,7 @@ async fn run_checks(
             user_id,
             full,
             &restrict,
-            app,
-            cancel,
+            task,
             &mut result,
         )
         .await;
@@ -259,7 +265,7 @@ async fn run_checks(
     let cancelled = cancelled || results.last().map(|row| row.cancelled).unwrap_or(false);
 
     emit(
-        app,
+        task,
         total,
         total,
         0,
@@ -284,10 +290,10 @@ async fn check_one(
     user_id: &i64,
     full: bool,
     restrict: &str,
-    app: &AppHandle,
-    cancel: &Arc<AtomicBool>,
+    task: &TaskSlot<'_>,
     result: &mut SubResult,
 ) -> AppResult<()> {
+    let cancel = task.cancel();
     // 1. 翻收藏列表，收集库里没有的。
     //    自己的订阅（private）先翻私密、再翻公开：两份收藏都要覆盖。
     let restricts: &[&str] = if restrict == "private" {
@@ -336,7 +342,7 @@ async fn check_one(
 
             let label = if *kind == "private" { "私密" } else { "公开" };
             emit(
-                app,
+                task,
                 pages,
                 0,
                 result.downloaded,
@@ -409,7 +415,7 @@ async fn check_one(
         // 未到重试时间的失败项，差额由收尾的完成事件补满。
         let total = plan_total.max(handled + queued_total);
         emit(
-            app,
+            task,
             handled,
             total,
             result.downloaded,
@@ -432,7 +438,7 @@ async fn check_one(
             // 用它当整批的 backlog 会让浮窗上的「待下载」一直不动。
             let backlog = download::queue_len(conn)?;
             emit(
-                app,
+                task,
                 handled + 1,
                 total,
                 result.downloaded,
@@ -472,7 +478,7 @@ async fn check_one(
                         data_dir,
                         source_root,
                         &data,
-                        cancel,
+                        &cancel,
                     )
                     .await
                     {
@@ -520,8 +526,6 @@ async fn check_one(
     Ok(())
 }
 
-pub const REPAIR_PROGRESS_EVENT: &str = "repair-progress";
-
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct RepairReport {
     pub checked: usize,
@@ -536,17 +540,31 @@ pub struct RepairReport {
 #[tauri::command]
 pub async fn repair_incomplete_images(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
 ) -> AppResult<RepairReport> {
-    let Some(cancel) = state.begin("download") else {
+    let Some(task) = state.begin_with_app(TaskKind::Repair, "准备校验图片…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = repair_inner(&app, &cancel).await;
-    state.end("download");
+    let outcome = repair_inner(&task).await;
+    match &outcome {
+        Err(error) => task.fail(error.message.clone()),
+        Ok(report) => {
+            let summary = format!(
+                "检查 {} · 补齐 {} · 失败 {}",
+                report.checked, report.repaired, report.failed
+            );
+            if task.is_cancelled() {
+                task.cancelled(format!("校验已取消：{summary}"));
+            } else {
+                task.succeed(format!("校验完成：{summary}"));
+            }
+        }
+    }
     outcome
 }
 
-async fn repair_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> AppResult<RepairReport> {
+async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
+    let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
     let source_root = crate::commands::settings::image_source_dir()?
         .map(std::path::PathBuf::from)
@@ -578,14 +596,12 @@ async fn repair_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> AppResult<Re
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let _ = app.emit(
-            REPAIR_PROGRESS_EVENT,
-            serde_json::json!({
-                "current": index + 1,
-                "total": total,
-                "imported": report.repaired,
-                "message": format!("校验作品 {}/{}（PID {}）", index + 1, total, pixiv_id),
-            }),
+        task.report(
+            TaskUpdate::default()
+                .current(index + 1)
+                .total(total)
+                .imported(report.repaired)
+                .message(format!("校验作品 {}/{}（PID {}）", index + 1, total, pixiv_id)),
         );
 
         let data = match client.illust_detail(*pixiv_id).await {
@@ -597,9 +613,9 @@ async fn repair_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> AppResult<Re
             }
         };
 
-        match download::fetch_and_import(&client, &mut conn, &data_dir, &source_root, &data, cancel)
-            .await
-        {
+        match download::fetch_and_import(&client, &mut conn, &data_dir, &source_root, &data, &cancel)
+        .await
+    {
             // 非公开 / 已删除作品返回 0（已标记隐藏），不算补齐
             Ok(0) => {}
             Ok(_) => report.repaired += 1,
@@ -611,18 +627,5 @@ async fn repair_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> AppResult<Re
         }
     }
 
-    let _ = app.emit(
-        REPAIR_PROGRESS_EVENT,
-        serde_json::json!({
-            "current": total,
-            "total": total,
-            "imported": report.repaired,
-            "message": if cancel.load(Ordering::Relaxed) {
-                "校验已取消"
-            } else {
-                "校验完成"
-            },
-        }),
-    );
     Ok(report)
 }

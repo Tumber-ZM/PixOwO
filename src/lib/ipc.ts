@@ -27,8 +27,8 @@ export const CMD = {
   previewBookmarkSub: "preview_bookmark_sub",
   diagnoseBookmarks: "diagnose_bookmarks",
   scanDirectory: "scan_directory",
-  cancelScan: "cancel_scan",
-  scanStatus: "scan_status",
+  cancelTask: "cancel_task",
+  taskSnapshot: "task_snapshot",
   openInFolder: "open_in_folder",
   pickDirectory: "pick_directory",
   defaultScanRoot: "default_scan_root",
@@ -88,6 +88,12 @@ export const CMD = {
   muteRemoveTag: "mute_remove_tag",
   muteAddUser: "mute_add_user",
   muteRemoveUser: "mute_remove_user",
+} as const;
+
+/** 事件名唯一真源；Rust 侧常量见 commands 模块的 `*_EVENT`。 */
+export const EVENT = {
+  taskProgress: "task-progress",
+  webLoginResult: "web-login-result",
 } as const;
 
 /**

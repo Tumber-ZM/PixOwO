@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 import { Dialog } from "../../dialog/Dialog";
-import { CMD, call, isAppError } from "../../../lib/ipc";
+import { isAppError } from "../../../lib/ipc";
+import { accountIpc } from "../../../lib/ipcTyped";
 import { changeOnlineSession } from "../../../lib/onlineSession";
 import { useUi } from "../../../stores/ui";
 import type { AccountView } from "../../../types/ipc";
@@ -98,7 +99,7 @@ export function NetworkSection({
       setAccountBusy(true);
       setAccountError(null);
       try {
-        await changeOnlineSession(() => call(CMD.switchAccount, { id: account.id }));
+        await changeOnlineSession(() => accountIpc.switchTo(account.id));
         onRefreshAccounts();
         pushToast({ title: `已切换到 ${account.name}`, tone: "info" });
       } catch (reason: unknown) {
@@ -127,7 +128,7 @@ export function NetworkSection({
       setAccountBusy(true);
       setAccountError(null);
       try {
-        await call(CMD.renameAccount, { id: target.id, name });
+        await accountIpc.rename(target.id, name);
         setRenameTarget(null);
         onRefreshAccounts();
         pushToast({ title: "账号名已更新", tone: "info" });
@@ -147,7 +148,7 @@ export function NetworkSection({
       setAccountBusy(true);
       setAccountError(null);
       try {
-        const remove = () => call(CMD.removeAccount, { id: target.id });
+        const remove = () => accountIpc.remove(target.id);
         if (target.is_active) await changeOnlineSession(remove);
         else await remove();
         setRemoveTarget(null);

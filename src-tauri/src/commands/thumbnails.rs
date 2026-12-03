@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Mutex, OnceLock};
 
 use image::ImageReader;
-use rusqlite::params;
+use rusqlite::{params, Connection};
 
 /// 缩略图长边像素（T07 验收项）
 pub const THUMBNAIL_LONG_EDGE: u32 = 400;
@@ -26,7 +27,20 @@ pub fn ensure_thumbnail(source: &Path, target: &Path) -> Result<bool, String> {
     if target.is_file() {
         return Ok(false);
     }
+    write_thumbnail(source, target)?;
+    Ok(true)
+}
 
+/// 无条件重画缩略图，用在「先扫到第 2 页、后补第 1 页」的封面替换上。
+///
+/// 先写同目录下的唯一临时文件，编码成功后才原子改名覆盖目标；解码/编码/改名
+/// 任一步失败都会删掉临时文件并返回 Err，旧封面原样保留。
+pub fn replace_thumbnail(source: &Path, target: &Path) -> Result<(), String> {
+    write_thumbnail(source, target)
+}
+
+/// 把 `source` 缩成 400px 长边 JPEG 写到 `target`。
+fn write_thumbnail(source: &Path, target: &Path) -> Result<(), String> {
     let decoded = ImageReader::open(source)
         .map_err(|error| format!("打开失败: {error}"))?
         .with_guessed_format()
@@ -55,14 +69,28 @@ pub fn ensure_thumbnail(source: &Path, target: &Path) -> Result<bool, String> {
         std::fs::create_dir_all(parent).map_err(|error| format!("创建目录失败: {error}"))?;
     }
 
-    // 先写临时文件再改名，崩溃时不会留下半张图
-    let temp = target.with_extension("tmp");
-    thumbnail
-        .save_with_format(&temp, image::ImageFormat::Jpeg)
-        .map_err(|error| format!("编码失败: {error}"))?;
-    std::fs::rename(&temp, target).map_err(|error| format!("改名失败: {error}"))?;
+    // 先写同目录的临时文件再改名：崩溃时不会留下半张图，失败时也不会动到旧封面
+    let temp = unique_temp_path(target);
+    if let Err(error) = thumbnail.save_with_format(&temp, image::ImageFormat::Jpeg) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("编码失败: {error}"));
+    }
+    if let Err(error) = std::fs::rename(&temp, target) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("改名失败: {error}"));
+    }
+    Ok(())
+}
 
-    Ok(true)
+/// 同目录、带进程号与序号的临时文件名：并发下载/扫描不会互相踩半成品。
+fn unique_temp_path(target: &Path) -> PathBuf {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let name = target
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "thumbnail".to_string());
+    target.with_file_name(format!(".{name}.{}-{sequence}.tmp", std::process::id()))
 }
 
 /// 感知哈希（dHash）：缩到 9×8 灰度后比较相邻像素，得到 64 位指纹。
@@ -109,26 +137,67 @@ fn sender() -> &'static Mutex<Sender<ThumbnailJob>> {
         let spawned = std::thread::Builder::new()
             .name("thumbnail-worker".to_string())
             .spawn(move || {
-                // 队列线程自己开连接：主线程的事务提交后再算，不会读到半成品
-                let conn = crate::platform::paths::db_path()
-                    .ok()
-                    .and_then(|path| crate::db::open(&path).ok());
                 for job in rx {
-                    if let Some(target) = job.thumb_target.as_ref() {
-                        let _ = ensure_thumbnail(&job.source, target);
-                    }
-                    if let (Some(conn), Some(hash)) = (conn.as_ref(), dhash(&job.source)) {
-                        let _ = conn.execute(
-                            "UPDATE images SET phash = ?1 WHERE id = ?2",
-                            params![hash, job.image_id],
-                        );
-                    }
+                    process_job(&job);
                 }
             });
         // 线程起不来时仍把 sender 返回：投递会失败并被忽略，不影响下载
         let _ = spawned;
         Mutex::new(tx)
     })
+}
+
+/// 处理一个作业：连接只在用的时候开，用完立刻关。
+///
+/// 之前线程在收队列前就 `db::open` 并把 `LibraryConnection` 一直拿着，读守卫会
+/// 跨作业存在；数据包导入要拿写守卫（`ExclusiveLibrary`）时就永远 DB_BUSY。
+/// 现在每个作业现开现关，导入期间开库失败就放弃这个作业（下次同步/下载会补）。
+fn process_job(job: &ThumbnailJob) {
+    let Some(db_path) = crate::platform::paths::db_path()
+        .ok()
+        .filter(|path| path.is_file())
+    else {
+        return;
+    };
+
+    let hash = dhash(&job.source);
+    let Ok(conn) = crate::db::open(&db_path) else {
+        return;
+    };
+    // 作业排队期间可能已经还原过资料库。校验身份并持有连接直到两个写入
+    // 都结束，防止还原在路径校验与发布封面之间发生。
+    if !image_matches_source(&conn, job.image_id, &job.source) {
+        return;
+    }
+    if let Some(target) = job.thumb_target.as_ref() {
+        let _ = ensure_thumbnail(&job.source, target);
+    }
+    if let Some(hash) = hash {
+        let _ = write_phash(&conn, job.image_id, &job.source, &hash);
+    }
+}
+
+/// 队列里的行还属于这张源图吗？
+fn image_matches_source(conn: &Connection, image_id: i64, source: &Path) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM images WHERE id = ?1 AND path = ?2)",
+        params![image_id, source.to_string_lossy().to_string()],
+        |row| row.get(0),
+    )
+    .unwrap_or(false)
+}
+
+/// 写感知哈希；UPDATE 的 WHERE 再校验路径，排队期间库被还原也不会写错行。
+fn write_phash(
+    conn: &Connection,
+    image_id: i64,
+    source: &Path,
+    hash: &str,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE images SET phash = ?1 WHERE id = ?2 AND path = ?3",
+        params![hash, image_id, source.to_string_lossy().to_string()],
+    )
 }
 
 /// 投递一张图片的后台任务（不阻塞调用方）。
@@ -139,5 +208,133 @@ pub fn queue(source: PathBuf, thumb_target: Option<PathBuf>, image_id: i64) {
             thumb_target,
             image_id,
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::schema;
+
+    fn fixture_dir(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("thumb-fixture")
+            .join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn write_png(path: &Path, width: u32, height: u32, seed: u8) {
+        let image = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([
+                (x as u8).wrapping_mul(7).wrapping_add(seed),
+                (y as u8).wrapping_mul(5).wrapping_add(seed),
+                seed,
+            ])
+        });
+        image.save(path).unwrap();
+    }
+
+    fn memory_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(schema::SCHEMA_SQL).unwrap();
+        conn
+    }
+
+    fn leftover_temp_files(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect()
+    }
+
+    /// 新封面解码失败时，旧封面必须原样保留，且不能留下半成品临时文件。
+    #[test]
+    fn replace_thumbnail_keeps_old_cover_on_failure() {
+        let dir = fixture_dir("replace-cover");
+        let source = dir.join("page1.png");
+        let target = dir.join("cover.jpg");
+        write_png(&source, 10, 30, 1);
+        assert!(ensure_thumbnail(&source, &target).unwrap());
+        let before = std::fs::read(&target).unwrap();
+
+        let broken = dir.join("page0.png");
+        std::fs::write(&broken, b"not really a png").unwrap();
+        assert!(replace_thumbnail(&broken, &target).is_err());
+
+        assert_eq!(std::fs::read(&target).unwrap(), before, "旧封面不能被删或改写");
+        assert_eq!(probe_size(&target).unwrap(), (10, 30));
+        assert!(
+            leftover_temp_files(&dir).is_empty(),
+            "失败后不能留下临时文件: {:?}",
+            leftover_temp_files(&dir)
+        );
+    }
+
+    /// 合法的新封面会覆盖旧文件；覆盖后 ensure 仍然跳过已存在的目标。
+    #[test]
+    fn replace_thumbnail_overwrites_existing_cover() {
+        let dir = fixture_dir("replace-ok");
+        let first = dir.join("page1.png");
+        let second = dir.join("page0.png");
+        let target = dir.join("cover.jpg");
+        write_png(&first, 10, 30, 1);
+        write_png(&second, 30, 10, 2);
+
+        assert!(ensure_thumbnail(&first, &target).unwrap());
+        replace_thumbnail(&second, &target).unwrap();
+        assert_eq!(probe_size(&target).unwrap(), (30, 10));
+        assert!(!ensure_thumbnail(&first, &target).unwrap());
+        assert!(leftover_temp_files(&dir).is_empty());
+    }
+
+    /// 队列作业按 (id, 原图路径) 校验：备份还原后同 id 换了图，旧作业不能写错行。
+    #[test]
+    fn stale_queue_job_does_not_touch_another_image() {
+        let conn = memory_db();
+        conn.execute(
+            "INSERT INTO artworks (pixiv_id, title, page_count, local_path)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![12345678_i64, "t", 1, "D:/old/a.png"],
+        )
+        .unwrap();
+        let artwork_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO images (artwork_id, page, path, sha256) VALUES (?1, 0, ?2, ?3)",
+            params![artwork_id, "D:/old/a.png", "hash"],
+        )
+        .unwrap();
+        let image_id = conn.last_insert_rowid();
+
+        // 还原后同 id 指向另一张图：旧作业必须整条跳过
+        assert!(!image_matches_source(&conn, image_id, Path::new("D:/old/b.png")));
+        let changed = write_phash(&conn, image_id, Path::new("D:/old/b.png"), "bad").unwrap();
+        assert_eq!(changed, 0);
+        let phash: Option<String> = conn
+            .query_row("SELECT phash FROM images WHERE id = ?1", [image_id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert!(phash.is_none(), "路径不符时不能写 phash");
+
+        // 路径一致才允许写
+        assert!(image_matches_source(&conn, image_id, Path::new("D:/old/a.png")));
+        let changed = write_phash(
+            &conn,
+            image_id,
+            Path::new("D:/old/a.png"),
+            "0123456789abcdef",
+        )
+        .unwrap();
+        assert_eq!(changed, 1);
+        let phash: Option<String> = conn
+            .query_row("SELECT phash FROM images WHERE id = ?1", [image_id], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(phash.as_deref(), Some("0123456789abcdef"));
     }
 }

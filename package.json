@@ -6,6 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "check:ipc": "node scripts/check-ipc.mjs",
+    "test:tasks": "node --experimental-strip-types scripts/test-task-timeline.mjs",
+    "ipc:fixtures": "node scripts/test-rust.mjs ipc_contract --update-fixture",
+    "test:rust": "node scripts/test-rust.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },

@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
 import { DatabaseBackup, Globe, Images, Info, SlidersHorizontal, X } from "lucide-react";
-import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Dialog } from "../dialog/Dialog";
 import { Button, IconButton } from "../ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
+import { accountIpc, backupIpc } from "../../lib/ipcTyped";
 import { clearOnlineImageCache } from "../../lib/onlineImage";
 import { changeOnlineSession } from "../../lib/onlineSession";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
@@ -14,16 +14,12 @@ import { useUi } from "../../stores/ui";
 import type {
   AccountView,
   AppInfo,
-  BundleImportReport,
   DataSizes,
-  LegacyImportReport,
   OnlineCacheStats,
-  RelinkReport,
   SelfBookmarkCheck,
   SettingsInput,
   SettingsView,
   UpdateInfo,
-  WebLoginResult,
 } from "../../types/ipc";
 import { AboutSection } from "./sections/AboutSection";
 import { BrowseSection } from "./sections/BrowseSection";
@@ -203,7 +199,7 @@ export function SettingsPanel() {
   /** 账号列表与当前账号状态一起刷新：切换后 token / 网页会话标记要跟着变。 */
   const loadAccounts = async () => {
     try {
-      const list = await call<AccountView[]>(CMD.listAccounts);
+      const list = await accountIpc.list();
       setAccounts(list);
       const active = list.find((account) => account.is_active);
       setHasWebSession(active?.has_web_session ?? false);
@@ -268,7 +264,7 @@ export function SettingsPanel() {
         if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
       });
     void loadAccounts();
-    call<DataSizes>(CMD.dataSizes)
+    backupIpc.dataSizes()
       .then((value) => {
         if (!cancelled) setSizes(value);
       })
@@ -438,9 +434,8 @@ export function SettingsPanel() {
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | undefined;
-    listen<WebLoginResult>("web-login-result", (event) => {
+    accountIpc.onWebLoginResult((result) => {
       if (disposed) return;
-      const result = event.payload;
       setWebLoginBusy(false);
       setWebLoginMessage(result.message);
       if (result.ok) {
@@ -466,7 +461,7 @@ export function SettingsPanel() {
     setWebLoginBusy(true);
     setWebLoginMessage(null);
     try {
-      await call(CMD.webLoginStart);
+      await accountIpc.startWebLogin();
     } catch (reason: unknown) {
       setWebLoginBusy(false);
       setWebLoginMessage(isAppError(reason) ? reason.message : String(reason));
@@ -509,7 +504,7 @@ export function SettingsPanel() {
   };
 
   const refreshSizes = () => {
-    call<DataSizes>(CMD.dataSizes)
+    backupIpc.dataSizes()
       .then(setSizes)
       .catch(() => undefined);
   };
@@ -521,7 +516,7 @@ export function SettingsPanel() {
     try {
       const target = await call<string | null>(CMD.pickDirectory);
       if (!target) return;
-      const zip = await call<string>(CMD.exportDataBundle, { destDir: target });
+      const zip = await backupIpc.exportBundle(target);
       setMigrationNotice(`已导出：${zip}`);
       refreshSizes();
     } catch (reason: unknown) {
@@ -546,10 +541,7 @@ export function SettingsPanel() {
     setMigrationError(null);
     setMigrationNotice(null);
     try {
-      const report = await call<BundleImportReport>(CMD.importDataBundle, {
-        zipPath: pendingZip,
-        relink: true,
-      });
+      const report = await backupIpc.importBundle(pendingZip);
       const backup = report.backed_up_to ? ` · 旧库备份：${report.backed_up_to}` : "";
       const relinked = report.relinked ? ` · 重关联 ${report.relinked.relinked} 条` : "";
       setMigrationNotice(
@@ -585,7 +577,7 @@ export function SettingsPanel() {
     setMigrationError(null);
     setMigrationNotice(null);
     try {
-      const report = await call<LegacyImportReport>(CMD.importLegacy, {
+      const report = await backupIpc.importLegacy({
         legacyDir: legacySource,
         includeThumbs: true,
         includeMetadata: true,
@@ -610,7 +602,7 @@ export function SettingsPanel() {
     setMigrationError(null);
     setMigrationNotice(null);
     try {
-      const report = await call<RelinkReport>(CMD.relinkImages);
+      const report = await backupIpc.relinkImages();
       setMigrationNotice(
         `重新关联：更新 ${report.relinked} 条 · 仍缺失 ${report.missing} · 同名多份未动 ${report.ambiguous}`,
       );

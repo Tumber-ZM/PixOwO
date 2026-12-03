@@ -1,6 +1,4 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-
 import { TaskProgress } from "./components/scan/TaskProgress";
 import { UpdateToast } from "./components/update/UpdateToast";
 import { ScanDialog } from "./components/scan/ScanDialog";
@@ -10,14 +8,15 @@ import { ModeSwitch } from "./components/layout/ModeSwitch";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { applyTheme, watchSystemTheme } from "./lib/theme";
 import { CMD, call } from "./lib/ipc";
+import { taskIpc } from "./lib/ipcTyped";
 import { refreshMuteRules } from "./lib/mute";
-import { useUi, type ScanTask } from "./stores/ui";
+import { isTaskActive, useUi } from "./stores/ui";
 import type { SettingsView } from "./types/ipc";
 
 export default function App() {
   const theme = useUi((state) => state.theme);
   const safeMode = useUi((state) => state.safeMode);
-  const setScanTask = useUi((state) => state.setScanTask);
+  const upsertTask = useUi((state) => state.upsertTask);
 
   useEffect(() => {
     applyTheme(theme);
@@ -35,105 +34,43 @@ export default function App() {
     void refreshMuteRules().catch(() => undefined);
   }, []);
 
-  // 扫描 / 同步进度都由后端推事件，这里只负责落到 store
+  // 所有后台任务共用一条事件通道：payload 是带 revision 的完整快照，按 id 落到 store。
+  // 同步与订阅可以并行，前端不假设同一时间只有一个任务。
   useEffect(() => {
     let disposed = false;
-    const stops: Array<() => void> = [];
+    let stop: (() => void) | undefined;
 
-    const track = (promise: Promise<() => void>) => {
-      promise
-        .then((stop) => {
-          if (disposed) stop();
-          else stops.push(stop);
-        })
-        .catch(() => undefined);
+    const boot = async () => {
+      // 先完成监听注册，再取启动快照：注册期间产生的事件不能漏。
+      try {
+        const unlisten = await taskIpc.onProgress(upsertTask);
+        if (disposed) {
+          unlisten();
+          return;
+        }
+        stop = unlisten;
+      } catch {
+        // 监听失败仍继续取快照：至少恢复当前正在跑的任务
+      }
+
+      try {
+        // 事件可能在页面重载/错过时丢失：用快照补一次正在跑的任务。
+        // 终态任务不在这里恢复，避免重开应用后弹出上次的结果；
+        // revision 由 store 校验，晚到的旧快照不会覆盖新事件。
+        const snapshot = await taskIpc.snapshot();
+        if (!disposed) snapshot.filter(isTaskActive).forEach(upsertTask);
+      } catch {
+        // 快照失败只影响重载后的恢复，不影响已注册的事件
+      }
     };
 
-    track(
-      listen<ScanTask>("scan-progress", (event) => {
-        setScanTask({ ...event.payload, kind: "scan" });
-      }),
-    );
-
-    // 同步进度复用同一个浮窗：字段名对齐 ScanTask
-    track(
-      listen<{ current: number; total: number; synced: number; message: string }>(
-        "sync-progress",
-        (event) => {
-          const payload = event.payload;
-          setScanTask({
-            current: payload.current,
-            total: payload.total,
-            imported: payload.synced,
-            message: payload.message,
-            kind: "sync",
-          });
-        },
-      ),
-    );
-
-    // 订阅检查进度
-    track(
-      listen<{
-        current: number;
-        total: number;
-        imported?: number;
-        backlog?: number;
-        message: string;
-      }>("sub-progress",
-        (event) => {
-          const payload = event.payload;
-          setScanTask({
-            current: payload.current,
-            total: payload.total,
-            imported: payload.imported ?? 0,
-            backlog: payload.backlog ?? 0,
-            message: payload.message,
-            kind: "subs",
-          });
-        },
-      ),
-    );
-
-    // 头像更新进度（独立事件，别混进订阅下载的文案）
-    track(
-      listen<{ current: number; total: number; imported?: number; message: string }>(
-        "avatar-progress",
-        (event) => {
-          const payload = event.payload;
-          setScanTask({
-            current: payload.current,
-            total: payload.total,
-            imported: payload.imported ?? 0,
-            message: payload.message,
-            kind: "avatars",
-          });
-        },
-      ),
-    );
-
-    // 图片校验（补缺页）进度
-    track(
-      listen<{ current: number; total: number; imported: number; message: string }>(
-        "repair-progress",
-        (event) => {
-          const payload = event.payload;
-          setScanTask({
-            current: payload.current,
-            total: payload.total,
-            imported: payload.imported ?? 0,
-            message: payload.message,
-            kind: "repair",
-          });
-        },
-      ),
-    );
+    void boot();
 
     return () => {
       disposed = true;
-      stops.splice(0).forEach((stop) => stop());
+      stop?.();
     };
-  }, [setScanTask]);
+  }, [upsertTask]);
 
   // 启动迁移提示：旧库被修掉「按内容去重」的索引时，提醒跑一次校验
   const [startupNotice, setStartupNotice] = useState<string | null>(null);

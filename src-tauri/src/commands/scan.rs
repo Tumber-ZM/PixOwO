@@ -1,16 +1,14 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use super::scanner::{self, ScanOptions, ScanReport};
-use super::task::TaskCancel;
+use super::task::{TaskKind, TaskRegistry, TaskUpdate};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::platform::paths;
 
-/// 进度事件名，前端监听同名事件
-pub const PROGRESS_EVENT: &str = "scan-progress";
 /// 进度节流间隔：扫描很快时没必要每张都发一次 IPC
 const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 
@@ -34,26 +32,29 @@ fn open_library() -> AppResult<db::LibraryConnection> {
     Ok(conn)
 }
 
-/// 扫描目录入库，边扫边发 `scan-progress`。
+/// 扫描目录入库，边扫边推 `task-progress` 进度。
 ///
 /// 阻塞工作放在 `spawn_blocking` 里，避免 SQLite 与解码把 UI 线程占住；
 /// 取消只需把共享标志置位，已入库的数据保留。
 #[tauri::command]
 pub async fn scan_directory(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
     path: String,
     recursive: bool,
     generate_thumbnails: bool,
 ) -> AppResult<ScanReport> {
-    let Some(cancel) = state.begin("scan") else {
+    // 每次执行都是一个独立任务：唯一 id 进注册表，同类扫描仍然互斥。
+    // 守卫占位：正常返回、`?` 早退、panic 展开都会在 Drop 时落终态并释放槽位。
+    let Some(slot) = state.begin_with_app(TaskKind::Scan, "准备扫描…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
 
+    let cancel = slot.cancel();
+    let progress_task = slot.handle();
     let root = PathBuf::from(path);
-    let handle = app.clone();
 
-    let joined = tauri::async_runtime::spawn_blocking(move || -> AppResult<ScanReport> {
+    let result = match tauri::async_runtime::spawn_blocking(move || -> AppResult<ScanReport> {
         let conn = open_library()?;
         let data_dir = paths::data_dir()?;
 
@@ -65,23 +66,49 @@ pub async fn scan_directory(
 
         let mut last_emit = Instant::now() - PROGRESS_THROTTLE;
 
-        let result = scanner::scan(&conn, &data_dir, &options, &cancel, |progress| {
+        scanner::scan(&conn, &data_dir, &options, &cancel, |update| {
             if last_emit.elapsed() < PROGRESS_THROTTLE {
                 return;
             }
-            let _ = handle.emit(PROGRESS_EVENT, &progress);
+            progress_task.report(
+                TaskUpdate::default()
+                    .current(update.current)
+                    .total(update.total)
+                    .imported(update.imported)
+                    .message(update.message),
+            );
             last_emit = Instant::now();
-        });
-
-        result
+        })
     })
     .await
-    .map_err(|error| AppError::internal(format!("扫描任务异常退出: {error}")))?;
+    {
+        Ok(result) => result,
+        Err(error) => Err(AppError::internal(format!("扫描任务异常退出: {error}"))),
+    };
 
-    // 无论成功失败都要释放槽位，否则后续任务永远被拒
-    state.end("scan");
+    match &result {
+        // 取消是正常结束路径：已入库的数据保留，任务记「已取消」而不是失败
+        Ok(report) if report.cancelled || slot.is_cancelled() => slot.cancelled(format!(
+            "扫描已取消：入库 {} · 重复 {} · 失败 {}",
+            report.imported, report.duplicates, report.errors
+        )),
+        Ok(report) => {
+            slot.report(
+                TaskUpdate::default()
+                    .current(report.scanned)
+                    .total(report.scanned)
+                    .imported(report.imported)
+                    .message("扫描完成"),
+            );
+            slot.succeed(format!(
+                "扫描完成：入库 {} · 重复 {} · 失败 {}",
+                report.imported, report.duplicates, report.errors
+            ));
+        }
+        Err(error) => slot.fail(error.message.clone()),
+    }
 
-    joined
+    result
 }
 
 /// 在资源管理器里定位文件，或者直接打开一个目录。
@@ -124,24 +151,6 @@ pub fn open_in_folder(path: String) -> AppResult<()> {
     {
         Err(AppError::internal("当前平台暂不支持在文件夹中定位"))
     }
-}
-
-/// 取消当前长任务（扫描 / 同步元数据 / 订阅下载通用）。
-#[tauri::command]
-pub fn cancel_scan(state: State<'_, TaskCancel>) -> AppResult<bool> {
-    Ok(state.request_cancel())
-}
-
-/// 当前是否有长任务在跑，前端据此决定按钮状态
-#[tauri::command]
-pub fn scan_status(state: State<'_, TaskCancel>) -> AppResult<bool> {
-    Ok(state.is_running())
-}
-
-/// 供前端确认应用运行时会落到哪个数据目录
-#[tauri::command]
-pub fn data_directory() -> AppResult<String> {
-    Ok(paths::data_dir()?.to_string_lossy().to_string())
 }
 
 /// 扫描对话框打开时预填的目录：用户在设置里配置的那一个。

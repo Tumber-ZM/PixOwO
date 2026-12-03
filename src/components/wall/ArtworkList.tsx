@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Images, Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
+import { taskIpc } from "../../lib/ipcTyped";
 import { TRI_LABELS, useUi } from "../../stores/ui";
-import type { AppError, ArtworkCard, BatchResult, ListQuery, Page, SyncReport } from "../../types/ipc";
+import type { AppError, ArtworkCard, BatchResult, ListQuery, Page } from "../../types/ipc";
 import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
 import { EmptyState } from "../common/EmptyState";
@@ -49,7 +50,6 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   const cycleTheme = useUi((state) => state.cycleTheme);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
-  const setScanTask = useUi((state) => state.setScanTask);
   const dataEpoch = useUi((state) => state.dataEpoch);
 
   const [debouncedQ, setDebouncedQ] = useState(q);
@@ -225,7 +225,7 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   const regenerateThumbnailsFor = async (ids: number[]) => {
     if (ids.length === 0) return;
     try {
-      await call(CMD.regenerateThumbnails, { artworkIds: ids });
+      await taskIpc.regenerateThumbnails(ids);
       setSelected(new Set());
       refresh();
     } catch (reason: unknown) {
@@ -236,16 +236,14 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   // 强制重新同步这些作品的元数据；服务器返回已删除时只打标记、保留元数据
   const syncMetadataFor = async (ids: number[]) => {
     if (ids.length === 0) return;
-    setScanTask({ current: 0, total: ids.length, imported: 0, message: "同步元数据…", kind: "sync" });
+    // 进度与取消由后端任务实例统一推送，这里只负责结果提示与刷新
     try {
-      const report = await call<SyncReport>(CMD.syncArtworks, { artworkIds: ids });
+      const report = await taskIpc.syncArtworks(ids);
       setSyncNotice(`成功 ${report.synced} · 已删除 ${report.deleted} · 失败 ${report.failed}`);
       setSelected(new Set());
       refresh();
     } catch (reason: unknown) {
       setSyncNotice(isAppError(reason) ? reason.message : String(reason));
-    } finally {
-      setScanTask(null);
     }
   };
 

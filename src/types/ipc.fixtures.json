@@ -1,0 +1,88 @@
+{
+  "AccountView": {
+    "has_token": true,
+    "has_web_session": false,
+    "id": "account-1",
+    "is_active": true,
+    "name": "main"
+  },
+  "BundleImportReport": {
+    "artworks": 100,
+    "backed_up_to": "pixowo-backup.db",
+    "images": 200,
+    "relinked": {
+      "ambiguous": 0,
+      "missing": 0,
+      "relinked": 4
+    },
+    "thumbs_restored": 50
+  },
+  "DataSizes": {
+    "db": 1024,
+    "metadata": 512,
+    "thumbnails": 2048
+  },
+  "LegacyImportReport": {
+    "artworks": 5,
+    "backed_up_to": null,
+    "images": 10,
+    "thumbs_copied": 5
+  },
+  "RelinkReport": {
+    "ambiguous": 1,
+    "missing": 2,
+    "relinked": 10
+  },
+  "RepairReport": {
+    "checked": 10,
+    "failed": 1,
+    "repaired": 3
+  },
+  "ScanResult": {
+    "cancelled": false,
+    "duplicates": 1,
+    "errors": 0,
+    "imported": 8,
+    "scanned": 10,
+    "thumbnails": 8,
+    "unsupported": 1
+  },
+  "SubResult": {
+    "cancelled": false,
+    "caught_up": true,
+    "downloaded": 2,
+    "error": null,
+    "failed": 0,
+    "name": "artist",
+    "new_found": 2,
+    "pages_scanned": 3,
+    "pixiv_user_id": 42,
+    "repaired": 1
+  },
+  "SyncReport": {
+    "auth_error": null,
+    "deleted": 1,
+    "failed": 0,
+    "synced": 9,
+    "total": 10
+  },
+  "TaskProgress": {
+    "backlog": 3,
+    "current": 123,
+    "error": null,
+    "finished_at": null,
+    "id": 7,
+    "imported": 12,
+    "kind": "subs",
+    "message": "checking bookmarks",
+    "revision": 5,
+    "started_at": 1700000000000,
+    "state": "cancelling",
+    "total": 456
+  },
+  "WebLoginResult": {
+    "has_web_session": true,
+    "message": "web session saved",
+    "ok": true
+  }
+}

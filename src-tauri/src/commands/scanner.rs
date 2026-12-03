@@ -189,11 +189,208 @@ fn collect_files(options: &ScanOptions) -> Vec<PathBuf> {
         .collect()
 }
 
+/// 每批写入的图片数量。
+///
+/// 一个事务只包 `BATCH_SIZE` 行插入，写锁占用从「整次扫描」缩到「几十行 SQL」；
+/// 同时批也不能太小，否则每张图一次提交，扫描几千张会明显变慢。
+const BATCH_SIZE: usize = 32;
+
+/// 已经读完、等着写库的一张图片。
+///
+/// 文件名解析、读文件、算哈希、读尺寸都在入队之前做完，
+/// 所以批事务里只剩纯 SQL，不会把解码和磁盘 IO 拖进写锁。
+struct PendingImage {
+    path: PathBuf,
+    display_path: String,
+    pixiv_id: i64,
+    page: i64,
+    hash: String,
+    title: String,
+    width: Option<u32>,
+    height: Option<u32>,
+}
+
+/// 本批真正插入的图片行，提交之后用它决定封面缩略图。
+struct InsertedImage {
+    artwork_id: i64,
+    pixiv_id: i64,
+    page: i64,
+    source: PathBuf,
+}
+
+/// 缩略图文件名：真实 Pixiv ID 直接用；本地图片是负数 ID，换成 `local-<数字>`。
+fn thumbnail_name(pixiv_id: i64) -> String {
+    if pixiv_id < 0 {
+        format!("local-{}.jpg", -pixiv_id)
+    } else {
+        format!("{pixiv_id}.jpg")
+    }
+}
+
+/// 把攒着的一批写进库；整批失败就回滚，只记错误，不污染统计。
+fn flush_pending(
+    conn: &Connection,
+    thumbnails_dir: &Path,
+    generate_thumbnails: bool,
+    pending: &mut Vec<PendingImage>,
+    report: &mut ScanReport,
+) {
+    if pending.is_empty() {
+        return;
+    }
+    let count = pending.len();
+    let batch = std::mem::take(pending);
+    if flush_batch(conn, thumbnails_dir, generate_thumbnails, &batch, report).is_err() {
+        // 整批回滚：这些文件既没入库，也不能算进 imported，只记错误
+        report.errors += count;
+    }
+}
+
+/// 一个短事务：写作品行 + 图片行 + 页数，提交之后再生成封面缩略图。
+fn flush_batch(
+    conn: &Connection,
+    thumbnails_dir: &Path,
+    generate_thumbnails: bool,
+    batch: &[PendingImage],
+    report: &mut ScanReport,
+) -> AppResult<()> {
+    let mut inserted: Vec<InsertedImage> = Vec::new();
+    let mut touched: Vec<i64> = Vec::new();
+
+    {
+        // 调用方只拿到 `&Connection`，用 unchecked_transaction 在借用下开事务；
+        // 扫描入口独自占写事务，不会与别的语句嵌套。
+        let tx = conn.unchecked_transaction()?;
+        for item in batch {
+            // 作品行可能已经存在（下一页、或同作品换了张图），所以 OR IGNORE
+            tx.execute(
+                "INSERT OR IGNORE INTO artworks (pixiv_id, title, page_count, width, height, local_path)
+                 VALUES (?1, ?2, 1, ?3, ?4, ?5)",
+                rusqlite::params![
+                    item.pixiv_id,
+                    item.title,
+                    item.width,
+                    item.height,
+                    item.display_path,
+                ],
+            )?;
+
+            let artwork_id: i64 = tx.query_row(
+                "SELECT id FROM artworks WHERE pixiv_id = ?1",
+                [item.pixiv_id],
+                |row| row.get(0),
+            )?;
+
+            // 判重键是 (artwork_id, page)：同作品同页只留一行，
+            // 不同作品即便内容一样也各写各的（sha256 不再是唯一键）。
+            // 老库可能因历史重复行建不出唯一索引，这里显式查一次兜底；
+            // 同一批里两张同页的图也靠这一步挡住。
+            let page_taken: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM images WHERE artwork_id = ?1 AND page = ?2)",
+                rusqlite::params![artwork_id, item.page],
+                |row| row.get(0),
+            )?;
+            if page_taken {
+                continue;
+            }
+
+            let inserted_rows = tx.execute(
+                "INSERT OR IGNORE INTO images (artwork_id, page, path, width, height, sha256)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    artwork_id,
+                    item.page,
+                    item.display_path,
+                    item.width,
+                    item.height,
+                    item.hash,
+                ],
+            )?;
+
+            if inserted_rows > 0 {
+                if !touched.contains(&artwork_id) {
+                    touched.push(artwork_id);
+                }
+                inserted.push(InsertedImage {
+                    artwork_id,
+                    pixiv_id: item.pixiv_id,
+                    page: item.page,
+                    source: item.path.clone(),
+                });
+            }
+        }
+
+        // 同一作品的多页共用一个 pixiv_id，页数要跟着实际入库的图走
+        for artwork_id in &touched {
+            tx.execute(
+                "UPDATE artworks SET page_count = (
+                     SELECT COUNT(*) FROM images WHERE artwork_id = ?1
+                 ) WHERE id = ?1",
+                [artwork_id],
+            )?;
+        }
+
+        tx.commit()?;
+    }
+
+    // 提交成功之后才动统计：回滚的批次不能留下任何计数
+    report.imported += inserted.len();
+    report.duplicates += batch.len() - inserted.len();
+
+    if !generate_thumbnails || inserted.is_empty() {
+        return Ok(());
+    }
+
+    // 每个作品只给页码最小的一张做封面。缩略图解码放在事务外，
+    // 提交后重画不会挡住其它连接写入。
+    for artwork_id in &touched {
+        let Some(cover) = inserted
+            .iter()
+            .filter(|item| item.artwork_id == *artwork_id)
+            .min_by_key(|item| item.page)
+        else {
+            continue;
+        };
+
+        // 库里已经存在的最小页不是本批插入的那张，说明封面不该换
+        let db_min: Option<i64> = conn
+            .query_row(
+                "SELECT MIN(page) FROM images WHERE artwork_id = ?1",
+                [artwork_id],
+                |row| row.get(0),
+            )
+            .unwrap_or(None);
+        if db_min != Some(cover.page) {
+            continue;
+        }
+
+        let target = thumbnails_dir.join(thumbnail_name(cover.pixiv_id));
+        // 先扫到第 2 页、后补第 1 页时旧封面来自后面的页，必须重画。
+        // replace_thumbnail 先写同目录唯一临时文件再原子替换：新图损坏或改名失败
+        // 都保留旧封面，不会出现「旧图删了、新图没写成」的空窗。
+        match thumbnails::replace_thumbnail(&cover.source, &target) {
+            Ok(()) => report.thumbnails += 1,
+            Err(_) => report.errors += 1,
+        }
+    }
+
+    Ok(())
+}
+
 /// 扫描目录并入库。
 ///
-/// - 用 `images.sha256` 去重：同一张图换个文件名再扫一次不会重复入库
-/// - 每处理一张就回调一次进度，节流交给调用方
-/// - `cancel` 被置位时立刻停下，已入库的数据保留（T07 验收项）
+/// 判重键是「作品 + 页」，不是「内容」：
+/// - 同路径重复扫描走快路径：只查 `images.path`，命中就直接跳过，不读文件；
+/// - 能解析出 Pixiv ID 的图片按 `(pixiv_id, page)` 去重，两个作品下的同内容
+///   图片各自入库（`(artwork_id, page)` 唯一索引兜底）；
+/// - 认不出 ID 的本地图片用内容哈希派生负数 ID，同内容仍然只入库一次；
+/// - 边界：文件改名/移动后旧行仍指向旧路径，扫描不会自动迁移；同路径下的文件被换成
+///   别的内容也不会重算哈希（仍按已入库跳过）。这两种情况交给校验/清理去修。
+///
+/// 写入策略：读文件、算哈希、读尺寸都在事务外；库里按 `BATCH_SIZE` 张一批提交，
+/// 缩略图在提交之后生成。封面先写同目录临时文件再原子替换，新图损坏时旧封面保留。
+/// 取消或某批失败时，已提交的批次、统计和封面保持一致。
+/// 调用方不能在已有事务里调用本函数（分批提交会失败）。
 pub fn scan<F>(
     conn: &Connection,
     data_dir: &Path,
@@ -216,6 +413,7 @@ where
     let thumbnails_dir = data_dir.join("thumbnails");
 
     let mut report = ScanReport::default();
+    let mut pending: Vec<PendingImage> = Vec::with_capacity(BATCH_SIZE);
 
     for (index, path) in files.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
@@ -242,11 +440,12 @@ where
             continue;
         }
 
-        // 只有新文件才读内容算哈希
+        // 只有新文件才读内容算哈希；读盘在事务外，写锁里不做 IO
         let hash = match file_sha256(path) {
             Ok(value) => value,
             Err(_) => {
                 report.errors += 1;
+                emit(&mut on_progress, index, total, &report, "读取失败，跳过");
                 continue;
             }
         };
@@ -257,106 +456,44 @@ where
             None => (local_pixiv_id(&hash), 0),
         };
 
-        // 路径是新的，但同一内容可能已经挂在别的作品下：保持原有的全局哈希去重
-        let exists: bool = conn
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM images WHERE sha256 = ?1)",
-                [&hash],
-                |row| row.get(0),
-            )
-            .unwrap_or(false);
-        if exists {
-            report.duplicates += 1;
-            emit(&mut on_progress, index, total, &report, "已存在，跳过");
-            continue;
-        }
-
-        let stem = path
+        let size = thumbnails::probe_size(path);
+        let title = path
             .file_stem()
             .and_then(|value| value.to_str())
             .unwrap_or_default()
             .to_string();
-        let size = thumbnails::probe_size(path);
-        let metadata = std::fs::metadata(path).ok();
 
-        let inserted = conn.execute(
-            "INSERT OR IGNORE INTO artworks (pixiv_id, title, page_count, width, height, local_path)
-             VALUES (?1, ?2, 1, ?3, ?4, ?5)",
-            rusqlite::params![
-                pixiv_id,
-                stem,
-                size.map(|value| value.0),
-                size.map(|value| value.1),
-                display_path,
-            ],
-        );
+        pending.push(PendingImage {
+            path: path.clone(),
+            display_path,
+            pixiv_id,
+            page,
+            hash,
+            title,
+            width: size.map(|value| value.0),
+            height: size.map(|value| value.1),
+        });
 
-        match inserted {
-            Ok(_) => {
-                let artwork_id: i64 = conn.query_row(
-                    "SELECT id FROM artworks WHERE pixiv_id = ?1",
-                    [pixiv_id],
-                    |row| row.get(0),
-                )?;
-
-                // 唯一约束 (artwork_id, page) 会挡住重复文件，重复的不再计数
-                let inserted_rows = conn.execute(
-                    "INSERT OR IGNORE INTO images (artwork_id, page, path, width, height, sha256)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    rusqlite::params![
-                        artwork_id,
-                        page,
-                        display_path,
-                        size.map(|value| value.0),
-                        size.map(|value| value.1),
-                        hash,
-                    ],
-                )?;
-
-                if inserted_rows > 0 {
-                    report.imported += 1;
-                }
-
-                // 同一作品的多页共用一个 pixiv_id，页数要跟着实际入库的图走
-                let _ = conn.execute(
-                    "UPDATE artworks SET page_count = (
-                         SELECT COUNT(*) FROM images WHERE artwork_id = artworks.id
-                     ) WHERE id = ?1",
-                    [artwork_id],
-                );
-
-                if options.generate_thumbnails {
-                    // 只取页码最小的一张做封面缩略图，避免多页作品反复覆盖；
-                    // 无 Pixiv ID 的本地图片用 local-<哈希段> 命名，避免负号混进文件名
-                    let thumb_name = if pixiv_id < 0 {
-                        format!("local-{}.jpg", -pixiv_id)
-                    } else {
-                        format!("{pixiv_id}.jpg")
-                    };
-                    let target = thumbnails_dir.join(thumb_name);
-                    let has_earlier_page = conn
-                        .query_row(
-                            "SELECT EXISTS(SELECT 1 FROM images WHERE artwork_id = ?1 AND page < ?2)",
-                            rusqlite::params![artwork_id, page],
-                            |row| row.get::<_, bool>(0),
-                        )
-                        .unwrap_or(false);
-
-                    if !has_earlier_page {
-                        match thumbnails::ensure_thumbnail(path, &target) {
-                            Ok(true) => report.thumbnails += 1,
-                            Ok(false) => {}
-                            Err(_) => report.errors += 1,
-                        }
-                    }
-                }
-            }
-            Err(_) => report.errors += 1,
+        if pending.len() >= BATCH_SIZE {
+            flush_pending(
+                conn,
+                &thumbnails_dir,
+                options.generate_thumbnails,
+                &mut pending,
+                &mut report,
+            );
         }
-
-        let _ = metadata;
         emit(&mut on_progress, index, total, &report, "导入");
     }
+
+    // 取消时也把已经读好的这一批写进去：report 里的 imported 必须和库里一致
+    flush_pending(
+        conn,
+        &thumbnails_dir,
+        options.generate_thumbnails,
+        &mut pending,
+        &mut report,
+    );
 
     Ok(report)
 }
@@ -381,11 +518,30 @@ mod tests {
     fn memory_db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(schema::SCHEMA_SQL).unwrap();
+        // 生产库由 init / ensure_ready 建这个唯一索引，内存库也要补上，
+        // 否则「同作品同页」的判重根本不会被触发
+        schema::ensure_unique_indexes(&conn).unwrap();
         conn
     }
 
+    /// 老库有历史重复行时建不出 `uidx_images_artwork_page`：扫描必须自己兜底。
+    fn memory_db_without_unique_index() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(schema::SCHEMA_SQL).unwrap();
+        conn
+    }
+
+    fn index_exists(conn: &Connection, name: &str) -> bool {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name = ?1)",
+            [name],
+            |row| row.get(0),
+        )
+        .unwrap()
+    }
+
     /// 每个测试用独立子目录，并且每次从空目录开始——
-/// 残留的缩略图或图片会让「导入数 / 缩略图数」这类计数对不上。
+    /// 残留的缩略图或图片会让「导入数 / 缩略图数」这类计数对不上。
     fn fixture_dir(name: &str) -> PathBuf {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target")
@@ -394,6 +550,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// 写一张内容可复现的小 PNG：同 (width, height, seed) 得到完全相同的字节。
+    fn write_png(path: &Path, width: u32, height: u32, seed: u8) {
+        let image = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([
+                (x as u8).wrapping_mul(7).wrapping_add(seed),
+                (y as u8).wrapping_mul(11).wrapping_add(seed),
+                seed.wrapping_mul(3),
+            ])
+        });
+        image.save(path).unwrap();
+    }
+
+    /// 按插入顺序取出 (artwork_id, page, sha256)，方便断言判重结果。
+    fn image_rows(conn: &Connection) -> Vec<(i64, i64, String)> {
+        conn.prepare("SELECT artwork_id, page, sha256 FROM images ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
     }
 
     #[test]
@@ -467,7 +645,7 @@ mod tests {
         let first = root.join("99887766_p0.png");
         first_image.save(&first).unwrap();
 
-        // 必须和上面不同内容，否则会被 sha256 去重挡掉
+        // 换个内容，避免和第一张图混淆（不同作品的同内容现在允许各自入库）
         let second_image = image::RgbImage::from_fn(6, 9, |x, y| {
             image::Rgb([(y * 20) as u8, (x * 50) as u8, 60])
         });
@@ -525,12 +703,335 @@ mod tests {
         assert_eq!(again.duplicates, 2);
         assert_eq!(again.unsupported, 0);
 
+        // 边界：同一路径下的文件被换成别的内容也不会重算，仍按「已入库」跳过
+        let stored_before: String = conn
+            .query_row(
+                "SELECT sha256 FROM images WHERE path = ?1",
+                [first.to_string_lossy().to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        write_png(&first, 10, 10, 7);
+        let after_edit = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(after_edit.imported, 0);
+        assert_eq!(after_edit.duplicates, 2);
+        let stored_after: String = conn
+            .query_row(
+                "SELECT sha256 FROM images WHERE path = ?1",
+                [first.to_string_lossy().to_string()],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_before, stored_after, "同路径走快路径，不重算哈希");
+
         // 取消：一开始就置位，应该什么都不导入
         let fresh = memory_db();
         let cancelled = AtomicBool::new(true);
         let report = scan(&fresh, &data, &options, &cancelled, |_| {}).unwrap();
         assert!(report.cancelled);
         assert_eq!(report.imported, 0);
+    }
+
+    /// 两个作品共用同一张图时各自入库：判重键是 (作品, 页码)，不是内容。
+    #[test]
+    fn imports_same_content_under_different_artworks() {
+        let dir = fixture_dir("cross-artwork");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let original = root.join("11111111_p0.png");
+        write_png(&original, 12, 8, 5);
+        std::fs::copy(&original, root.join("[作者B] 22222222_p0.png")).unwrap();
+
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: true,
+        };
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+
+        assert_eq!(report.imported, 2, "同内容的两个作品都要入库");
+        assert_eq!(report.duplicates, 0);
+        assert_eq!(report.thumbnails, 2);
+
+        let rows = image_rows(&conn);
+        assert_eq!(rows.len(), 2);
+        assert_ne!(rows[0].0, rows[1].0, "两行分属不同作品");
+        assert_eq!(rows[0].2, rows[1].2, "内容哈希相同，但不再跨作品判重");
+        let artworks: i64 = conn
+            .query_row("SELECT COUNT(*) FROM artworks", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(artworks, 2);
+
+        // 再扫一次：同路径命中快路径，不新增行
+        let again = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(again.imported, 0);
+        assert_eq!(again.duplicates, 2);
+        assert_eq!(image_rows(&conn).len(), 2);
+    }
+
+    /// 同一作品同一页换个路径也不能多入库；不同页照常入库，封面仍是页码最小的那张。
+    #[test]
+    fn deduplicates_by_artwork_and_page_identity() {
+        let dir = fixture_dir("same-page");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        write_png(&root.join("55555555_p0.png"), 10, 10, 1);
+        write_png(&root.join("55555555_p1.png"), 10, 12, 2);
+
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: true,
+        };
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.thumbnails, 1, "只有页码最小的那张做封面");
+
+        // 同作品同页、不同路径、内容也不同：不能多插入一行
+        write_png(&root.join("55555555_p0 副本.png"), 10, 10, 9);
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.duplicates, 3, "两张已知路径 + 一张同作品同页");
+        assert_eq!(image_rows(&conn).len(), 2);
+
+        let page_count: i64 = conn
+            .query_row(
+                "SELECT page_count FROM artworks WHERE pixiv_id = 55555555",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(page_count, 2);
+
+        let thumb = data.join("thumbnails").join("55555555.jpg");
+        assert_eq!(
+            thumbnails::probe_size(&thumb).unwrap(),
+            (10, 10),
+            "封面仍是第 1 页"
+        );
+    }
+
+    /// 认不出 ID 的本地图仍然按内容判重：同内容只有一页，不同内容各自成作品。
+    #[test]
+    fn local_images_keep_content_derived_identity() {
+        let dir = fixture_dir("local-identity");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        write_png(&root.join("本地图一.png"), 9, 7, 1);
+        std::fs::copy(root.join("本地图一.png"), root.join("本地图二.png")).unwrap();
+
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: true,
+        };
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 1, "同内容的本地图只入库一次");
+        assert_eq!(report.duplicates, 1);
+        let local_id: i64 = conn
+            .query_row("SELECT pixiv_id FROM artworks", [], |row| row.get(0))
+            .unwrap();
+        assert!(local_id < 0, "认不出 ID 的本地图用内容派生的负数 ID");
+
+        // 内容不同的本地图各自成作品
+        write_png(&root.join("本地图三.png"), 9, 7, 4);
+        let _ = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        let locals: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM artworks WHERE pixiv_id < 0",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(locals, 2);
+        assert_eq!(image_rows(&conn).len(), 2);
+    }
+
+    /// 封面跟着页码最小的一页走：先扫到后面的页，之后补上首页要重画封面。
+    #[test]
+    fn cover_follows_lowest_page() {
+        let dir = fixture_dir("cover");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: true,
+        };
+        let thumbnails_dir = data.join("thumbnails");
+
+        // 先只有第 2 页：它暂时当封面
+        write_png(&root.join("33333333_p1.png"), 10, 30, 1);
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.thumbnails, 1);
+        let thumb = thumbnails_dir.join("33333333.jpg");
+        assert_eq!(thumbnails::probe_size(&thumb).unwrap(), (10, 30));
+
+        // 补上第 1 页：封面必须换成页码更小的那张
+        write_png(&root.join("33333333_p0.png"), 30, 10, 2);
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.thumbnails, 1, "旧封面来自后面的页，要重画");
+        assert_eq!(thumbnails::probe_size(&thumb).unwrap(), (30, 10));
+
+        // 反向：先有第 1 页，再补第 2 页，封面不能被后补的页覆盖
+        write_png(&root.join("44444444_p0.png"), 40, 20, 3);
+        let _ = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        write_png(&root.join("44444444_p1.png"), 20, 40, 4);
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 1);
+        assert_eq!(report.thumbnails, 0, "后补的页不能覆盖封面");
+        let thumb = thumbnails_dir.join("44444444.jpg");
+        assert_eq!(thumbnails::probe_size(&thumb).unwrap(), (40, 20));
+    }
+
+    /// 取消发生在第二批之前：已提交的批次、统计和缩略图必须互相对得上。
+    #[test]
+    fn cancellation_keeps_committed_batches_consistent() {
+        let dir = fixture_dir("cancel-batch");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let total = BATCH_SIZE + 3;
+        for index in 0..total {
+            write_png(
+                &root.join(format!("{:08}.png", 40_000_000 + index)),
+                4,
+                4,
+                index as u8,
+            );
+        }
+
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: true,
+        };
+
+        // 第一批提交完、处理到第 BATCH_SIZE + 1 张时请求取消
+        let report = scan(&conn, &data, &options, &cancel, |progress| {
+            if progress.current == BATCH_SIZE + 1 {
+                cancel.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap();
+
+        assert!(report.cancelled);
+        assert_eq!(report.scanned, BATCH_SIZE + 1);
+        assert_eq!(report.imported, BATCH_SIZE + 1);
+        assert_eq!(report.thumbnails, BATCH_SIZE + 1);
+        let committed: i64 = conn
+            .query_row("SELECT COUNT(*) FROM images", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            committed as usize, report.imported,
+            "统计必须等于已提交的数据"
+        );
+        assert!(report.imported < total, "取消之后不能再继续扫完");
+    }
+
+    /// 新封面损坏时旧封面必须保留：替换失败只记错误，不能删掉有效封面。
+    #[test]
+    fn keeps_old_cover_when_new_page_cannot_be_rendered() {
+        let dir = fixture_dir("cover-broken");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: true,
+        };
+        let thumb = data.join("thumbnails").join("33333333.jpg");
+
+        // 先只有第 2 页，它暂时是封面
+        write_png(&root.join("33333333_p1.png"), 10, 30, 1);
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.thumbnails, 1);
+        assert_eq!(thumbnails::probe_size(&thumb).unwrap(), (10, 30));
+
+        // 补一张损坏的第 1 页：行能入库，但缩略图生成失败
+        std::fs::write(root.join("33333333_p0.png"), b"not really a png").unwrap();
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 1, "内容可读的坏图仍然入库（与旧行为一致）");
+        assert_eq!(report.errors, 1, "缩略图生成失败计入 errors");
+        assert_eq!(report.thumbnails, 0);
+        assert_eq!(
+            thumbnails::probe_size(&thumb).unwrap(),
+            (10, 30),
+            "失败时旧封面必须原样保留"
+        );
+
+        // 重扫同一目录：坏页路径已入库，不会再次尝试覆盖封面，旧图继续有效
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.duplicates, 2);
+        assert_eq!(report.thumbnails, 0);
+        assert_eq!(thumbnails::probe_size(&thumb).unwrap(), (10, 30));
+    }
+
+    /// 建不出 (artwork_id, page) 唯一索引的老库，扫描也不能新增同页重复。
+    #[test]
+    fn avoids_duplicate_pages_without_unique_index() {
+        let dir = fixture_dir("no-unique-index");
+        let root = dir.join("root");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&data).unwrap();
+
+        let conn = memory_db_without_unique_index();
+        assert!(
+            !index_exists(&conn, "uidx_images_artwork_page"),
+            "这个库故意没有唯一索引"
+        );
+
+        write_png(&root.join("66666666_p0.png"), 10, 10, 1);
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions {
+            root: root.clone(),
+            recursive: false,
+            generate_thumbnails: false,
+        };
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 1);
+
+        // 同作品同页换路径、换内容：没有唯一索引也必须被显式条件挡住
+        write_png(&root.join("66666666 副本.png"), 12, 12, 5);
+        let report = scan(&conn, &data, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(report.imported, 0);
+        assert_eq!(report.duplicates, 2);
+        let rows: i64 = conn
+            .query_row("SELECT COUNT(*) FROM images", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 1, "无唯一索引时不能多出同页行");
     }
 
     #[test]

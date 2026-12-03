@@ -24,8 +24,9 @@ import {
 
 import { Dialog } from "../dialog/Dialog";
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { useUi, type Theme, type ViewKey } from "../../stores/ui";
-import type { RepairReport, Stats, SubResult, SyncReport } from "../../types/ipc";
+import { taskIpc } from "../../lib/ipcTyped";
+import { activeTaskOf, useUi, type Theme, type ViewKey } from "../../stores/ui";
+import type { Stats } from "../../types/ipc";
 import { IconButton } from "../ui";
 
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
@@ -85,8 +86,7 @@ export function Sidebar() {
     };
   }, [view, statsEpoch, scanResult]);
 
-  const setScanTask = useUi((s) => s.setScanTask);
-  const scanTask = useUi((s) => s.scanTask);
+  const tasks = useUi((s) => s.tasks);
   const bumpData = useUi((s) => s.bumpData);
 
   const [syncing, setSyncing] = useState(false);
@@ -95,19 +95,18 @@ export function Sidebar() {
   // 同步元数据：默认只补「没同步过 / 上次失败」的作品；Shift+点击走全量重同步
   const runSync = async (full = false) => {
     if (syncing) return;
-    if (scanTask) {
+    if (activeTaskOf(tasks, "sync")) {
       pushToast({
         tone: "info",
-        title: "有任务在运行，请稍候",
-        detail: "扫描任务进行中，请等它结束再同步",
+        title: "有同步任务在运行，请稍候",
+        detail: "同类任务不能同时跑两次",
       });
       return;
     }
     setSyncing(true);
     setSyncError(null);
-    setScanTask({ current: 0, total: 0, imported: 0, message: "准备同步元数据…", kind: "sync" });
     try {
-      const report = await call<SyncReport>(CMD.syncMetadata, { full });
+      const report = await taskIpc.syncMetadata(full);
       const stats = `成功 ${report.synced} · 已删除 ${report.deleted} · 失败 ${report.failed}`;
       pushToast({
         tone: report.auth_error ? "error" : "info",
@@ -121,7 +120,6 @@ export function Sidebar() {
       setSyncError(isAppError(reason) ? reason.message : String(reason));
     } finally {
       setSyncing(false);
-      setScanTask(null);
     }
   };
 
@@ -131,19 +129,19 @@ export function Sidebar() {
   // 「订阅更新」：检查所有启用的订阅，发现新作品就下载 → 入库 → 缩略图 → 元数据
   const runSubs = async () => {
     if (subRunning) return;
-    if (scanTask) {
+    // 订阅与补缺页共用后端的下载槽，二者只能有一个在跑；同步可以并行
+    if (activeTaskOf(tasks, ["subs", "repair"])) {
       pushToast({
         tone: "info",
-        title: "有任务在运行，请稍候",
-        detail: "扫描任务进行中，请等它结束再更新订阅",
+        title: "有下载任务在运行，请稍候",
+        detail: "订阅更新与校验图片不能同时跑",
       });
       return;
     }
     setSubRunning(true);
     setSubError(null);
-    setScanTask({ current: 0, total: 0, imported: 0, message: "准备检查订阅…", kind: "subs" });
     try {
-      const results = await call<SubResult[]>(CMD.checkAllBookmarkSubs, { full: false });
+      const results = await taskIpc.checkAllSubs(false);
       const newFound = results.reduce((sum, row) => sum + row.new_found, 0);
       const downloaded = results.reduce((sum, row) => sum + row.downloaded, 0);
       // 逐订阅明细只留在控制台，不再弹模态
@@ -158,7 +156,6 @@ export function Sidebar() {
       setSubError(isAppError(reason) ? reason.message : String(reason));
     } finally {
       setSubRunning(false);
-      setScanTask(null);
     }
   };
 
@@ -169,25 +166,18 @@ export function Sidebar() {
   // 并发沿用设置里的图片并发上限，已齐全的作品不会重新下载。
   const runRepair = async () => {
     if (repairRunning) return;
-    if (scanTask) {
+    if (activeTaskOf(tasks, ["subs", "repair"])) {
       pushToast({
         tone: "info",
-        title: "有任务在运行，请稍候",
-        detail: "请等它结束再校验",
+        title: "有下载任务在运行，请稍候",
+        detail: "订阅更新与校验图片不能同时跑",
       });
       return;
     }
     setRepairRunning(true);
     setRepairError(null);
-    setScanTask({
-      current: 0,
-      total: 0,
-      imported: 0,
-      message: "准备校验图片…",
-      kind: "repair",
-    });
     try {
-      const report = await call<RepairReport>(CMD.repairIncompleteImages);
+      const report = await taskIpc.repairImages();
       pushToast({
         tone: "info",
         title: "校验完成",
@@ -198,7 +188,6 @@ export function Sidebar() {
       setRepairError(isAppError(reason) ? reason.message : String(reason));
     } finally {
       setRepairRunning(false);
-      setScanTask(null);
     }
   };
 

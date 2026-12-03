@@ -1,127 +1,181 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 
-import { CMD, call } from "../../lib/ipc";
-import { useUi } from "../../stores/ui";
+import { taskIpc } from "../../lib/ipcTyped";
+import { planSnapshotReconcile } from "../../lib/taskTimeline";
+import { isTaskTerminal, useUi } from "../../stores/ui";
+import type { TaskKind, TaskProgress } from "../../types/ipc";
 import { IconButton } from "../ui";
 
-const TITLES: Record<string, string> = {
-  scan: "正在扫描",
+const TITLES: Record<TaskKind, string> = {
+  scan: "扫描",
   sync: "同步元数据",
   subs: "更新订阅",
   repair: "校验图片",
-  avatars: "更新头像",
+  avatar: "更新头像",
+};
+
+const DONE_LABELS: Record<TaskKind, string> = {
+  scan: "已导入",
+  sync: "已更新",
+  subs: "已下载",
+  repair: "已补齐",
+  avatar: "已更新",
+};
+
+/** 终态卡片停留时长：失败/取消需要用户看见，成功很快让位给 toast。 */
+const DISMISS_MS: Record<TaskProgress["state"], number> = {
+  running: 0,
+  cancelling: 0,
+  succeeded: 1500,
+  cancelled: 4000,
+  failed: 6000,
 };
 
 /**
- * 长任务进度浮窗，固定在右下角。
+ * 长任务进度浮窗，固定在右下角，一件任务一张卡片。
  *
- * 扫描 / 同步元数据 / 订阅下载共用这个浮窗，关闭按钮统一调 cancel_scan
- * （后端 `TaskCancel` 对三类任务都生效）。点击后先显示「正在取消…」，
- * 等任务真的退出、事件停止后才消失。
+ * 所有任务共用 `task-progress` 事件，payload 带唯一 id 与状态：
+ * 同步和订阅可以同时出现，取消按钮只调 `cancel_task(id)`，不波及其它任务。
+ * 卡片只在组件里排队卸载，避免各入口各自清空共用进度。
  */
 export function TaskProgress() {
-  const task = useUi((state) => state.scanTask);
-  const setScanTask = useUi((state) => state.setScanTask);
-  const [cancelling, setCancelling] = useState(false);
+  const tasks = useUi((state) => state.tasks);
+  const removeTask = useUi((state) => state.removeTask);
+  const upsertTask = useUi((state) => state.upsertTask);
+  const pushToast = useUi((state) => state.pushToast);
+  const scheduled = useRef(new Set<number>());
+  const timers = useRef<number[]>([]);
 
-  // 进度事件会不断重建 task 对象，不能跟着 task 重置取消状态，
-  // 否则「正在取消…」会被下一条迟到的事件冲掉。
-  useEffect(() => {
-    if (!task) setCancelling(false);
-  }, [task]);
+  const list = Object.values(tasks).sort((left, right) => left.id - right.id);
+  const activeKey = list
+    .filter((task) => !isTaskTerminal(task))
+    .map((task) => task.id)
+    .join(",");
 
-  // 取消后兜底：后端任务槽全部释放就收起浮窗。发起任务的组件可能没清
-  // scanTask（或完成事件丢失），不能让一个已结束的任务把浮窗和后续扫描一直挡住。
+  // 事件丢失或任务静默退出时用快照兜底。快照本身也可能比事件旧：
+  // 先记下发起请求时的 revision，只核对「请求前已知且期间没变」的任务；
+  // 请求后才启动的任务即使不在快照里也不能删除，快照里新出现的执行中任务要并入。
   useEffect(() => {
-    if (!cancelling) return undefined;
+    if (!activeKey) return undefined;
     let disposed = false;
     const timer = window.setInterval(() => {
-      void call<boolean>(CMD.scanStatus)
-        .then((running) => {
-          if (!disposed && !running) setScanTask(null);
+      const before = useUi.getState();
+      const baseline = { ...before.taskRevisions };
+      void taskIpc.snapshot()
+        .then((snapshot) => {
+          if (disposed) return;
+          const current = useUi.getState();
+          const plan = planSnapshotReconcile({
+            tasks: current.tasks,
+            revisions: current.taskRevisions,
+            baseline,
+            snapshot,
+          });
+          plan.merge.forEach(upsertTask);
+          plan.remove.forEach(removeTask);
         })
         .catch(() => undefined);
-    }, 400);
+    }, 4000);
     return () => {
       disposed = true;
       window.clearInterval(timer);
     };
-  }, [cancelling, setScanTask]);
+  }, [activeKey, removeTask, upsertTask]);
 
-  // 完成事件可能比命令返回更晚到，把已经收起的浮窗重新打开。稍后确认后端
-  // 是否真的有任务：已结束且期间没有新的进度事件（task 还是同一个对象）就收起。
+  // 终态卡片自动收起；同一 id 只排一次，后续其它任务的进度事件不会推迟它
   useEffect(() => {
-    if (!task || cancelling) return undefined;
-    const timer = window.setTimeout(() => {
-      void call<boolean>(CMD.scanStatus)
-        .then((running) => {
-          if (running) return;
-          if (useUi.getState().scanTask === task) setScanTask(null);
-        })
-        .catch(() => undefined);
-    }, 1200);
-    return () => window.clearTimeout(timer);
-  }, [task, cancelling, setScanTask]);
+    for (const task of list) {
+      if (!isTaskTerminal(task) || scheduled.current.has(task.id)) continue;
+      scheduled.current.add(task.id);
+      timers.current.push(
+        window.setTimeout(() => {
+          removeTask(task.id);
+          scheduled.current.delete(task.id);
+        }, DISMISS_MS[task.state]),
+      );
+    }
+  }, [list, removeTask]);
 
-  if (!task) return null;
+  useEffect(
+    () => () => {
+      timers.current.forEach((timer) => window.clearTimeout(timer));
+      timers.current = [];
+    },
+    [],
+  );
 
-  const percent = task.total > 0 ? Math.round((task.current / task.total) * 100) : 0;
-  const title = cancelling ? "正在取消…" : TITLES[task.kind ?? "scan"] ?? "处理中";
-  const doneLabel =
-    task.kind === "subs"
-      ? "已下载"
-      : task.kind === "repair"
-        ? "已补齐"
-        : task.kind === "sync" || task.kind === "avatars"
-          ? "已更新"
-          : "已导入";
-  const showDone =
-    task.kind === "scan" ||
-    task.kind === "subs" ||
-    task.kind === "repair" ||
-    task.kind === "avatars";
-  const countText = task.total > 0 ? `${task.current} / ${task.total}` : "处理中";
+  if (list.length === 0) return null;
 
-  const cancel = async () => {
-    setCancelling(true);
+  const cancel = async (task: TaskProgress) => {
     try {
-      await call<boolean>(CMD.cancelScan);
-    } catch {
-      // IPC 都失败就别一直卡在「正在取消…」，允许用户再点一次
-      setCancelling(false);
+      const accepted = await taskIpc.cancel(task.id);
+      if (!accepted) {
+        // 任务刚好已经结束：等终态事件收拾卡片即可，不用报错
+        return;
+      }
+    } catch (reason) {
+      pushToast({
+        tone: "error",
+        title: "取消失败",
+        detail: reason && typeof reason === "object" && "message" in reason
+          ? String((reason as { message: unknown }).message)
+          : String(reason),
+      });
     }
   };
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 w-[320px] rounded-card border border-line bg-surface p-4">
-      <div className="flex items-center gap-2">
-        <span className="text-body text-text">{title}</span>
-        <IconButton
-          className="ml-auto"
-          label={cancelling ? "正在取消…" : "取消任务"}
-          onClick={cancel}
-          disabled={cancelling}
-        >
-          <X size={14} />
-        </IconButton>
-      </div>
+    <div className="fixed bottom-6 right-6 z-50 flex w-[320px] flex-col gap-2">
+      {list.map((task) => {
+        const terminal = isTaskTerminal(task);
+        const percent = task.total > 0 ? Math.round((task.current / task.total) * 100) : 0;
+        const title = terminal
+          ? `${TITLES[task.kind]}${task.state === "succeeded" ? "完成" : task.state === "failed" ? "失败" : "已取消"}`
+          : task.state === "cancelling"
+            ? `${TITLES[task.kind]}：正在取消…`
+            : TITLES[task.kind];
+        const countText = task.total > 0 ? `${task.current} / ${task.total}` : "处理中";
 
-      <div className="mt-3 h-[2px] w-full overflow-hidden bg-surface-2">
-        <div
-          className="h-full bg-accent transition-[width] duration-500 ease-pa"
-          style={{ width: `${percent}%` }}
-        />
-      </div>
+        return (
+          <div
+            key={task.id}
+            className="rounded-card border border-line bg-surface p-4"
+          >
+            <div className="flex items-center gap-2">
+              <span className="text-body text-text">{title}</span>
+              {!terminal && (
+                <IconButton
+                  className="ml-auto"
+                  label={task.state === "cancelling" ? "正在取消…" : "取消这个任务"}
+                  onClick={() => void cancel(task)}
+                  disabled={task.state === "cancelling"}
+                >
+                  <X size={14} />
+                </IconButton>
+              )}
+            </div>
 
-      <p className="mt-2 text-micro text-text-2">
-        {countText}
-        {showDone ? ` · ${doneLabel} ${task.imported}` : ""}
-        {task.kind === "subs" && task.backlog ? ` · 待下载 ${task.backlog}` : ""}
-      </p>
-      <p className="mt-0.5 truncate-1 text-micro text-text-3">
-        {cancelling ? "正在停止当前下载，已完成的进度会保留…" : task.message}
-      </p>
+            <div className="mt-3 h-[2px] w-full overflow-hidden bg-surface-2">
+              <div
+                className="h-full bg-accent transition-[width] duration-500 ease-pa"
+                style={{ width: `${terminal && task.state === "succeeded" ? 100 : percent}%` }}
+              />
+            </div>
+
+            <p className="mt-2 text-micro text-text-2">
+              {terminal ? task.message : countText}
+              {!terminal && ` · ${DONE_LABELS[task.kind]} ${task.imported}`}
+              {task.kind === "subs" && task.backlog > 0 ? ` · 待下载 ${task.backlog}` : ""}
+            </p>
+            {!terminal || (task.error && task.error !== task.message) ? (
+              <p className="mt-0.5 truncate-1 text-micro text-text-3">
+                {task.error && task.error !== task.message ? task.error : task.message}
+              </p>
+            ) : null}
+          </div>
+        );
+      })}
     </div>
   );
 }

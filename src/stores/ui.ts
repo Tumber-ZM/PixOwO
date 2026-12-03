@@ -1,7 +1,21 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import type { MuteRules, MutedUser, OnlineIllust } from "../types/ipc";
+import { applyTaskUpdate, isTaskActive } from "../lib/taskTimeline";
+import type {
+  MuteRules,
+  MutedUser,
+  OnlineIllust,
+  ScanResult,
+  TaskKind,
+  TaskProgress,
+} from "../types/ipc";
+
+// 任务时间线的判定与合并规则在 lib/taskTimeline.ts（纯函数，便于竞态回归测试）。
+export { isTaskActive, isTaskTerminal } from "../lib/taskTimeline";
+
+// 扫描结果是任务链路的 IPC 返回类型，统一放在 types/ipc.ts；这里保留旧导出路径。
+export type { ScanResult };
 
 export type ViewKey = "gallery" | "authors" | "tags" | "favorites" | "bookmarkSubs" | "local";
 /** 顶栏被页面自己的搜索框接管的视图 */
@@ -61,27 +75,18 @@ export function nextTriState(value: TriState): TriState {
   return "all";
 }
 
-/** 扫描任务的实时进度 */
-export interface ScanTask {
-  current: number;
-  total: number;
-  imported: number;
-  /** 订阅下载：该订阅还没下完的队列总量 */
-  backlog?: number;
-  message: string;
-  /** 浮窗标题用：扫描 / 同步元数据 / 订阅下载 / 校验图片 */
-  kind?: "scan" | "sync" | "subs" | "repair" | "avatars";
-}
-
-/** 任务完成后的收尾结果 */
-export interface ScanResult {
-  scanned: number;
-  imported: number;
-  duplicates: number;
-  unsupported: number;
-  thumbnails: number;
-  errors: number;
-  cancelled: boolean;
+/**
+ * 找出同类的在跑任务，用于按钮的前置检查（后端仍会再判一次）。
+ * 订阅检查与补缺页共用下载槽，所以传两个 kind 一起判。
+ */
+export function activeTaskOf(
+  tasks: Record<number, TaskProgress>,
+  kinds: TaskKind | TaskKind[],
+): TaskProgress | undefined {
+  const wanted = Array.isArray(kinds) ? kinds : [kinds];
+  return Object.values(tasks).find(
+    (task) => isTaskActive(task) && wanted.includes(task.kind),
+  );
 }
 
 /** 右下角一次性通知 */
@@ -202,7 +207,13 @@ interface UiState {
 
   /** 扫描对话框与进行中的任务 */
   scanOpen: boolean;
-  scanTask: ScanTask | null;
+  /** 正在跑 / 刚结束的任务快照，按 id 索引；同步与订阅可以并存 */
+  tasks: Record<number, TaskProgress>;
+  /**
+   * 每个任务 id 收到过的最大 revision。任务卡片收起后仍保留，
+   * 用来拒绝同一 id 的迟到事件，避免已结束的任务被旧事件复活。
+   */
+  taskRevisions: Record<number, number>;
   /** 上一次扫描的汇总，非空时弹出结果面板 */
   scanResult: ScanResult | null;
   /** 作品增删 / 扫描 / 同步完成后递增，列表与侧栏统计据此重新取数 */
@@ -210,7 +221,8 @@ interface UiState {
   /** 只刷新侧栏统计（删除后作品数变化） */
   statsEpoch: number;
   setScanOpen: (open: boolean) => void;
-  setScanTask: (task: ScanTask | null) => void;
+  upsertTask: (task: TaskProgress) => void;
+  removeTask: (id: number) => void;
   setScanResult: (result: ScanResult | null) => void;
   bumpStats: () => void;
   bumpData: () => void;
@@ -285,7 +297,8 @@ export const useUi = create<UiState>()(
       pendingFavorite: null,
       pendingAuthor: null,
       scanOpen: false,
-      scanTask: null,
+      tasks: {},
+      taskRevisions: {},
       scanResult: null,
       dataEpoch: 0,
       statsEpoch: 0,
@@ -411,7 +424,17 @@ export const useUi = create<UiState>()(
         set({ pendingTag: null, pendingFavorite: null, pendingAuthor: null }),
 
       setScanOpen: (scanOpen) => set({ scanOpen }),
-      setScanTask: (scanTask) => set({ scanTask }),
+      // 只接受同一 id 更大的 revision；终态/已收起任务的迟到事件一律丢弃
+      upsertTask: (task) =>
+        set((state) => applyTaskUpdate(state.tasks, state.taskRevisions, task) ?? {}),
+      // 收起卡片但保留 revision 墓碑，迟到事件不能把它复活
+      removeTask: (id) =>
+        set((state) => {
+          if (!(id in state.tasks)) return {};
+          const tasks = { ...state.tasks };
+          delete tasks[id];
+          return { tasks };
+        }),
       setScanResult: (scanResult) => set({ scanResult }),
       bumpStats: () => set((state) => ({ statsEpoch: state.statsEpoch + 1 })),
       // 列表和统计一起刷新：扫描/同步完成后当前视图立即重取

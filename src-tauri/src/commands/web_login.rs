@@ -15,6 +15,9 @@ const CALLBACK_PATH: &str = "/web/v1/users/auth/pixiv/callback";
 const LOGIN_WINDOW_LABEL: &str = "pixiv-login";
 const MAIN_WINDOW_LABEL: &str = "main";
 
+/// 网页登录结果事件名；payload 是 `WebLoginResult`，与前端 `EVENT.webLoginResult` 对应。
+pub const WEB_LOGIN_EVENT: &str = "web-login-result";
+
 /// 等网页会话落地的上限：回调页真正加载后 cookie 才会随响应下发。
 const SESSION_WAIT: Duration = Duration::from_secs(3);
 const SESSION_POLL: Duration = Duration::from_millis(100);
@@ -106,7 +109,7 @@ pub async fn web_login_start(
         if matches!(event, tauri::WindowEvent::Destroyed) {
             if app_for_close.state::<WebLoginState>().take().is_some() {
                 let _ = app_for_close.emit(
-                    "web-login-result",
+                    WEB_LOGIN_EVENT,
                     WebLoginResult {
                         ok: false,
                         message: "登录窗口已关闭，未完成登录".to_string(),
@@ -129,7 +132,7 @@ fn handle_callback(app: &AppHandle, url: &Url) {
     let Some(code) = callback_code(url) else {
         // 缺 code 也要给前端一个结果，否则会一直停在「登录中」。
         let _ = app.emit(
-            "web-login-result",
+            WEB_LOGIN_EVENT,
             WebLoginResult {
                 ok: false,
                 message: "Pixiv 回调缺少 code，请重新登录".to_string(),
@@ -170,7 +173,7 @@ async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
         Ok(tokens) => tokens,
         Err(error) => {
             let _ = app.emit(
-                "web-login-result",
+                WEB_LOGIN_EVENT,
                 WebLoginResult {
                     ok: false,
                     message: error.message,
@@ -196,7 +199,7 @@ async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
         tokens.name.as_deref(),
     ) {
         let _ = app.emit(
-            "web-login-result",
+            WEB_LOGIN_EVENT,
             WebLoginResult {
                 ok: false,
                 message: format!("登录成功，但保存凭据失败：{}", error.message),
@@ -230,7 +233,7 @@ async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
         )
     };
     let _ = app.emit(
-        "web-login-result",
+        WEB_LOGIN_EVENT,
         WebLoginResult {
             ok: true,
             message,

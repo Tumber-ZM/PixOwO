@@ -1,4 +1,6 @@
 mod commands;
+#[cfg(test)]
+mod ipc_contract;
 mod db;
 mod error;
 pub mod logging;
@@ -35,7 +37,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .manage(commands::task::TaskCancel::default())
+        .manage(commands::task::TaskRegistry::default())
         .manage(commands::StartupNotice::default())
         .manage(commands::online::OnlineClient::default())
         .manage(commands::web_login::WebLoginState::default())
@@ -126,14 +128,11 @@ pub fn run() {
             commands::online::online_set_bookmark,
             commands::online::online_user_detail,
             commands::online::online_user_illusts,
-            commands::scan::cancel_scan,
-            commands::scan::data_directory,
             commands::scan::default_scan_root,
             commands::scan::open_in_folder,
             commands::scan::pick_directory,
             commands::scan::pick_file,
             commands::scan::scan_directory,
-            commands::scan::scan_status,
             commands::settings::get_settings,
             commands::settings::save_settings,
             commands::settings::list_accounts,
@@ -146,8 +145,7 @@ pub fn run() {
             commands::sync::sync_artworks,
             commands::sync::sync_metadata,
             commands::task::cancel_task,
-            commands::task::task_running,
-            commands::task::task_kinds,
+            commands::task::task_snapshot,
             commands::update::app_info,
             commands::take_startup_notice,
             commands::subs::repair_incomplete_images,

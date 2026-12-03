@@ -5,6 +5,7 @@ import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
 import { Button } from "../components/ui";
 import { CMD, call, isAppError } from "../lib/ipc";
+import { taskIpc } from "../lib/ipcTyped";
 import { useUi } from "../stores/ui";
 import type { BookmarkSub, SubPreview, SubResult } from "../types/ipc";
 
@@ -48,7 +49,6 @@ export function BookmarkSubs() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const setScanTask = useUi((state) => state.setScanTask);
   const bumpData = useUi((state) => state.bumpData);
   // 保存 token 后后端会自动加一条「自己的私密收藏」订阅，这里跟着刷新
   const dataEpoch = useUi((state) => state.dataEpoch);
@@ -148,19 +148,9 @@ export function BookmarkSubs() {
     setChecking(row.pixiv_user_id);
     setCheckError(null);
     setFullTarget(null);
-    // 先立起浮窗：拉收藏页之前网络请求可能有几秒，用户要能随时取消
-    setScanTask({
-      current: 0,
-      total: 0,
-      imported: 0,
-      message: full ? "准备全量检查订阅…" : "准备检查订阅…",
-      kind: "subs",
-    });
+    // 进度浮窗由后端在任务开始时推送，这里不再预置共用进度
     try {
-      const result = await call<SubResult>(CMD.checkBookmarkSub, {
-        pixivUserId: row.pixiv_user_id,
-        full,
-      });
+      const result = await taskIpc.checkSub(row.pixiv_user_id, full);
       setCheckResult(result);
       bumpData();
       setRefreshKey((key) => key + 1);
@@ -168,9 +158,6 @@ export function BookmarkSubs() {
       setCheckError(isAppError(reason) ? reason.message : String(reason));
     } finally {
       setChecking(null);
-      // 后端进度事件会打开右下角浮窗；这里必须收掉，否则残留的 scanTask
-      // 会让后续扫描/同步都被判成「已有任务在运行」。
-      setScanTask(null);
     }
   };
 

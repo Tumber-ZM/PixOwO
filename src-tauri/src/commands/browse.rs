@@ -1,12 +1,11 @@
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rusqlite::Connection;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use crate::commands::download;
-use crate::commands::task::TaskCancel;
+use crate::commands::task::{TaskKind, TaskRegistry, TaskSlot, TaskUpdate};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::models::{AuthorRow, BookmarkSub, ListQuery, Page, SubPreview, TagRow};
@@ -554,17 +553,27 @@ pub async fn preview_bookmark_sub(pixiv_user_id: i64) -> AppResult<SubPreview> {
 #[tauri::command]
 pub async fn refresh_author_avatars(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
 ) -> AppResult<usize> {
-    let Some(cancel) = state.begin("avatar") else {
+    let Some(task) = state.begin_with_app(TaskKind::Avatar, "准备更新头像…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = refresh_avatars_inner(&app, &cancel).await;
-    state.end("avatar");
+    let outcome = refresh_avatars_inner(&task).await;
+    match &outcome {
+        Err(error) => task.fail(error.message.clone()),
+        Ok(updated) => {
+            if task.is_cancelled() {
+                task.cancelled(format!("头像更新已取消：已更新 {updated} 个"));
+            } else {
+                task.succeed(format!("头像更新完成：{updated} 个"));
+            }
+        }
+    }
     outcome
 }
 
-async fn refresh_avatars_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> AppResult<usize> {
+async fn refresh_avatars_inner(task: &TaskSlot<'_>) -> AppResult<usize> {
+    let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
     let data_dir = paths::data_dir()?;
     let conn = open_library()?;
@@ -585,14 +594,12 @@ async fn refresh_avatars_inner(app: &AppHandle, cancel: &Arc<AtomicBool>) -> App
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let _ = app.emit(
-            "avatar-progress",
-            &serde_json::json!({
-                "current": index,
-                "total": total,
-                "imported": updated,
-                "message": format!("更新作者头像 {}/{}", index + 1, total),
-            }),
+        task.report(
+            TaskUpdate::default()
+                .current(index)
+                .total(total)
+                .imported(updated)
+                .message(format!("更新作者头像 {}/{}", index + 1, total)),
         );
 
         let url = match client.user_avatar_url(*pixiv_user_id).await {

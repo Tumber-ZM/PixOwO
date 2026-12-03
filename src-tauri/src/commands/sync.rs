@@ -1,17 +1,15 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use rusqlite::{params, Connection};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
-use super::task::TaskCancel;
+use super::task::{TaskKind, TaskRegistry, TaskSlot, TaskUpdate};
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::net::pixiv::{IllustData, PixivClient};
 use crate::platform::paths;
 
-pub const SYNC_PROGRESS_EVENT: &str = "sync-progress";
 /// 每批处理多少件再发一次进度，避免逐件 emit 把前端刷爆
 const SYNC_BATCH: usize = 200;
 
@@ -23,14 +21,6 @@ pub struct SyncReport {
     pub failed: usize,
     /// 认证失败时整批中止，把原因带回去
     pub auth_error: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct SyncProgress {
-    pub current: usize,
-    pub total: usize,
-    pub synced: usize,
-    pub message: String,
 }
 
 struct Target {
@@ -194,14 +184,14 @@ pub fn apply_illust(conn: &mut Connection, artwork_id: i64, data: &IllustData) -
 #[tauri::command]
 pub async fn sync_metadata(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
     full: Option<bool>,
 ) -> AppResult<SyncReport> {
-    let Some(cancel) = state.begin("sync") else {
+    let Some(slot) = state.begin_with_app(TaskKind::Sync, "准备同步元数据…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = run_sync(&app, &cancel, full.unwrap_or(false)).await;
-    state.end("sync");
+    let outcome = run_sync(&slot, full.unwrap_or(false)).await;
+    finish_sync(&slot, &outcome);
     outcome
 }
 
@@ -212,18 +202,19 @@ pub async fn sync_metadata(
 #[tauri::command]
 pub async fn sync_artworks(
     app: AppHandle,
-    state: State<'_, TaskCancel>,
+    state: State<'_, TaskRegistry>,
     artwork_ids: Vec<i64>,
 ) -> AppResult<SyncReport> {
-    let Some(cancel) = state.begin("sync") else {
+    let Some(slot) = state.begin_with_app(TaskKind::Sync, "准备同步所选作品…", &app) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = run_sync_selected(&app, &cancel, &artwork_ids).await;
-    state.end("sync");
+    let outcome = run_sync_selected(&slot, &artwork_ids).await;
+    finish_sync(&slot, &outcome);
     outcome
 }
 
-async fn run_sync(app: &AppHandle, cancel: &Arc<AtomicBool>, full: bool) -> AppResult<SyncReport> {
+async fn run_sync(slot: &TaskSlot<'_>, full: bool) -> AppResult<SyncReport> {
+    let cancel = slot.cancel();
     let client = PixivClient::from_settings()?;
     let mut conn = open_library()?;
     let data_dir = paths::data_dir()?;
@@ -240,14 +231,12 @@ async fn run_sync(app: &AppHandle, cancel: &Arc<AtomicBool>, full: bool) -> AppR
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let _ = app.emit(
-            SYNC_PROGRESS_EVENT,
-            &SyncProgress {
-                current: done,
-                total,
-                synced: report.synced,
-                message: format!("同步元数据 {done}/{total}"),
-            },
+        slot.report(
+            TaskUpdate::default()
+                .current(done)
+                .total(total)
+                .imported(report.synced)
+                .message(format!("同步元数据 {done}/{total}")),
         );
 
         for target in chunk {
@@ -255,29 +244,23 @@ async fn run_sync(app: &AppHandle, cancel: &Arc<AtomicBool>, full: bool) -> AppR
                 break;
             }
             done += 1;
-            match sync_one(&mut conn, &client, &data_dir, target).await? {
-                SyncOutcome::Synced => report.synced += 1,
-                SyncOutcome::Deleted => report.deleted += 1,
-                SyncOutcome::Failed => report.failed += 1,
-                SyncOutcome::Auth(message) => {
-                    report.failed += 1;
-                    report.auth_error = Some(message);
-                    emit_done(app, total, &report);
-                    return Ok(report);
-                }
+            // 单件失败（含写库/事务错误）只记一条失败并继续：整批不能被一件拖停，
+            // 否则后面的作品永远同步不到，任务也永远收不了尾。
+            let outcome = sync_one_recorded(&mut conn, &client, &data_dir, target).await;
+            if record_outcome(&mut report, outcome) {
+                return Ok(report);
             }
         }
     }
 
-    emit_done(app, total, &report);
     Ok(report)
 }
 
 async fn run_sync_selected(
-    app: &AppHandle,
-    cancel: &Arc<AtomicBool>,
+    slot: &TaskSlot<'_>,
     artwork_ids: &[i64],
 ) -> AppResult<SyncReport> {
+    let cancel = slot.cancel();
     let client = PixivClient::from_settings()?;
     let mut conn = open_library()?;
     let data_dir = paths::data_dir()?;
@@ -293,14 +276,12 @@ async fn run_sync_selected(
             break;
         }
         if index % 20 == 0 || index + 1 == total {
-            let _ = app.emit(
-                SYNC_PROGRESS_EVENT,
-                &SyncProgress {
-                    current: index,
-                    total,
-                    synced: report.synced,
-                    message: format!("同步元数据 {}/{}", index + 1, total),
-                },
+            slot.report(
+                TaskUpdate::default()
+                    .current(index)
+                    .total(total)
+                    .imported(report.synced)
+                    .message(format!("同步元数据 {}/{}", index + 1, total)),
             );
         }
 
@@ -321,19 +302,13 @@ async fn run_sync_selected(
             id: *artwork_id,
             pixiv_id,
         };
-        match sync_one(&mut conn, &client, &data_dir, &target).await? {
-            SyncOutcome::Synced => report.synced += 1,
-            SyncOutcome::Deleted => report.deleted += 1,
-            SyncOutcome::Failed => report.failed += 1,
-            SyncOutcome::Auth(message) => {
-                report.failed += 1;
-                report.auth_error = Some(message);
-                break;
-            }
+        // 单件失败不影响后面的作品：记失败继续，认证失败才停整批
+        let outcome = sync_one_recorded(&mut conn, &client, &data_dir, &target).await;
+        if record_outcome(&mut report, outcome) {
+            break;
         }
     }
 
-    emit_done(app, total, &report);
     Ok(report)
 }
 
@@ -342,6 +317,48 @@ enum SyncOutcome {
     Deleted,
     Failed,
     Auth(String),
+}
+
+/// 单件兜底：`sync_one` 返回的写库错误也归入 `Failed`，绝不让整批中断。
+///
+/// 认证失败在 `sync_one` 里已经归一成 `SyncOutcome::Auth`；这里接到的主要是
+/// 事务/库错误（库被锁、磁盘满），记一次退避后继续下一件。
+async fn sync_one_recorded(
+    conn: &mut Connection,
+    client: &PixivClient,
+    data_dir: &std::path::Path,
+    target: &Target,
+) -> SyncOutcome {
+    match sync_one(conn, client, data_dir, target).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            let _ = record_failure(conn, target.id, &error);
+            SyncOutcome::Failed
+        }
+    }
+}
+
+/// 把单件结果记进报告；返回 true 表示整批要停（只有认证失败需要停）。
+fn record_outcome(report: &mut SyncReport, outcome: SyncOutcome) -> bool {
+    match outcome {
+        SyncOutcome::Synced => {
+            report.synced += 1;
+            false
+        }
+        SyncOutcome::Deleted => {
+            report.deleted += 1;
+            false
+        }
+        SyncOutcome::Failed => {
+            report.failed += 1;
+            false
+        }
+        SyncOutcome::Auth(message) => {
+            report.failed += 1;
+            report.auth_error = Some(message);
+            true
+        }
+    }
 }
 
 /// 同步一件作品：成功写库、404 标记删除、其它错误记分类与退避时间。
@@ -464,16 +481,37 @@ fn classify_error(error: &AppError) -> &'static str {
     }
 }
 
-fn emit_done(app: &AppHandle, total: usize, report: &SyncReport) {
-    let _ = app.emit(
-        SYNC_PROGRESS_EVENT,
-        &SyncProgress {
-            current: total,
-            total,
-            synced: report.synced,
-            message: "同步完成".to_string(),
-        },
-    );
+/// 同步结果的一句话摘要：终态事件与前端 toast 用同一组数字。
+fn sync_summary(report: &SyncReport) -> String {
+    format!(
+        "成功 {} · 删除 {} · 失败 {}",
+        report.synced, report.deleted, report.failed
+    )
+}
+
+/// 把命令结果落到任务终态：认证失败算失败，取消算取消，其余算完成。
+fn finish_sync(slot: &TaskSlot<'_>, outcome: &AppResult<SyncReport>) {
+    match outcome {
+        Err(error) => slot.fail(error.message.clone()),
+        Ok(report) => {
+            let summary = sync_summary(report);
+            if let Some(reason) = report.auth_error.as_deref() {
+                // 认证失败时整批停下，但仍把已处理的统计带回去
+                slot.fail(format!("同步中断：{reason}（{summary}）"));
+            } else if slot.is_cancelled() {
+                slot.cancelled(format!("同步已取消：{summary}"));
+            } else {
+                slot.report(
+                    TaskUpdate::default()
+                        .current(report.total)
+                        .total(report.total)
+                        .imported(report.synced)
+                        .message("同步完成"),
+                );
+                slot.succeed(format!("同步完成：{summary}"));
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -706,5 +744,80 @@ mod tests {
         // 退避时间已设：增量同步不会再马上取到它
         let targets = collect_targets(&conn, false).unwrap();
         assert!(targets.is_empty(), "未到重试时间的失败项应跳过");
+    }
+
+    #[test]
+    fn single_item_failure_keeps_batch_running() {
+        let mut report = SyncReport::default();
+
+        // 一件失败不能停批：返回 false 表示继续处理下一件
+        assert!(!record_outcome(&mut report, SyncOutcome::Synced));
+        assert!(!record_outcome(&mut report, SyncOutcome::Failed));
+        assert!(!record_outcome(&mut report, SyncOutcome::Deleted));
+        assert!(!record_outcome(&mut report, SyncOutcome::Failed));
+
+        assert_eq!(report.synced, 1);
+        assert_eq!(report.deleted, 1);
+        assert_eq!(report.failed, 2);
+        assert!(report.auth_error.is_none());
+    }
+
+    #[test]
+    fn auth_failure_is_the_only_batch_stop() {
+        let mut report = SyncReport::default();
+
+        assert!(record_outcome(
+            &mut report,
+            SyncOutcome::Auth("refresh token 失效".to_string())
+        ));
+        assert_eq!(report.failed, 1);
+        assert_eq!(report.auth_error.as_deref(), Some("refresh token 失效"));
+    }
+
+    #[test]
+    fn terminal_event_carries_final_stats() {
+        use super::super::task::TaskState;
+
+        let registry = TaskRegistry::default();
+        let slot = registry.begin(TaskKind::Sync, "同步").unwrap();
+        let outcome: AppResult<SyncReport> = Ok(SyncReport {
+            total: 5,
+            synced: 3,
+            deleted: 1,
+            failed: 1,
+            auth_error: None,
+        });
+
+        // 单件失败也要收尾：进度拉满、统计与报告一致
+        finish_sync(&slot, &outcome);
+        let snapshot = registry.snapshot();
+        let task = snapshot.iter().find(|task| task.id == slot.id()).unwrap();
+        assert_eq!(task.state, TaskState::Succeeded);
+        assert_eq!(task.current, 5);
+        assert_eq!(task.total, 5);
+        assert_eq!(task.imported, 3);
+        assert!(task.message.contains("成功 3"));
+    }
+
+    #[test]
+    fn auth_failure_ends_task_as_failed() {
+        use super::super::task::TaskState;
+
+        let registry = TaskRegistry::default();
+        let slot = registry.begin(TaskKind::Sync, "同步").unwrap();
+        let outcome: AppResult<SyncReport> = Ok(SyncReport {
+            total: 5,
+            synced: 2,
+            deleted: 0,
+            failed: 1,
+            auth_error: Some("refresh token 失效".to_string()),
+        });
+
+        finish_sync(&slot, &outcome);
+        let snapshot = registry.snapshot();
+        let task = snapshot.iter().find(|task| task.id == slot.id()).unwrap();
+        assert_eq!(task.state, TaskState::Failed);
+        assert!(task.error.as_deref().unwrap_or("").contains("refresh token"));
+        assert!(task.message.contains("成功 2"));
     }
 }

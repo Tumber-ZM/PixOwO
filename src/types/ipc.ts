@@ -475,3 +475,125 @@ export interface WebLoginResult {
   message: string;
   has_web_session: boolean;
 }
+
+/** `scan_directory` 的返回：一次扫描的汇总（字段与 Rust `ScanReport` 逐字一致）。 */
+export interface ScanResult {
+  scanned: number;
+  imported: number;
+  duplicates: number;
+  unsupported: number;
+  thumbnails: number;
+  errors: number;
+  cancelled: boolean;
+}
+
+/** 后台任务类型：决定互斥槽位与进度浮窗标题 */
+export type TaskKind = "scan" | "sync" | "subs" | "repair" | "avatar";
+
+/**
+ * 任务状态机：running → cancelling → 终态。
+ * succeeded / failed / cancelled 一旦写入就不再变化，迟到进度不能覆盖。
+ */
+export type TaskState = "running" | "cancelling" | "succeeded" | "failed" | "cancelled";
+
+/**
+ * 一次任务执行的完整快照：`task-progress` 事件与 `task_snapshot` 返回同一结构。
+ *
+ * `id` 每次执行唯一，前端据此让同步与订阅这类可并行的任务各显示各的进度；
+ * 取消也按 id 只作用于那一件。
+ */
+export interface TaskProgress {
+  id: number;
+  /**
+   * 同一 id 的更新版本号：每次实际进度/状态变化由后端在状态锁内 +1。
+   * 事件在锁外发送，可能乱序；前端只接受 revision 更大的更新。
+   */
+  revision: number;
+  kind: TaskKind;
+  state: TaskState;
+  current: number;
+  total: number;
+  /** 已入库 / 已下载 / 已更新数量，具体含义看任务类型 */
+  imported: number;
+  backlog: number;
+  message: string;
+  error: string | null;
+  started_at: number;
+  finished_at: number | null;
+}
+
+// ── 类型化 IPC：任务 / 账号 / 备份链路的参数与返回 ─────────────────
+//
+// 命令名仍以 `lib/ipc.ts` 的 CMD 为真源；这里只描述「参数」与「返回」。
+// 参数字段名必须与 Rust 命令形参的 camelCase 形式一致（Tauri 自动转换），
+// 由 `lib/ipcTyped.ts` 的 CommandContract 把命令、参数、返回绑在一起。
+// 返回类型名与 Rust 结构体同名（ScanResult ↔ ScanReport 是唯一改名，见
+// `src-tauri/src/ipc_contract.rs` 的夹具映射），字段键集由 scripts/check-ipc.mjs
+// 与 src/types/ipc.fixtures.json 做跨语言校验。
+
+/** `cancel_task` 参数：只取消这一次执行（按任务 id，不是按类型）。 */
+export interface CancelTaskArgs {
+  taskId: number;
+}
+
+/** `scan_directory` 参数。 */
+export interface ScanDirectoryArgs {
+  path: string;
+  recursive: boolean;
+  generateThumbnails: boolean;
+}
+
+/** `sync_metadata` 参数；full 为 true 时忽略 last_synced 全量重拉。 */
+export interface SyncMetadataArgs {
+  full?: boolean;
+}
+
+/** `sync_artworks` 参数：强制重拉这些作品的元数据。 */
+export interface SyncArtworksArgs {
+  artworkIds: number[];
+}
+
+/** `check_bookmark_sub` 参数。 */
+export interface CheckBookmarkSubArgs {
+  pixivUserId: number;
+  full?: boolean;
+}
+
+/** `check_all_bookmark_subs` 参数。 */
+export interface CheckAllBookmarkSubsArgs {
+  full?: boolean;
+}
+
+/** `regenerate_thumbnails` 参数。 */
+export interface RegenerateThumbnailsArgs {
+  artworkIds: number[];
+}
+
+/** `switch_account` / `remove_account` 参数。 */
+export interface AccountIdArgs {
+  id: string;
+}
+
+/** `rename_account` 参数。 */
+export interface RenameAccountArgs {
+  id: string;
+  name: string;
+}
+
+/** `export_data_bundle` 参数：导出目标目录。 */
+export interface ExportDataBundleArgs {
+  destDir: string;
+}
+
+/** `import_data_bundle` 参数：zip 路径与导入后是否按文件名重关联图片。 */
+export interface ImportDataBundleArgs {
+  zipPath: string;
+  relink: boolean;
+}
+
+/** `import_legacy` 参数：旧项目目录与要搬运的内容。 */
+export interface ImportLegacyArgs {
+  legacyDir?: string | null;
+  includeThumbs: boolean;
+  includeMetadata: boolean;
+}
