@@ -1,5 +1,5 @@
 /* 展开态：按原图比例的双列瀑布流。
-   行高设成 1px，每张卡片用内联的 grid-row / span 占住自己的高度，
+   行高设成 1px，每张卡片用内联的 grid-row / span 占住图片高度，
    DOM 顺序仍与响应顺序一致，键盘和读屏不会因为换列而乱序。 */
 .viewer-related-masonry {
   grid-auto-rows: 1px;
@@ -7,30 +7,27 @@
   align-items: start;
 }
 
-/* 查看器相关推荐的大卡：沿用列表卡片的描边式焦点与悬停反馈 */
-.viewer-related-card {
-  display: block;
-  width: 100%;
-  border-radius: var(--radius-card);
-  outline: 1px solid transparent;
-  outline-offset: 2px;
-  transition: outline-color var(--dur-hover) var(--ease);
-}
-
-.viewer-related-card:hover {
-  outline-color: var(--color-line-hover);
+/* 展开态大卡直接沿用首页 `.wall-tile`（描边、圆角、悬停反馈）。
+   只关掉首页大列表的 content-visibility 虚拟化：相关推荐最多 24 张，
+   grid-row 已经预占高度，虚拟化会让离屏卡片拿不到真实尺寸。 */
+.wall-tile.viewer-related-card {
+  content-visibility: visible;
+  contain-intrinsic-size: none;
+  text-align: left;
 }
 
 .viewer-related-card:focus-visible {
   outline-color: var(--color-focus);
 }
 
-/* 图片区：宽高由原图比例决定，图片解码前后尺寸不变 */
+/* 图片区：宽高由原图比例决定，图片解码前后尺寸不变；
+   同时作为尺寸容器，让极扁卡片的标题浮层按图片高度压缩。 */
 .viewer-related-thumb {
+  position: relative;
   width: 100%;
   overflow: hidden;
-  border-radius: var(--radius-card);
   background: var(--color-surface-2);
+  container-type: size;
 }
 
 .viewer-related-thumb img {
@@ -44,34 +41,49 @@
   object-fit: contain;
 }
 
-/* 固定两行标题的高度：卡片高度可预测，两列不会因为标题长短互相顶开 */
+/* 标题浮层复用首页 `.wall-tile-title`：绝对定位在图上、底部渐变、
+   悬停或键盘聚焦浮出、不接收指针事件；这里只补两行排布与矮图压缩。 */
 .viewer-related-caption {
   box-sizing: border-box;
-  height: 67px;
-  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 100%;
   overflow: hidden;
 }
 
-.viewer-related-title {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  color: var(--viewer-text);
-  font-size: var(--text-label);
-  font-weight: var(--fw-label);
-  line-height: var(--lh-label);
-  letter-spacing: var(--ls-label);
-}
-
-.viewer-related-author {
-  margin-top: 4px;
+.viewer-related-caption .viewer-related-title,
+.viewer-related-caption .viewer-related-author {
+  display: block;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  color: var(--viewer-text-2);
+}
+
+.viewer-related-caption .viewer-related-author {
+  color: var(--color-on-scrim);
   font-size: var(--text-micro);
   font-weight: var(--fw-micro);
   line-height: var(--lh-micro);
   letter-spacing: var(--ls-micro);
+  opacity: 0.8;
+}
+
+/* 矮图收紧内边距；极扁图（比例上限 5:1）只留标题一行，
+   作者仍在无障碍树里，只是视觉上隐藏，浮层始终落在图片内。 */
+@container (max-height: 76px) {
+  .viewer-related-card .viewer-related-caption {
+    padding: 8px 8px 5px;
+    gap: 1px;
+  }
+}
+
+@container (max-height: 53px) {
+  .viewer-related-card .viewer-related-caption {
+    padding: 3px 8px 3px;
+  }
+
+  .viewer-related-card .viewer-related-caption .viewer-related-author {
+    opacity: 0;
+  }
 }

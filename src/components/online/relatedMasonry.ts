@@ -3,18 +3,17 @@ import type { OnlineIllust } from "../../types/ipc";
 /**
  * 展开态相关推荐的双列瀑布流。
  *
- * 卡片高度由原图 width / height 推出来：图片区按原比例预留空间，
- * 解码完成后不会再改变布局；每张卡按顺序放进当前较矮的那一列，
- * 两列底边尽量齐平。这里只做纯布局计算，方便离线核验。
+ * 卡片高度只由原图 width / height 推出来：图片区按原比例预留空间，
+ * 解码完成后不会再改变布局；标题浮层绝对定位在图上，不参与高度计算。
+ * 每张卡按顺序放进当前较矮的那一列，两列底边尽量齐平。
+ * 这里只做纯布局计算，方便离线核验。
  */
 
 export const MASONRY_COLUMNS = 2;
 /** 与展开面板的 gap-x-3 一致 */
 export const MASONRY_GAP_X = 12;
-/** 卡片之间的纵向间距，与收起态的间距节奏保持一致 */
-export const MASONRY_GAP_Y = 20;
-/** 图片下方标题区固定高度，与 .viewer-related-caption 的 CSS 保持一致 */
-export const MASONRY_CAPTION_H = 67;
+/** 卡片之间的纵向间距，与两列之间的横向间距保持一致 */
+export const MASONRY_GAP_Y = 12;
 /** 尺寸缺失时的占位比例（4:5），图片以 contain 显示，不强行裁切 */
 export const FALLBACK_RATIO = 4 / 5;
 /** 极端比例会撑出超长卡片，按这个范围兜底 */
@@ -31,7 +30,7 @@ export interface MasonryCardLayout {
   ratio: number;
   /** 尺寸缺失或异常：使用占位比例并以 contain 显示 */
   fallback: boolean;
-  /** 预估卡片高度（图片区 + 固定标题区） */
+  /** 预估卡片高度（只有图片区；标题浮层不占高度） */
   height: number;
 }
 
@@ -59,11 +58,7 @@ export function imageAspect(width: number, height: number): { ratio: number; fal
  * 按「当前较矮列」排布。两列高度相同时优先左列，保证同样的输入总是得到
  * 同样的结果；DOM 顺序保持响应顺序，键盘与读屏仍按原列表顺序走。
  */
-export function masonryLayout(
-  items: OnlineIllust[],
-  width: number,
-  captionHeight = MASONRY_CAPTION_H,
-): MasonryLayout {
+export function masonryLayout(items: OnlineIllust[], width: number): MasonryLayout {
   if (items.length === 0) return { cards: [], height: 0 };
 
   const contentWidth = Number.isFinite(width) && width > 0 ? width : 320;
@@ -75,7 +70,7 @@ export function masonryLayout(
 
   const cards = items.map((item, index) => {
     const { ratio, fallback } = imageAspect(item.width, item.height);
-    const height = columnWidth / ratio + captionHeight;
+    const height = columnWidth / ratio;
 
     let column = 0;
     for (let candidate = 1; candidate < MASONRY_COLUMNS; candidate += 1) {

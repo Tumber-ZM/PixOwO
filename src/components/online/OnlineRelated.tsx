@@ -69,7 +69,13 @@ function RelatedTile({
   );
 }
 
-/** 展开态的双列瀑布流大卡：按原图比例预留图片区，标题截断两行 */
+/**
+ * 展开态的双列瀑布流大卡：图片按原图比例铺满。
+ *
+ * 复用首页 `.wall-tile` 与 `.wall-tile-title`：平时只显示图片，
+ * 指针悬停或键盘聚焦时标题与作者在图内底部渐变浮出；
+ * 浮层绝对定位、不占高度，也不拦点击（标题超长单行截断）。
+ */
 function RelatedCard({
   item,
   layout,
@@ -83,7 +89,7 @@ function RelatedCard({
   return (
     <button
       type="button"
-      className="viewer-related-card min-w-0 text-left"
+      className="wall-tile viewer-related-card min-w-0 text-left"
       title={item.title}
       data-index={layout.index}
       data-column={layout.column}
@@ -100,10 +106,10 @@ function RelatedCard({
         style={{ aspectRatio: String(layout.ratio) }}
       >
         {image.src && <img src={image.src} alt="" className="h-full w-full" />}
-      </div>
-      <div className="viewer-related-caption">
-        <p className="viewer-related-title">{item.title}</p>
-        <p className="viewer-related-author">{item.user_name}</p>
+        <div className="wall-tile-title viewer-related-caption">
+          <span className="viewer-related-title">{item.title}</span>
+          <span className="viewer-related-author">{item.user_name}</span>
+        </div>
       </div>
     </button>
   );
@@ -220,12 +226,13 @@ export function OnlineRelated({
   // 失败时保留标题行和重试入口，不能把失败状态一起藏掉。
   if (!expanded && !loading && list.length === 0 && !failed) return null;
 
+  // 骨架只留图片块：展开态卡片平时也只有图片，加载中不应先冒出两行标题占位
   const gridSkeleton = SKELETONS.map((key) => (
-    <div key={key} className="min-w-0">
-      <div className="w-full rounded-card bg-surface-2" style={{ aspectRatio: "4 / 5" }} />
-      <div className="mt-2 h-3 w-4/5 rounded bg-surface-2" />
-      <div className="mt-1 h-3 w-3/5 rounded bg-surface-2" />
-    </div>
+    <div
+      key={key}
+      className="w-full rounded-thumb bg-surface-2"
+      style={{ aspectRatio: "4 / 5" }}
+    />
   ));
 
   return (
@@ -277,7 +284,7 @@ export function OnlineRelated({
             className="scroll-y-hidden min-h-0 flex-1 overflow-y-auto px-5 pb-5"
           >
             {loading ? (
-              <div className="grid grid-cols-2 gap-x-3 gap-y-5">{gridSkeleton}</div>
+              <div className="grid grid-cols-2 gap-x-3 gap-y-3">{gridSkeleton}</div>
             ) : failed ? (
               <div className="flex flex-col items-start gap-2 py-2">
                 <p className="text-micro text-danger">相关作品加载失败</p>
