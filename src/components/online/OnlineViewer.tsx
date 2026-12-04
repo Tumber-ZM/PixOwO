@@ -1,12 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Download, ExternalLink, Eye, Heart, MessageSquare, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Bookmark,
+  Download,
+  ExternalLink,
+  Eye,
+  Heart,
+  MessageSquare,
+  X,
+} from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { resolveOnlineImage, useOnlineImage } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
 import { useUi } from "../../stores/ui";
-import type { OnlineDetail } from "../../types/ipc";
+import type { OnlineDetail, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { isEditingText, useKeyboardLayer } from "../dialog/useKeyboardLayer";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
 import { ViewerImage, type ViewerImageHandle } from "../viewer/ViewerImage";
@@ -14,6 +23,26 @@ import { IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 import { OnlineComments } from "./OnlineComments";
 import { OnlineRelated } from "./OnlineRelated";
+import {
+  currentGroup,
+  groupHas,
+  popTrail,
+  pushTrail,
+  relatedGroup,
+  type RelatedScroll,
+  type TrailEntry,
+} from "./relatedTrail";
+
+/** 相关推荐按作品缓存：返回上一层时直接复用同一批数据，不再请求 */
+interface RelatedCacheEntry {
+  items: OnlineIllust[] | null;
+  failed: boolean;
+}
+
+interface OpenMeta {
+  expanded: boolean;
+  scroll: RelatedScroll;
+}
 
 /**
  * 在线作品查看器：信息栏 + 大图，翻页、收藏、跳作者。
@@ -35,6 +64,8 @@ export function OnlineViewer() {
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const session = useUi((state) => state.onlineSession);
 
+  const illustId = item?.illust_id ?? null;
+
   const [detailState, setDetailState] = useState<OnlineDetail | null>(null);
   const [page, setPage] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
@@ -43,25 +74,144 @@ export function OnlineViewer() {
   const [panel, setPanel] = useState<"detail" | "comments">("detail");
   /** 相关推荐展开时占满侧栏内容区；换作品保持展开，关闭查看器后回到紧凑条 */
   const [relatedExpanded, setRelatedExpanded] = useState(false);
+  /** 推荐组的历史：每层记住入组前的作品、组、展开状态和滚动位置 */
+  const [trail, setTrail] = useState<TrailEntry[]>([]);
+  /** 返回上一层时的一次性滚动位置 */
+  const [restore, setRestore] = useState<RelatedScroll | null>(null);
+  /** 相关推荐按作品缓存：返回上一层复用同一批数据，不重复请求 */
+  const [relatedMap, setRelatedMap] = useState<Record<number, RelatedCacheEntry>>({});
+  const relatedRef = useRef<Record<number, RelatedCacheEntry>>({});
+  const inflightRef = useRef(new Set<number>());
 
   // 详情按作品 id 对齐：切作品后旧详情立即失效，迟到响应也进不了新作品的界面
   const detail = detailState?.illust_id === item?.illust_id ? detailState : null;
 
   const isBookmarked = item ? (onlineBookmarks[item.illust_id] ?? bookmarked) : false;
 
-  const index = item && list ? list.findIndex((row) => row.illust_id === item.illust_id) : -1;
+  // 上一 / 下一作品只在「当前所在的那组」里走：根层是源列表，
+  // 点推荐进来后是入组时抓到的那批推荐，组内两端就停住，不跨回来源列表。
+  const group = currentGroup(trail);
+  const groupList = group.kind === "related" ? group.items : list;
+  const index =
+    item && groupList ? groupList.findIndex((row) => row.illust_id === item.illust_id) : -1;
   const canPrev = index > 0;
-  const canNext = index >= 0 && list !== null && index < list.length - 1;
+  const canNext = index >= 0 && groupList !== null && index < groupList.length - 1;
+
+  /** 打开作品；scroll 非空表示这是「返回上一层」，到父作品后要落回原滚动位置 */
+  const openItem = useCallback(
+    (next: OnlineIllust, scroll: RelatedScroll | null = null) => {
+      setRestore(scroll);
+      openOnlineViewer(next);
+    },
+    [openOnlineViewer],
+  );
 
   const goPrev = useCallback(() => {
-    if (index > 0 && list) openOnlineViewer(list[index - 1]);
-  }, [index, list, openOnlineViewer]);
+    if (index > 0 && groupList) openItem(groupList[index - 1]);
+  }, [index, groupList, openItem]);
 
   const goNext = useCallback(() => {
-    if (list && index >= 0 && index < list.length - 1) openOnlineViewer(list[index + 1]);
-  }, [index, list, openOnlineViewer]);
+    if (groupList && index >= 0 && index < groupList.length - 1) openItem(groupList[index + 1]);
+  }, [index, groupList, openItem]);
 
   const imageRef = useRef<ViewerImageHandle>(null);
+
+  // ── 相关推荐数据：按作品缓存，迟到响应只写自己那一轮 ────────────
+  const applyRelated = useCallback((id: number, next: RelatedCacheEntry) => {
+    relatedRef.current = { ...relatedRef.current, [id]: next };
+    setRelatedMap(relatedRef.current);
+  }, []);
+
+  // 关闭查看器 / 换账号：历史、缓存与飞行中的请求一起作废。
+  // in-flight 换成全新集合，旧请求只能动到自己捕获的那一份。
+  const resetRelated = useCallback(() => {
+    relatedRef.current = {};
+    inflightRef.current = new Set<number>();
+    setRelatedMap({});
+    setTrail([]);
+    setRestore(null);
+  }, []);
+
+  // 先清后发：初始化与换账号的重置必须排在当前作品的请求之前
+  useEffect(() => {
+    if (!item) resetRelated();
+  }, [item, resetRelated]);
+
+  useEffect(() => {
+    resetRelated();
+  }, [session, resetRelated]);
+
+  const requestRelated = useCallback(
+    (id: number, force = false) => {
+      // 捕获本轮集合：reset 之后，旧请求既写不进缓存，也删不掉新请求的 id
+      const inflight = inflightRef.current;
+      if (inflight.has(id)) return;
+      if (!force && relatedRef.current[id]) return;
+      inflight.add(id);
+      const at = useUi.getState().onlineSession;
+      const isCurrentRound = () =>
+        inflightRef.current === inflight && useUi.getState().onlineSession === at;
+      applyRelated(id, { items: null, failed: false });
+      call<OnlinePage>(CMD.onlineIllustRelated, { illustId: id, cursor: null })
+        .then((value) => {
+          if (!isCurrentRound()) return;
+          applyRelated(id, { items: value.items, failed: false });
+        })
+        .catch(() => {
+          if (!isCurrentRound()) return;
+          applyRelated(id, { items: null, failed: true });
+        })
+        .finally(() => {
+          // 只清自己这一轮；集合已被替换时，这次删除与新一轮无关
+          inflight.delete(id);
+        });
+    },
+    [applyRelated],
+  );
+
+  // 换作品只补这一件的数据；命中缓存（比如返回上一层）直接复用
+  useEffect(() => {
+    if (illustId === null) return;
+    requestRelated(illustId);
+  }, [illustId, requestRelated]);
+
+  // 从别处直接换到另一件作品时，旧历史不属于当前组，丢掉以免返回错位
+  useEffect(() => {
+    if (illustId === null) return;
+    setTrail((prev) => {
+      const top = prev[prev.length - 1];
+      if (top && !groupHas(top.childGroup, illustId)) return [];
+      return prev;
+    });
+  }, [illustId]);
+
+  // 点推荐：把「当时实际能看见的那组」压栈；层内上一 / 下一只在这组里走
+  const openFromRelated = useCallback(
+    (next: OnlineIllust, members: OnlineIllust[], meta: OpenMeta) => {
+      if (!item || next.illust_id === item.illust_id) return;
+      setTrail((prev) =>
+        pushTrail(prev, {
+          parent: item,
+          childGroup: relatedGroup(members),
+          expanded: meta.expanded,
+          scroll: meta.scroll,
+        }),
+      );
+      // 展开态连续浏览：进去后保持展开
+      setRelatedExpanded(meta.expanded);
+      openItem(next);
+    },
+    [item, openItem],
+  );
+
+  // 返回上一层：作品、父组、展开状态与推荐滚动位置一起恢复
+  const goBack = useCallback(() => {
+    const top = trail[trail.length - 1];
+    if (!top) return;
+    setTrail((prev) => popTrail(prev));
+    setRelatedExpanded(top.expanded);
+    openItem(top.parent, top.scroll);
+  }, [trail, openItem]);
 
   // 提前定义：键盘 `f` 要用，不能等渲染到按钮那里才有
   const toggleBookmark = useCallback(async () => {
@@ -143,7 +293,6 @@ export function OnlineViewer() {
     if (upcoming) void resolveOnlineImage(upcoming).catch(() => undefined);
   }, [detail, page]);
 
-  const illustId = item?.illust_id ?? null;
   const downloadTask = useUi((state) =>
     state.onlineDownloads.find((task) => task.illust_id === illustId),
   );
@@ -205,6 +354,8 @@ export function OnlineViewer() {
   const title = detail?.title ?? item.title;
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
+  // 当前作品的那份相关推荐；尚未拿到响应时为 null，面板据此显示骨架
+  const related = illustId === null ? null : (relatedMap[illustId] ?? null);
 
   return (
     <div
@@ -236,7 +387,7 @@ export function OnlineViewer() {
               : "min-h-0 flex-1 overflow-y-auto p-6"
           }
         >
-          {/* 标题 + 关闭 */}
+          {/* 标题 + 返回上一层（根层隐藏）+ 关闭 */}
           <div className="flex items-start justify-between gap-3">
             <p
               className="line-clamp-3 text-subheading"
@@ -245,9 +396,16 @@ export function OnlineViewer() {
             >
               {title}
             </p>
-            <IconButton className="shrink-0" label="关闭（Esc）" onClick={close}>
-              <X size={16} />
-            </IconButton>
+            <div className="flex shrink-0 items-center gap-1">
+              {trail.length > 0 && (
+                <IconButton label="返回上一层" onClick={goBack}>
+                  <ArrowLeft size={16} />
+                </IconButton>
+              )}
+              <IconButton label="关闭（Esc）" onClick={close}>
+                <X size={16} />
+              </IconButton>
+            </div>
           </div>
 
           {/* 作者行（有头像） */}
@@ -329,34 +487,49 @@ export function OnlineViewer() {
           title={title}
           expanded={relatedExpanded}
           visible={panel === "detail"}
+          items={related?.items ?? null}
+          failed={related?.failed ?? false}
+          restore={restore}
+          canGoBack={trail.length > 0}
           onToggle={() => setRelatedExpanded((value) => !value)}
           onClose={close}
-          onOpen={openOnlineViewer}
+          onBack={goBack}
+          onRetry={() => requestRelated(item.illust_id, true)}
+          onRestored={() => setRestore(null)}
+          onOpen={openFromRelated}
         />
 
-        {/* 底部固定条：右下角三个图标按钮 */}
+        {/* 底部固定条：左侧固定评论，右侧收藏 / 下载 / 浏览器；下载状态贴收藏左侧 */}
         <div
           className="flex shrink-0 items-center gap-2 border-t px-6 py-4"
           style={{ borderColor: "var(--viewer-line)" }}
         >
-          {downloadTask?.status === "running" && (
-            <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-              下载中…
-            </span>
-          )}
-          {downloadTask?.status === "done" && (
-            <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-              已入库
-            </span>
-          )}
-          {downloadTask?.status === "failed" && (
-            <span className="text-micro text-danger">{downloadTask.message}</span>
-          )}
-          {/* 左侧组：评论入口，与右侧三个操作分开 */}
-          <IconButton label="评论" onClick={() => setPanel("comments")}>
+          {/* 左侧组：评论入口，固定在左，与右侧三个操作分开 */}
+          <IconButton className="shrink-0" label="评论" onClick={() => setPanel("comments")}>
             <MessageSquare size={16} />
           </IconButton>
-          <div className="ml-auto flex items-center gap-2">
+          {/* 下载状态：可收缩地靠右贴收藏；长失败文案单行截断，title 里看全文 */}
+          <div className="ml-auto min-w-0">
+            {downloadTask?.status === "running" && (
+              <span className="block truncate text-micro" style={{ color: "var(--viewer-text-2)" }}>
+                下载中…
+              </span>
+            )}
+            {downloadTask?.status === "done" && (
+              <span className="block truncate text-micro" style={{ color: "var(--viewer-text-2)" }}>
+                已入库
+              </span>
+            )}
+            {downloadTask?.status === "failed" && (
+              <span
+                className="block truncate text-micro text-danger"
+                title={downloadTask.message}
+              >
+                {downloadTask.message}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
             <IconButton
               label={isBookmarked ? "已收藏（F）" : "收藏（F）"}
               active={isBookmarked}

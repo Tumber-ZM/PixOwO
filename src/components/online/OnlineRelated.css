@@ -1,5 +1,16 @@
+/* 展开态：按原图比例的双列瀑布流。
+   行高设成 1px，每张卡片用内联的 grid-row / span 占住自己的高度，
+   DOM 顺序仍与响应顺序一致，键盘和读屏不会因为换列而乱序。 */
+.viewer-related-masonry {
+  grid-auto-rows: 1px;
+  row-gap: 0;
+  align-items: start;
+}
+
 /* 查看器相关推荐的大卡：沿用列表卡片的描边式焦点与悬停反馈 */
 .viewer-related-card {
+  display: block;
+  width: 100%;
   border-radius: var(--radius-card);
   outline: 1px solid transparent;
   outline-offset: 2px;
@@ -12,4 +23,55 @@
 
 .viewer-related-card:focus-visible {
   outline-color: var(--color-focus);
+}
+
+/* 图片区：宽高由原图比例决定，图片解码前后尺寸不变 */
+.viewer-related-thumb {
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background: var(--color-surface-2);
+}
+
+.viewer-related-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.viewer-related-thumb.is-fallback img {
+  object-fit: contain;
+}
+
+/* 固定两行标题的高度：卡片高度可预测，两列不会因为标题长短互相顶开 */
+.viewer-related-caption {
+  box-sizing: border-box;
+  height: 67px;
+  padding-top: 8px;
+  overflow: hidden;
+}
+
+.viewer-related-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--viewer-text);
+  font-size: var(--text-label);
+  font-weight: var(--fw-label);
+  line-height: var(--lh-label);
+  letter-spacing: var(--ls-label);
+}
+
+.viewer-related-author {
+  margin-top: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--viewer-text-2);
+  font-size: var(--text-micro);
+  font-weight: var(--fw-micro);
+  line-height: var(--lh-micro);
+  letter-spacing: var(--ls-micro);
 }
