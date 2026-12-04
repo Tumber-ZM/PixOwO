@@ -28,7 +28,7 @@ export function Recommended() {
         load={(cursor) => call<OnlinePage>(CMD.onlineDiscovery, { mode: "r18", cursor })}
         onOpen={openViewer}
         emptyTitle="R18 发现没有内容"
-        emptyHint="先到设置 → 在线填网页会话（PHPSESSID）；账号也要在 pixiv 设置里打开 R18 显示。"
+        emptyHint="请确认 Pixiv 账号已开启 R18 显示。需要更新网页会话时，在「设置 → 网络与账号」点击「网页登录添加账号」。"
       />
     );
   }

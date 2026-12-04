@@ -209,7 +209,7 @@ function RecommendModeToggle() {
       <TriButton
         active={mode === "r18"}
         onClick={() => setMode("r18")}
-        title="网页版 discovery 的 R18 发现，需要在设置 → 在线填网页会话"
+        title="R18 发现使用「设置 → 网络与账号」中网页登录保存的会话"
       >
         R18 发现
       </TriButton>

@@ -167,7 +167,7 @@ export function NetworkSection({
     <div className="flex flex-col gap-5">
       <SectionCard
         title="账号"
-        description="网页会话（PHPSESSID）由下方「网页登录添加账号」自动获取并保存，不需要手动填写。"
+        description="在下方点击「网页登录添加账号」可保存 R18 发现使用的网页会话。"
       >
         <div className="flex flex-col gap-2 pt-3">
           {accounts.length === 0 && (
@@ -229,7 +229,7 @@ export function NetworkSection({
           <Button
             disabled={webLoginBusy || busy}
             onClick={onWebLogin}
-            title="打开 Pixiv 网页登录窗口，登录成功后自动创建账号并切换"
+            title="登录 Pixiv 后保存凭据并切换到该账号"
           >
             {webLoginBusy ? "等待登录…" : "网页登录添加账号"}
           </Button>
@@ -243,8 +243,8 @@ export function NetworkSection({
         </div>
         <p className="mt-2 text-micro text-text-2">
           {hasWebSession
-            ? "已获取网页会话（R18 发现可用）"
-            : "尚未获取网页会话（R18 发现需要它）"}
+            ? "当前账号已保存网页会话"
+            : "当前账号尚未保存网页会话"}
         </p>
         {webLoginMessage && <p className="mt-1 text-micro text-text-2">{webLoginMessage}</p>}
         {selfCheck && <p className="mt-1 break-all text-micro text-text-2">{selfCheck}</p>}

@@ -13,35 +13,61 @@ const LOGIN_URL: &str = "https://app-api.pixiv.net/web/v1/login";
 const CALLBACK_DOMAIN: &str = "app-api.pixiv.net";
 const CALLBACK_PATH: &str = "/web/v1/users/auth/pixiv/callback";
 const LOGIN_WINDOW_LABEL: &str = "pixiv-login";
-const MAIN_WINDOW_LABEL: &str = "main";
+const DISCOVERY_URL: &str = "https://www.pixiv.net/ajax/discovery/artworks";
+const WEB_SIGN_IN_URL: &str =
+    "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F";
 
 /// 网页登录结果事件名；payload 是 `WebLoginResult`，与前端 `EVENT.webLoginResult` 对应。
 pub const WEB_LOGIN_EVENT: &str = "web-login-result";
 
-/// 等网页会话落地的上限：回调页真正加载后 cookie 才会随响应下发。
-const SESSION_WAIT: Duration = Duration::from_secs(3);
-const SESSION_POLL: Duration = Duration::from_millis(100);
+const CALLBACK_SESSION_WAIT: Duration = Duration::from_secs(3);
+const WEB_SIGN_IN_WAIT: Duration = Duration::from_secs(120);
+const SESSION_POLL: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
 pub struct WebLoginState {
-    pending: Mutex<Option<PendingLogin>>,
+    stage: Mutex<LoginStage>,
 }
 
-struct PendingLogin {
-    code_verifier: String,
-    /// 登录前已有的 PHPSESSID，用于识别并排除旧值。
-    previous_session: Option<String>,
+#[derive(Default)]
+enum LoginStage {
+    #[default]
+    Idle,
+    WaitingForCallback(String),
+    Finishing,
 }
 
 impl WebLoginState {
-    fn set(&self, pending: PendingLogin) {
-        if let Ok(mut guard) = self.pending.lock() {
-            *guard = Some(pending);
+    fn start(&self, verifier: String) -> AppResult<()> {
+        let mut stage = self.stage.lock().unwrap_or_else(|error| error.into_inner());
+        if !matches!(*stage, LoginStage::Idle) {
+            return Err(AppError::invalid("Pixiv 登录仍在处理中，请稍候"));
         }
+        *stage = LoginStage::WaitingForCallback(verifier);
+        Ok(())
     }
 
-    fn take(&self) -> Option<PendingLogin> {
-        self.pending.lock().ok()?.take()
+    fn begin_finish(&self) -> Option<String> {
+        let mut stage = self.stage.lock().ok()?;
+        let LoginStage::WaitingForCallback(verifier) = &mut *stage else {
+            return None;
+        };
+        let verifier = std::mem::take(verifier);
+        *stage = LoginStage::Finishing;
+        Some(verifier)
+    }
+
+    fn cancel_callback(&self) -> bool {
+        let mut stage = self.stage.lock().unwrap_or_else(|error| error.into_inner());
+        if matches!(*stage, LoginStage::WaitingForCallback(_)) {
+            *stage = LoginStage::Idle;
+            return true;
+        }
+        false
+    }
+
+    fn reset(&self) {
+        *self.stage.lock().unwrap_or_else(|error| error.into_inner()) = LoginStage::Idle;
     }
 }
 
@@ -70,13 +96,6 @@ pub async fn web_login_start(
     }
 
     let (code_verifier, code_challenge) = pkce_pair()?;
-    // 先记下登录前的会话，换票后据此排除「旧的 PHPSESSID」。
-    let previous_session = read_current_session(&app).await;
-    state.set(PendingLogin {
-        code_verifier,
-        previous_session,
-    });
-
     let login_url = format!(
         "{LOGIN_URL}?code_challenge={code_challenge}&code_challenge_method=S256&client=pixiv-android"
     );
@@ -84,6 +103,7 @@ pub async fn web_login_start(
         .parse()
         .map_err(|error| AppError::internal(format!("登录地址无效：{error}")))?;
 
+    state.start(code_verifier)?;
     let app_for_nav = app.clone();
     let window = WebviewWindowBuilder::new(
         &app,
@@ -95,19 +115,22 @@ pub async fn web_login_start(
     .center()
     .on_navigation(move |url| {
         // 在导航阶段捕获回调，比 on_page_load 可靠：外部页面可能不触发页面加载事件。
-        // 命中回调时提取 code、消费 PendingLogin 并异步换票。
+        // 首次命中回调时提取 code 并异步换票。
         handle_callback(&app_for_nav, url);
         // 始终放行（含回调页）：回调响应里的 Set-Cookie 只有在真正发出请求后才会生效。
         true
     })
     .build()
-    .map_err(|error| AppError::internal(format!("打开 Pixiv 登录窗口失败：{error}")))?;
+    .map_err(|error| {
+        state.reset();
+        AppError::internal(format!("打开 Pixiv 登录窗口失败：{error}"))
+    })?;
 
     // 用户直接关掉登录窗口时也要给前端一个结果，避免一直显示「登录中」。
     let app_for_close = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, tauri::WindowEvent::Destroyed) {
-            if app_for_close.state::<WebLoginState>().take().is_some() {
+            if app_for_close.state::<WebLoginState>().cancel_callback() {
                 let _ = app_for_close.emit(
                     WEB_LOGIN_EVENT,
                     WebLoginResult {
@@ -129,28 +152,24 @@ fn handle_callback(app: &AppHandle, url: &Url) {
         return;
     }
 
-    let Some(code) = callback_code(url) else {
-        // 缺 code 也要给前端一个结果，否则会一直停在「登录中」。
-        let _ = app.emit(
-            WEB_LOGIN_EVENT,
-            WebLoginResult {
-                ok: false,
-                message: "Pixiv 回调缺少 code，请重新登录".to_string(),
-                has_web_session: false,
-            },
-        );
-        close_login_window(app);
+    let Some(verifier) = app.state::<WebLoginState>().begin_finish() else {
         return;
     };
-
-    // 重定向或页面生命周期可能让同一回调多次触发，只有第一次能拿到 pending。
-    let Some(pending) = app.state::<WebLoginState>().take() else {
-        return;
-    };
-
-    let app_for_task = app.clone();
+    let code = callback_code(url);
+    let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        finish_login(app_for_task, code, pending).await;
+        let result = match code {
+            Some(code) => finish_login(&app, &code, &verifier).await,
+            None => Err(AppError::invalid("Pixiv 回调缺少 code，请重新登录")),
+        };
+        let result = result.unwrap_or_else(|error| WebLoginResult {
+            ok: false,
+            message: error.message,
+            has_web_session: false,
+        });
+        close_login_window(&app);
+        app.state::<WebLoginState>().reset();
+        let _ = app.emit(WEB_LOGIN_EVENT, result);
     });
 }
 
@@ -168,49 +187,20 @@ fn callback_code(url: &Url) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
-    let tokens = match pixiv::PixivClient::exchange_auth_code(&code, &pending.code_verifier).await {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            let _ = app.emit(
-                WEB_LOGIN_EVENT,
-                WebLoginResult {
-                    ok: false,
-                    message: error.message,
-                    has_web_session: false,
-                },
-            );
-            close_login_window(&app);
-            return;
-        }
+async fn finish_login(app: &AppHandle, code: &str, verifier: &str) -> AppResult<WebLoginResult> {
+    let tokens = pixiv::PixivClient::exchange_auth_code(code, verifier).await?;
+    let web_session = match (app.get_webview_window(LOGIN_WINDOW_LABEL), tokens.user_id) {
+        (Some(window), Some(user_id)) if user_id > 0 => capture_web_session(&window, user_id).await,
+        _ => None,
     };
-
-    // 回调导航已在 on_navigation 中放行，回调页会真实加载，cookie 可能还要一点时间落盘：
-    // 轮询到「新值」为止，最多 SESSION_WAIT，拿不到才认为没有会话。
-    let web_session = match app.get_webview_window(LOGIN_WINDOW_LABEL) {
-        Some(window) => wait_for_web_session(&window, pending.previous_session.as_deref()).await,
-        None => None,
-    };
-
-    if let Err(error) = settings::save_web_login(
+    let has_web_session = settings::save_web_login(
         &tokens.refresh_token,
         web_session.as_deref(),
         tokens.user_id,
         tokens.name.as_deref(),
-    ) {
-        let _ = app.emit(
-            WEB_LOGIN_EVENT,
-            WebLoginResult {
-                ok: false,
-                message: format!("登录成功，但保存凭据失败：{}", error.message),
-                has_web_session: web_session.is_some(),
-            },
-        );
-        close_login_window(&app);
-        return;
-    }
+    )
+    .map_err(|error| AppError::internal(format!("登录成功，但保存凭据失败：{}", error.message)))?;
 
-    // 旧客户端还拿着旧 token，下一次在线请求前重建。
     if let Some(client) = app.try_state::<online::OnlineClient>() {
         online::reset_client(&client);
     }
@@ -225,22 +215,18 @@ async fn finish_login(app: AppHandle, code: String, pending: PendingLogin) {
         .user_id
         .map(|id| format!(" ID {id}"))
         .unwrap_or_default();
-    let message = if web_session.is_some() {
-        format!("Pixiv 登录成功{name}{id}，已保存 Token 和网页会话")
+    let status = if web_session.is_some() {
+        "已保存 Token 和网页会话。"
+    } else if has_web_session {
+        "已更新 Token，保留此账号已保存的网页会话。"
     } else {
-        format!(
-            "Pixiv 登录成功{name}{id}，已保存 Token；未捕获到新的 PHPSESSID，已清空旧网页会话（R18 发现可能不可用）"
-        )
+        "已保存 Token。要使用 R18 发现，请重新登录并完成 Pixiv 网页登录。"
     };
-    let _ = app.emit(
-        WEB_LOGIN_EVENT,
-        WebLoginResult {
-            ok: true,
-            message,
-            has_web_session: web_session.is_some(),
-        },
-    );
-    close_login_window(&app);
+    Ok(WebLoginResult {
+        ok: true,
+        message: format!("Pixiv 登录成功{name}{id}。{status}"),
+        has_web_session,
+    })
 }
 
 fn close_login_window(app: &AppHandle) {
@@ -249,31 +235,37 @@ fn close_login_window(app: &AppHandle) {
     }
 }
 
-/// 读当前浏览器里已有的 PHPSESSID（登录前快照），用于排除旧值。
-async fn read_current_session(app: &AppHandle) -> Option<String> {
-    let window = app.get_webview_window(MAIN_WINDOW_LABEL)?;
-    tauri::async_runtime::spawn_blocking(move || capture_web_sessions(&window))
-        .await
-        .ok()
-        .flatten()
-        .and_then(|sessions| sessions.into_iter().next())
+async fn capture_web_session(window: &WebviewWindow, user_id: i64) -> Option<String> {
+    if let Some(session) = wait_for_web_session(window, user_id, CALLBACK_SESSION_WAIT).await {
+        return Some(session);
+    }
+
+    // App 授权可能只下发 Token。打开 Pixiv 官方网页登录以建立发现接口所用的会话。
+    let _ = window.set_title("登录 Pixiv 网页 · 请使用同一账号");
+    window.navigate(WEB_SIGN_IN_URL.parse().ok()?).ok()?;
+    wait_for_web_session(window, user_id, WEB_SIGN_IN_WAIT).await
 }
 
-/// 轮询等待一个新的 PHPSESSID，最多 `SESSION_WAIT`。
-async fn wait_for_web_session(window: &WebviewWindow, previous: Option<&str>) -> Option<String> {
-    let deadline = Instant::now() + SESSION_WAIT;
+async fn wait_for_web_session(
+    window: &WebviewWindow,
+    user_id: i64,
+    wait: Duration,
+) -> Option<String> {
+    let url: Url = DISCOVERY_URL.parse().ok()?;
+    let deadline = Instant::now() + wait;
     loop {
-        let window = window.clone();
-        let sessions = tauri::async_runtime::spawn_blocking(move || capture_web_sessions(&window))
+        let view = window.clone();
+        let url = url.clone();
+        let cookies = tauri::async_runtime::spawn_blocking(move || view.cookies_for_url(url))
             .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        if let Some(session) = sessions
-            .into_iter()
-            .find(|session| Some(session.as_str()) != previous)
-        {
-            return Some(session);
+            .ok()?
+            .ok()?;
+        let sessions = cookies
+            .iter()
+            .filter(|cookie| cookie.name() == "PHPSESSID")
+            .map(|cookie| cookie.value());
+        if let Some(session) = matching_web_session(sessions, user_id) {
+            return Some(session.to_owned());
         }
         if Instant::now() >= deadline {
             return None;
@@ -282,31 +274,13 @@ async fn wait_for_web_session(window: &WebviewWindow, previous: Option<&str>) ->
     }
 }
 
-/// 收集所有 PHPSESSID：先放真正会被 www.pixiv.net 带上的 cookie，
-/// 再补上整个 cookie store，调用方负责挑「不是旧值」的那个。
-fn capture_web_sessions(window: &WebviewWindow) -> Option<Vec<String>> {
-    let mut sessions = Vec::new();
-    if let Ok(url) = Url::parse("https://www.pixiv.net/") {
-        if let Ok(cookies) = window.cookies_for_url(url) {
-            for cookie in cookies {
-                if cookie.name() == "PHPSESSID" {
-                    sessions.push(cookie.value().to_string());
-                }
-            }
-        }
-    }
-    if let Ok(cookies) = window.cookies() {
-        for cookie in cookies {
-            if cookie.name() == "PHPSESSID" {
-                sessions.push(cookie.value().to_string());
-            }
-        }
-    }
-    if sessions.is_empty() {
-        None
-    } else {
-        Some(sessions)
-    }
+fn matching_web_session<'a>(
+    sessions: impl IntoIterator<Item = &'a str>,
+    user_id: i64,
+) -> Option<&'a str> {
+    sessions
+        .into_iter()
+        .find(|session| pixiv::web_session_user_id(session) == Some(user_id))
 }
 
 fn pkce_pair() -> AppResult<(String, String)> {
@@ -342,6 +316,35 @@ fn base64_url(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_a_reused_cookie_for_the_login_account() {
+        let existing_cookie = "42_fixture-session";
+        let cookies_after_login = [existing_cookie, "43_other-session"];
+        assert_eq!(matching_web_session(cookies_after_login, 42), Some(existing_cookie));
+    }
+
+    #[test]
+    fn ignores_anonymous_and_other_account_cookies() {
+        let sessions = ["anonymous", "41_old-account", "42_", "42_new-account"];
+        assert_eq!(matching_web_session(sessions, 42), Some(sessions[3]));
+        assert_eq!(matching_web_session(sessions, 43), None);
+        assert_eq!(matching_web_session([], 42), None);
+    }
+
+    #[test]
+    fn login_cannot_restart_while_the_callback_is_finishing() {
+        let state = WebLoginState::default();
+        state.start("fixture-verifier".into()).unwrap();
+        assert_eq!(state.begin_finish().as_deref(), Some("fixture-verifier"));
+        assert!(state.begin_finish().is_none());
+        assert!(!state.cancel_callback());
+        assert!(state.start("another-verifier".into()).is_err());
+        state.reset();
+        state.start("another-verifier".into()).unwrap();
+        assert!(state.cancel_callback());
+        assert!(state.begin_finish().is_none());
+    }
 
     #[test]
     fn base64_url_matches_known_vectors() {

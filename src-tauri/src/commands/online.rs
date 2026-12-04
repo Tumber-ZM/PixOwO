@@ -102,7 +102,7 @@ pub async fn online_recommended(
     client.online_feed(&url).await
 }
 
-/// 网页版 discovery（推荐页的 R18 发现）。需要设置里填写网页会话 PHPSESSID。
+/// 网页版发现（推荐页的 R18 发现）使用网页登录保存的会话。
 #[tauri::command]
 pub async fn online_discovery(
     state: tauri::State<'_, OnlineClient>,

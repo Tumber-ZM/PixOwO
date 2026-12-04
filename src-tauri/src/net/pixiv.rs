@@ -152,6 +152,15 @@ pub struct WebLoginTokens {
     pub name: Option<String>,
 }
 
+/// Pixiv 的网页会话值以账号 ID 开头，后面是下划线和会话凭据。
+pub(crate) fn web_session_user_id(session: &str) -> Option<i64> {
+    let (id, credential) = session.split_once('_')?;
+    if credential.is_empty() || credential.bytes().any(|byte| byte.is_ascii_whitespace()) {
+        return None;
+    }
+    id.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
 pub struct PixivClient {
     http: reqwest::Client,
     /// Pixiv 每次换票都可能下发新的 refresh token，必须写回设置，
@@ -1918,7 +1927,9 @@ impl PixivClient {
     /// 明确报错，而不是返回空列表让人以为「没有内容」。
     pub async fn discovery(&self, mode: &str, next: Option<&str>) -> AppResult<OnlinePage> {
         let session = settings::web_session()?.ok_or_else(|| {
-            AppError::invalid("R18 发现需要网页会话：设置 → 在线 → 网页会话（PHPSESSID）")
+            AppError::invalid(
+                "R18 发现需要网页会话。请在「设置 → 网络与账号」点击「网页登录添加账号」。",
+            )
         })?;
         let mode = match mode {
             "all" | "safe" => mode,
@@ -1947,7 +1958,7 @@ impl PixivClient {
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(AppError::new(
                 "AUTH",
-                "网页会话已失效，请在设置 → 在线 里更新 PHPSESSID",
+                "Pixiv 拒绝了网页会话。请在「设置 → 网络与账号」点击「网页登录添加账号」重新登录。",
             ));
         }
         if !status.is_success() {

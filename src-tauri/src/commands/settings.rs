@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::commands::browse;
 use crate::error::{AppError, AppResult};
 use crate::models::{AccountView, SettingsInput, SettingsView};
+use crate::net::pixiv::web_session_user_id;
 use crate::platform::paths;
 
 const DEFAULT_SYNC_DELAY_MS: u32 = 200;
@@ -242,9 +243,20 @@ fn current_token(file: &SettingsFile) -> Option<String> {
     active_account(file).and_then(|account| non_empty(Some(account.refresh_token.clone())))
 }
 
-/// 当前账号的网页会话。
+fn account_web_session(account: &AccountFile) -> Option<&str> {
+    let session = account.web_session.as_deref()?.trim();
+    let known_owner_differs = account
+        .user_id
+        .zip(web_session_user_id(session))
+        .is_some_and(|(id, owner)| id != owner);
+    (!session.is_empty() && !known_owner_differs).then_some(session)
+}
+
 fn current_web_session(file: &SettingsFile) -> Option<String> {
-    active_account(file).and_then(|account| non_empty(account.web_session.clone()))
+    match active_account(file) {
+        Some(account) => account_web_session(account).map(str::to_owned),
+        None => non_empty(file.web_session.clone()),
+    }
 }
 
 /// 现有账号里找最大 `a{n}`，下一个用 n + 1。
@@ -312,9 +324,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
             Some("large") => "large".to_string(),
             _ => "medium".to_string(),
         },
-        has_web_session: current_web_session(file)
-            .or_else(|| non_empty(file.web_session.clone()))
-            .is_some(),
+        has_web_session: current_web_session(file).is_some(),
         // 老配置只有一档 online_image_quality：把它当列表画质，详情仍用默认大图
         online_preview_quality: normalize_preview_quality(
             file.online_preview_quality
@@ -358,7 +368,7 @@ pub fn refresh_token() -> AppResult<Option<String>> {
 /// Pixiv 网页会话 cookie（PHPSESSID）。网页 ajax（discovery）只认这个，不认 App token。
 pub fn web_session() -> AppResult<Option<String>> {
     let file = read_file()?;
-    Ok(current_web_session(&file).or_else(|| non_empty(file.web_session)))
+    Ok(current_web_session(&file))
 }
 
 /// 换票后 Pixiv 会下发新的 refresh token，用它替换旧值。
@@ -388,27 +398,43 @@ pub fn replace_refresh_token(expected: &str, new_token: &str) -> AppResult<bool>
 ///
 /// 按 `user_id`（有的话）或 `refresh_token` 匹配已有账号：匹配到就更新，
 /// 匹配不到就新增。这样重复登录同一账号只更新，不会堆出一串重复账号。
-/// `web_session` 为 None 表示这次没捕获到新会话：清空旧值，避免新旧账号混用。
+/// 返回写入后当前账号是否保存了网页会话。
 pub fn save_web_login(
     refresh_token: &str,
     web_session: Option<&str>,
     user_id: Option<i64>,
     name: Option<&str>,
-) -> AppResult<()> {
+) -> AppResult<bool> {
     let _guard = lock_settings_io();
     let mut file = read_file()?;
+    let has_web_session = apply_web_login(&mut file, refresh_token, web_session, user_id, name)?;
+    write_file(&file)?;
+    Ok(has_web_session)
+}
+
+fn apply_web_login(
+    file: &mut SettingsFile,
+    refresh_token: &str,
+    web_session: Option<&str>,
+    user_id: Option<i64>,
+    name: Option<&str>,
+) -> AppResult<bool> {
     let token = non_empty(Some(refresh_token.to_string()))
         .ok_or_else(|| AppError::invalid("refresh token 不能为空"))?;
-    // 会话以本次登录结果为准。换账号时如果沿用旧 PHPSESSID，会出现
-    // 「refresh token 属新账号、网页会话属旧账号」的半新半旧状态。
-    let session = non_empty(web_session.map(str::to_string));
+    let session = non_empty(web_session.map(str::to_string)).filter(|value| {
+        user_id.is_some() && web_session_user_id(value) == user_id
+    });
     let display_name = non_empty(name.map(str::to_string));
 
     let existing = file.accounts.as_deref().and_then(|accounts| {
-        accounts.iter().position(|account| match user_id {
-            Some(id) => account.user_id == Some(id),
-            None => account.refresh_token.trim() == token,
-        })
+        user_id
+            .and_then(|id| accounts.iter().position(|account| account.user_id == Some(id)))
+            .or_else(|| {
+                accounts.iter().position(|account| {
+                    (user_id.is_none() || account.user_id.is_none())
+                        && account.refresh_token.trim() == token
+                })
+            })
     });
 
     let active_id = match existing {
@@ -422,7 +448,11 @@ pub fn save_web_login(
                 account.name = name;
             }
             account.refresh_token = token;
-            account.web_session = session;
+            if session.is_some() {
+                account.web_session = session;
+            } else if account_web_session(account).is_none() {
+                account.web_session = None;
+            }
             account.id.clone()
         }
         None => {
@@ -431,7 +461,7 @@ pub fn save_web_login(
         }
     };
     file.active_account_id = Some(active_id);
-    write_file(&file)
+    Ok(current_web_session(file).is_some())
 }
 
 #[tauri::command]
@@ -560,10 +590,7 @@ fn account_views(file: &SettingsFile) -> Vec<AccountView> {
             name: account.name.clone(),
             is_active: active == Some(account.id.as_str()),
             has_token: !account.refresh_token.trim().is_empty(),
-            has_web_session: account
-                .web_session
-                .as_deref()
-                .map_or(false, |session| !session.trim().is_empty()),
+            has_web_session: account_web_session(account).is_some(),
         })
         .collect()
 }
@@ -867,6 +894,33 @@ mod tests {
             None => unsafe { std::env::remove_var("PIXIV_ARCHIVE_DATA_DIR") },
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn web_login_keeps_the_session_when_the_same_account_refreshes_its_token() {
+        let mut file = SettingsFile::default();
+        assert!(apply_web_login(&mut file, "token", Some("42_fixture"), Some(42), None).unwrap());
+        assert!(apply_web_login(&mut file, "rotated", None, Some(42), None).unwrap());
+        assert_eq!(current_web_session(&file).as_deref(), Some("42_fixture"));
+        assert_eq!(current_token(&file).as_deref(), Some("rotated"));
+        assert_eq!(account_views(&file).len(), 1);
+        assert!(to_view(&file).has_web_session);
+    }
+
+    #[test]
+    fn web_login_never_gives_a_new_account_the_previous_accounts_session() {
+        let mut file = SettingsFile::default();
+        assert!(apply_web_login(&mut file, "first", Some("42_fixture"), Some(42), None).unwrap());
+        file.web_session = Some("42_legacy".into());
+        assert!(!apply_web_login(&mut file, "second", Some("42_fixture"), Some(43), None).unwrap());
+        assert_eq!(current_web_session(&file), None);
+        assert!(!to_view(&file).has_web_session);
+        let accounts = account_views(&file);
+        assert!(accounts[0].has_web_session);
+        assert!(accounts[1].is_active);
+        assert!(!accounts[1].has_web_session);
+        assert!(apply_web_login(&mut file, "second-rotated", Some("43_new"), Some(43), None).unwrap());
+        assert_eq!(current_web_session(&file).as_deref(), Some("43_new"));
     }
 
     #[test]
