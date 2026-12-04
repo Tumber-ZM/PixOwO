@@ -26,7 +26,7 @@ const CARD_COLUMNS: &str = "
   ) AS source_path,
   EXISTS(SELECT 1 FROM artwork_tags at JOIN tags t ON t.id = at.tag_id
          WHERE at.artwork_id = a.id AND t.name IN ('R-18','R-18G')) AS is_r18,
-  EXISTS(SELECT 1 FROM images i WHERE i.artwork_id = a.id AND lower(i.path) LIKE '%.gif') AS is_gif
+  EXISTS(SELECT 1 FROM images i WHERE i.artwork_id = a.id AND i.path LIKE '%.gif') AS is_gif
 ";
 
 fn open_library() -> AppResult<db::LibraryConnection> {
@@ -62,22 +62,20 @@ fn map_card(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtworkCard> {
 }
 
 /// 列表查询主体。接收连接而不是自己开库，方便单测用内存库直接断言。
+///
+/// 计数筛选可以先建立命中集合；有排序和数量限制的分页仍用相关 EXISTS，
+/// 让 SQLite 沿排序索引读取，取足一页就停。两条语句共用绑定参数。
 pub fn list_page_with(conn: &Connection, query: &ListQuery) -> AppResult<Page<ArtworkCard>> {
     let (page, page_size) = query::page_of(query);
     let filter = query::build_filter(query);
 
-    let count_sql = format!("SELECT COUNT(*) FROM artworks a WHERE {}", filter.where_sql);
     let total: i64 = conn.query_row(
-        &count_sql,
+        &count_sql(&filter),
         rusqlite::params_from_iter(filter.params.iter()),
         |row| row.get(0),
     )?;
 
-    let sql = format!(
-        "SELECT {CARD_COLUMNS} FROM artworks a WHERE {} {} LIMIT ? OFFSET ?",
-        filter.where_sql,
-        query::order_by(query)
-    );
+    let sql = page_sql(&filter, query);
 
     let offset = (page as i64 - 1) * page_size as i64;
     let mut bound: Vec<Value> = filter.params.clone();
@@ -106,29 +104,78 @@ pub fn list_page_with(conn: &Connection, query: &ListQuery) -> AppResult<Page<Ar
     })
 }
 
+fn count_sql(filter: &query::Filter) -> String {
+    format!(
+        "SELECT COUNT(*) FROM artworks a WHERE {}",
+        filter.count_where_sql
+    )
+}
+
+fn page_sql(filter: &query::Filter, query: &ListQuery) -> String {
+    format!(
+        "SELECT {CARD_COLUMNS} FROM artworks a WHERE {} {} LIMIT ? OFFSET ?",
+        filter.where_sql,
+        query::order_by(query)
+    )
+}
+
+/// 基准用：打印列表查询两条语句的实际计划（`EXPLAIN QUERY PLAN`）。
+#[cfg(test)]
+pub(crate) fn explain_list_page(conn: &Connection, query: &ListQuery) -> AppResult<Vec<String>> {
+    let (page, page_size) = query::page_of(query);
+    let filter = query::build_filter(query);
+    let offset = (page as i64 - 1) * page_size as i64;
+    let mut page_params: Vec<Value> = filter.params.clone();
+    page_params.push(Value::Integer(page_size as i64));
+    page_params.push(Value::Integer(offset));
+
+    let mut out = Vec::new();
+    for (label, sql, params) in [
+        ("count", count_sql(&filter), filter.params.clone()),
+        ("page", page_sql(&filter, query), page_params),
+    ] {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(params.iter()), |row| {
+            row.get::<_, String>(3)
+        })?;
+        for row in rows {
+            out.push(format!("[{label}] {}", row?));
+        }
+    }
+    Ok(out)
+}
+
 pub fn stats_with(conn: &Connection) -> AppResult<Stats> {
-    let r18 = query::R18_EXISTS;
-    let gif = query::GIF_EXISTS;
-    // 本地文件（pixiv_id < 0）不属于 Pixiv 作品，统计里一律排除
-    let sql = format!(
-        "SELECT
-           (SELECT COUNT(*) FROM artworks WHERE pixiv_id > 0 AND COALESCE(pixiv_status, 'active') <> 'deleted'),
-           (SELECT COUNT(*) FROM images i JOIN artworks a ON a.id = i.artwork_id \
-            WHERE a.pixiv_id > 0 AND COALESCE(a.pixiv_status, 'active') <> 'deleted'),
-           (SELECT COUNT(*) FROM authors au WHERE EXISTS (
-                SELECT 1 FROM artworks a WHERE a.author_id = au.id AND COALESCE(a.pixiv_status, 'active') <> 'deleted')),
-           (SELECT COUNT(*) FROM tags t WHERE EXISTS (
-                SELECT 1 FROM artwork_tags at
-                JOIN artworks w ON w.id = at.artwork_id AND COALESCE(w.pixiv_status, 'active') <> 'deleted'
-                WHERE at.tag_id = t.id)),
-           (SELECT COUNT(*) FROM favorites),
-           (SELECT COUNT(*) FROM artworks \
-            WHERE COALESCE(pixiv_status,'active') = 'deleted' AND pixiv_id > 0),
-           (SELECT COUNT(*) FROM artworks a WHERE {r18} AND a.pixiv_id > 0 AND COALESCE(a.pixiv_status, 'active') <> 'deleted'),
-           (SELECT COUNT(*) FROM artworks \
-            WHERE COALESCE(ai_type,1) = 2 AND pixiv_id > 0 AND COALESCE(pixiv_status, 'active') <> 'deleted'),
-           (SELECT COUNT(*) FROM artworks a WHERE {gif} AND a.pixiv_id > 0 AND COALESCE(a.pixiv_status, 'active') <> 'deleted')"
-    );
+    // 本地文件（pixiv_id < 0）不属于 Pixiv 作品，统计里一律排除。
+    //
+    // 每一项都是逐项量过的（`db::bench::bench_variants`）：
+    // - 作者数、标签数保留 `EXISTS`：它们对每个作者/标签找到一个匹配行就短路，
+    //   换成 COUNT(DISTINCT) 反而要枚举全部行，实测 2.2ms → 62ms、1.7ms → 1410ms；
+    // - R18 与 GIF 两项必须扫完 4 万个作品，相关 EXISTS 要为每行回表查，
+    //   换成一次集合运算 + COUNT(DISTINCT) 实测 144ms → 38ms、215ms → 69ms。
+    let sql = "SELECT
+       (SELECT COUNT(*) FROM artworks WHERE pixiv_id > 0 AND COALESCE(pixiv_status, 'active') <> 'deleted'),
+       (SELECT COUNT(*) FROM images i JOIN artworks a ON a.id = i.artwork_id \
+        WHERE a.pixiv_id > 0 AND COALESCE(a.pixiv_status, 'active') <> 'deleted'),
+       (SELECT COUNT(*) FROM authors au WHERE EXISTS (
+            SELECT 1 FROM artworks a WHERE a.author_id = au.id AND COALESCE(a.pixiv_status, 'active') <> 'deleted')),
+       (SELECT COUNT(*) FROM tags t WHERE EXISTS (
+            SELECT 1 FROM artwork_tags at
+            JOIN artworks w ON w.id = at.artwork_id AND COALESCE(w.pixiv_status, 'active') <> 'deleted'
+            WHERE at.tag_id = t.id)),
+       (SELECT COUNT(*) FROM favorites),
+       (SELECT COUNT(*) FROM artworks \
+        WHERE COALESCE(pixiv_status,'active') = 'deleted' AND pixiv_id > 0),
+       (SELECT COUNT(DISTINCT at.artwork_id) FROM artwork_tags at \
+        JOIN tags t ON t.id = at.tag_id \
+        JOIN artworks a ON a.id = at.artwork_id \
+        WHERE t.name IN ('R-18','R-18G') AND a.pixiv_id > 0 \
+          AND COALESCE(a.pixiv_status, 'active') <> 'deleted'),
+       (SELECT COUNT(*) FROM artworks \
+        WHERE COALESCE(ai_type,1) = 2 AND pixiv_id > 0 AND COALESCE(pixiv_status, 'active') <> 'deleted'),
+       (SELECT COUNT(DISTINCT i.artwork_id) FROM images i JOIN artworks a ON a.id = i.artwork_id \
+        WHERE a.pixiv_id > 0 AND COALESCE(a.pixiv_status, 'active') <> 'deleted' \
+          AND i.path LIKE '%.gif')";
 
     Ok(conn.query_row(&sql, [], |row| {
         Ok(Stats {
@@ -627,6 +674,60 @@ mod tests {
         assert_eq!(stats.ai, 2);
         assert_eq!(stats.gif, 2);
         assert_eq!(stats.deleted, 0);
+    }
+
+    /// 去掉 `lower()` 之后 `.GIF` 仍要算动图：SQLite 的 LIKE 默认按 ASCII 折叠大小写，
+    /// 与 `lower(path) LIKE` 等价（卡片列、筛选子句、统计三处都覆盖）。
+    #[test]
+    fn uppercase_gif_is_still_detected() {
+        let conn = fixture();
+        conn.execute(
+            "INSERT INTO artworks (pixiv_id, title, ai_type) VALUES (107, '大写后缀', 1)",
+            [],
+        )
+        .unwrap();
+        let artwork_id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO images (artwork_id, page, path) VALUES (?1, 0, ?2)",
+            rusqlite::params![artwork_id, r"D:\pics\107_p0.GIF"],
+        )
+        .unwrap();
+
+        // 卡片列
+        let page = list_page_with(
+            &conn,
+            &ListQuery {
+                q: Some("107".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(page.items[0].is_gif, "大写 .GIF 也应标成动图");
+
+        // 筛选（计数与分页两条语句都验证）
+        let only = list_page_with(
+            &conn,
+            &ListQuery {
+                gif: Some("only".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(only.total, 3, "105 / 106 / 107 三条都是动图");
+        assert!(only.items.iter().any(|card| card.pixiv_id == 107));
+
+        let hidden = list_page_with(
+            &conn,
+            &ListQuery {
+                gif: Some("hide".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(hidden.total, 4);
+
+        // 侧栏统计
+        assert_eq!(stats_with(&conn).unwrap().gif, 3);
     }
 
     /// 用真实旧库的**临时副本**压首屏，验证 `01` 的「1900 条数据首屏 < 300ms」。

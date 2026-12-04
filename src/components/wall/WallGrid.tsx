@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type { MouseEvent } from "react";
 
 import type { Layout } from "../../stores/ui";
@@ -49,6 +49,10 @@ function distribute(items: Card[], columns: number, columnWidth: number): Card[]
   return buckets;
 }
 
+function columnsOf(width: number): number {
+  return width > 0 ? Math.max(1, Math.floor((width + GAP) / (MIN_COLUMN_WIDTH + GAP))) : 0;
+}
+
 export function WallGrid({
   items,
   layout = "grid",
@@ -67,7 +71,14 @@ export function WallGrid({
     const element = containerRef.current;
     if (!element) return;
 
-    const measure = () => setWidth(element.clientWidth);
+    // 只有列数变化才需要重新分列：列宽由 flex 均分，窗口连续拖动时
+    // 每像素都 setState 会让 1000+ 张卡片整树重渲染，拖窗直接掉帧。
+    // 换列时会有一批卡片移动到别的列，跨父节点无法复用，这部分卡片会重新挂载
+    // （memo 管不到），是分列布局本身的代价。
+    const measure = () => {
+      const next = element.clientWidth;
+      setWidth((current) => (columnsOf(current) === columnsOf(next) ? current : next));
+    };
     measure();
 
     const observer = new ResizeObserver(measure);
@@ -75,17 +86,34 @@ export function WallGrid({
     return () => observer.disconnect();
   }, [layout]);
 
+  // 回调统一走 ref：卡片 memo 后 props 保持稳定，父组件重渲染/追加分页
+  // 不会把已有卡片全部重新渲染，同时闭包里始终是最新的父级状态。
+  // ref 放在布局 effect 里更新，并发渲染中途不会把尚未提交的回调暴露出去。
+  const latest = useRef({ onOpen, onToggle, onFavorite, onDelete, onContextMenu });
+  useLayoutEffect(() => {
+    latest.current = { onOpen, onToggle, onFavorite, onDelete, onContextMenu };
+  });
+
+  const openCard = useCallback((card: Card) => latest.current.onOpen?.(card), []);
+  const toggleCard = useCallback((card: Card) => latest.current.onToggle?.(card), []);
+  const favoriteCard = useCallback((card: Card) => latest.current.onFavorite?.(card), []);
+  const deleteCard = useCallback((card: Card) => latest.current.onDelete?.(card), []);
+  const contextMenuCard = useCallback(
+    (card: Card, event: MouseEvent<HTMLElement>) => latest.current.onContextMenu?.(card, event),
+    [],
+  );
+
   const render = (card: Card) => (
     <ArtworkCard
       key={card.id}
       card={card}
       layout={layout}
       selected={selected?.has(card.id) ?? false}
-      onOpen={onOpen}
-      onToggle={onToggle}
-      onFavorite={onFavorite}
-      onDelete={onDelete}
-      onContextMenu={onContextMenu}
+      onOpen={onOpen ? openCard : undefined}
+      onToggle={onToggle ? toggleCard : undefined}
+      onFavorite={onFavorite ? favoriteCard : undefined}
+      onDelete={onDelete ? deleteCard : undefined}
+      onContextMenu={onContextMenu ? contextMenuCard : undefined}
     />
   );
 
@@ -93,8 +121,7 @@ export function WallGrid({
     return <div className="grid-wall">{items.map(render)}</div>;
   }
 
-  const columns =
-    width > 0 ? Math.max(1, Math.floor((width + GAP) / (MIN_COLUMN_WIDTH + GAP))) : 0;
+  const columns = columnsOf(width);
   const columnWidth = columns > 0 ? (width - GAP * (columns - 1)) / columns : 0;
   const buckets = columns > 0 ? distribute(items, columns, columnWidth) : [];
 

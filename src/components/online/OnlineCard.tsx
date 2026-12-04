@@ -1,5 +1,5 @@
 import { Bookmark, Download, Layers, RotateCw } from "lucide-react";
-import { useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
@@ -23,7 +23,7 @@ interface OnlineCardProps {
  * 在线作品卡片：延续本地瀑布流卡片的视觉（`.wall-tile`），
  * 图片按原始比例铺满，悬停浮出标题与快捷操作。
  */
-export function OnlineCard({ item, onOpen, onBookmark, bookmarked }: OnlineCardProps) {
+function OnlineCardView({ item, onOpen, onBookmark, bookmarked }: OnlineCardProps) {
   const { previewQuality } = useOnlineAuth();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [tagPicker, setTagPicker] = useState(false);
@@ -254,3 +254,9 @@ export function OnlineCard({ item, onOpen, onBookmark, bookmarked }: OnlineCardP
     </>
   );
 }
+
+/**
+ * 默认浅比较：回调 prop 变化时正常重渲染；父级 OnlineGrid 已用 ref 包装回调，
+ * 追加分页时引用稳定，已有卡片仍会命中缓存。
+ */
+export const OnlineCard = memo(OnlineCardView);

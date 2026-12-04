@@ -1,4 +1,6 @@
 mod access;
+#[cfg(test)]
+mod bench;
 pub mod query;
 pub mod schema;
 

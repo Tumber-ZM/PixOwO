@@ -510,6 +510,18 @@ where
     });
 }
 
+/// 基准用：把私有的文件名解析逻辑暴露给 `db::bench`（只在 `cargo test` 下编译）。
+#[cfg(test)]
+pub(crate) fn parse_for_bench(path: &Path) -> Option<(i64, i64)> {
+    parse_pixiv_id(path)
+}
+
+/// 基准用：本地图片负数 ID 的派生函数。
+#[cfg(test)]
+pub(crate) fn local_id_for_bench(hash: &str) -> i64 {
+    local_pixiv_id(hash)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

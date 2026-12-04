@@ -1,6 +1,6 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Check, Layers, Star, Trash2 } from "lucide-react";
-import type { KeyboardEvent, MouseEvent } from "react";
+import { memo, type KeyboardEvent, type MouseEvent } from "react";
 
 import type { Layout } from "../../stores/ui";
 import type { ArtworkCard as Card } from "../../types/ipc";
@@ -127,7 +127,7 @@ function CardActions({
   );
 }
 
-export function ArtworkCard({
+function ArtworkCardView({
   card,
   layout = "grid",
   selected = false,
@@ -228,3 +228,9 @@ export function ArtworkCard({
     </div>
   );
 }
+
+/**
+ * 默认浅比较：可选回调也是 prop，父级从未提供切到提供（或反向）时会重新渲染，
+ * 操作按钮不会残留旧状态；父级已用 ref 包装回调保持引用稳定，追加分页仍能命中缓存。
+ */
+export const ArtworkCard = memo(ArtworkCardView);

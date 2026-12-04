@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import type { OnlineIllust } from "../../types/ipc";
 import { OnlineCard } from "./OnlineCard";
@@ -29,6 +29,10 @@ function distribute(items: OnlineIllust[], columns: number, columnWidth: number)
   return buckets;
 }
 
+function columnsOf(width: number): number {
+  return width > 0 ? Math.max(1, Math.floor((width + GAP) / (MIN_COLUMN_WIDTH + GAP))) : 0;
+}
+
 interface OnlineGridProps {
   items: OnlineIllust[];
   onOpen: (item: OnlineIllust) => void;
@@ -42,15 +46,30 @@ export function OnlineGrid({ items, onOpen, onBookmark }: OnlineGridProps) {
   useLayoutEffect(() => {
     const element = containerRef.current;
     if (!element) return undefined;
-    const measure = () => setWidth(element.clientWidth);
+    // 只有列数变化才重新分列：列宽由 flex 均分，否则窗口连续拖动时
+    // 每像素都整树重渲染上千张卡片。换列时会有一批卡片移动到别的列，
+    // 跨父节点无法复用，这部分卡片会重新挂载（memo 管不到），是分列布局本身的代价。
+    const measure = () => {
+      const next = element.clientWidth;
+      setWidth((current) => (columnsOf(current) === columnsOf(next) ? current : next));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
-  const columns =
-    width > 0 ? Math.max(1, Math.floor((width + GAP) / (MIN_COLUMN_WIDTH + GAP))) : 0;
+  // 回调走 ref：卡片 memo 后 props 保持稳定，追加分页不会重渲染已有卡片，
+  // 回调里始终读到父级最近一次提交的状态。ref 放在布局 effect 里更新，
+  // 并发渲染中途不会把尚未提交的回调暴露出去。
+  const latest = useRef({ onOpen, onBookmark });
+  useLayoutEffect(() => {
+    latest.current = { onOpen, onBookmark };
+  });
+  const openCard = useCallback((item: OnlineIllust) => latest.current.onOpen(item), []);
+  const bookmarkCard = useCallback((item: OnlineIllust) => latest.current.onBookmark(item), []);
+
+  const columns = columnsOf(width);
   const columnWidth = columns > 0 ? (width - GAP * (columns - 1)) / columns : 0;
   const buckets = columns > 0 ? distribute(items, columns, columnWidth) : [];
 
@@ -63,8 +82,8 @@ export function OnlineGrid({ items, onOpen, onBookmark }: OnlineGridProps) {
               key={item.illust_id}
               item={item}
               bookmarked={item.is_bookmarked}
-              onOpen={onOpen}
-              onBookmark={onBookmark}
+              onOpen={openCard}
+              onBookmark={bookmarkCard}
             />
           ))}
         </div>
