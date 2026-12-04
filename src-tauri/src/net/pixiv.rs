@@ -15,6 +15,8 @@ use crate::error::{AppError, AppResult};
 
 const OAUTH_URL: &str = "https://oauth.secure.pixiv.net/auth/token";
 const API_BASE: &str = "https://app-api.pixiv.net";
+pub(crate) const DISCOVERY_URL: &str = "https://www.pixiv.net/ajax/discovery/artworks";
+const DISCOVERY_BATCH_PREFIX: &str = "discovery-batch:";
 /// Pixiv App API 的 PKCE 登录回调；网页登录窗口拦截这个地址拿 code。
 pub const AUTH_CALLBACK_URL: &str = "https://app-api.pixiv.net/web/v1/users/auth/pixiv/callback";
 /// 与 pixivpy 3.7.5 一致的 App OAuth client。
@@ -1601,6 +1603,73 @@ mod tests {
     }
 
     #[test]
+    fn discovery_can_continue_when_pixiv_returns_items_without_a_cursor() {
+        let url = discovery_request_url("r18", None).unwrap();
+        let first = serde_json::json!({"thumbnails": {"illust": [{"id": "41"}]}});
+        let first_page = parse_discovery(&first, &url, "r18", None);
+        assert_eq!(first_page.items[0].illust_id, 41);
+        assert_eq!(first_page.next.as_deref(), Some("discovery-batch:1"));
+        let next_url = discovery_request_url("r18", first_page.next.as_deref()).unwrap();
+        assert_eq!(next_url, url);
+        let second = serde_json::json!({"thumbnails": {"illust": [{"id": "42"}]}});
+        let second_page = parse_discovery(&second, &next_url, "r18", first_page.next.as_deref());
+        assert_eq!(second_page.items[0].illust_id, 42);
+        assert_eq!(second_page.next.as_deref(), Some("discovery-batch:2"));
+        let empty = serde_json::json!({"thumbnails": {"illust": []}});
+        assert!(parse_discovery(&empty, &next_url, "r18", second_page.next.as_deref()).next.is_none());
+    }
+
+    #[test]
+    fn discovery_uses_relative_page_links_on_the_same_endpoint_and_mode() {
+        let url = discovery_request_url("r18", None).unwrap();
+        let body = serde_json::json!({
+            "thumbnails": {"illust": [{"id": "41"}]},
+            "next": "/ajax/discovery/artworks?offset=60"
+        });
+        let page = parse_discovery(&body, &url, "r18", None);
+        let next = discovery_request_url("r18", page.next.as_deref()).unwrap();
+        assert_eq!(next.path(), url.path());
+        assert_eq!(next.query(), Some("offset=60&mode=r18"));
+        for invalid in [
+            "https://elsewhere.invalid/ajax/discovery/artworks?mode=r18",
+            "/ajax/other?offset=60",
+            "?mode=safe&offset=60",
+        ] {
+            assert!(discovery_request_url("r18", Some(invalid)).is_err());
+        }
+    }
+
+    #[test]
+    fn discovery_thumbnail_populates_distinct_medium_and_large_images() {
+        let thumbnail = "https://i.pximg.net/c/250x250_80_a2/custom-thumb/img/2025/01/02/03/04/05/42_p0_custom1200.jpg";
+        let body = serde_json::json!({"id": "42", "url": thumbnail});
+        let illust = parse_web_illust(&body).unwrap();
+        assert_eq!(illust.url_square, thumbnail);
+        assert_eq!(illust.url_medium, "https://i.pximg.net/c/540x540_70/img-master/img/2025/01/02/03/04/05/42_p0_master1200.jpg");
+        assert_eq!(illust.url_large, "https://i.pximg.net/img-master/img/2025/01/02/03/04/05/42_p0_master1200.jpg");
+        assert!(illust.url_original.is_empty());
+        assert!(web_illust_master_path(thumbnail, 43).is_none());
+    }
+
+    #[test]
+    fn discovery_keeps_the_provided_image_sizes_and_original() {
+        let body = serde_json::json!({
+            "id": "42",
+            "url": "https://i.pximg.net/square.jpg",
+            "urls": {
+                "medium": "https://i.pximg.net/medium.jpg",
+                "regular": "https://i.pximg.net/large.jpg",
+                "original": "https://i.pximg.net/original.png"
+            }
+        });
+        let illust = parse_web_illust(&body).unwrap();
+        assert_eq!(illust.url_square, "https://i.pximg.net/square.jpg");
+        assert_eq!(illust.url_medium, "https://i.pximg.net/medium.jpg");
+        assert_eq!(illust.url_large, "https://i.pximg.net/large.jpg");
+        assert_eq!(illust.url_original, "https://i.pximg.net/original.png");
+    }
+
+    #[test]
     fn parses_comment_stamp() {
         // 带表情的评论：stamp_url 解析出来，没有文字也不塞占位
         let value: Value = serde_json::from_str(
@@ -1931,22 +2000,15 @@ impl PixivClient {
                 "R18 发现需要网页会话。请在「设置 → 网络与账号」点击「网页登录添加账号」。",
             )
         })?;
-        let mode = match mode {
-            "all" | "safe" => mode,
-            _ => "r18",
-        };
-        let url = match next {
-            Some(next) if next.starts_with("https://www.pixiv.net/") => next.to_string(),
-            _ => format!(
-                "https://www.pixiv.net/ajax/discovery/artworks?mode={mode}&limit=60&lang=zh"
-            ),
-        };
+        let url = discovery_request_url(mode, next)?;
+        self.throttle_online().await;
 
         let response = self
             .http
-            .get(&url)
+            .get(url.clone())
             .header("User-Agent", WEB_USER_AGENT)
             .header("Referer", "https://www.pixiv.net/")
+            .header("Cache-Control", "no-cache")
             .header("Accept", "application/json")
             .header("Cookie", format!("PHPSESSID={}", session.trim()))
             .timeout(REQUEST_TIMEOUT)
@@ -1978,7 +2040,12 @@ impl PixivClient {
                 .unwrap_or("未知错误");
             return Err(AppError::internal(format!("Pixiv 发现返回错误：{message}")));
         }
-        Ok(parse_discovery(body.get("body").unwrap_or(&Value::Null)))
+        Ok(parse_discovery(
+            body.get("body").unwrap_or(&Value::Null),
+            &url,
+            mode,
+            next,
+        ))
     }
 
     /// 收藏 / 取消收藏（公开收藏）。
@@ -2645,20 +2712,80 @@ fn pick_avatar_url(images: &Value) -> Option<&str> {
         .filter(|url| !url.is_empty())
 }
 
-/// 网页 discovery 的响应：不同版本把作品放在 `thumbnails.illust` / `illusts` /
-/// `items` 等位置，这里都试一遍；字段也做兼容，避免 Pixiv 改一层就全空。
-fn parse_discovery(body: &Value) -> OnlinePage {
+fn discovery_batch_number(cursor: &str) -> Option<u64> {
+    cursor.strip_prefix(DISCOVERY_BATCH_PREFIX)?.parse().ok()
+}
+
+fn discovery_page_link(base: &reqwest::Url, link: &str, mode: &str) -> Option<reqwest::Url> {
+    let mut url = base.join(link).ok()?;
+    if url.origin() != base.origin()
+        || url.path() != base.path()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
+        return None;
+    }
+    let has_mode = {
+        let mut modes = url.query_pairs().filter(|(key, _)| key == "mode");
+        match modes.next() {
+            Some((_, value)) if value == mode && modes.next().is_none() => true,
+            Some(_) => return None,
+            None => false,
+        }
+    };
+    if !has_mode {
+        url.query_pairs_mut().append_pair("mode", mode);
+    }
+    url.set_fragment(None);
+    Some(url)
+}
+
+fn discovery_request_url(mode: &str, cursor: Option<&str>) -> AppResult<reqwest::Url> {
+    let mut url = reqwest::Url::parse(DISCOVERY_URL)
+        .map_err(|error| AppError::internal(format!("Pixiv 发现地址无效：{error}")))?;
+    match cursor {
+        Some(cursor) if discovery_batch_number(cursor).is_none() => {
+            discovery_page_link(&url, cursor, mode)
+                .ok_or_else(|| AppError::invalid("Pixiv 发现续页地址无效"))
+        }
+        _ => {
+            url.query_pairs_mut()
+                .append_pair("mode", mode)
+                .append_pair("limit", "60")
+                .append_pair("lang", "zh");
+            Ok(url)
+        }
+    }
+}
+
+fn parse_discovery(
+    body: &Value,
+    requested: &reqwest::Url,
+    mode: &str,
+    cursor: Option<&str>,
+) -> OnlinePage {
     const POINTERS: [&str; 4] = ["/thumbnails/illust", "/illusts", "/items", "/artworks"];
-    let items = POINTERS
+    let items: Vec<_> = POINTERS
         .iter()
         .find_map(|pointer| body.pointer(pointer).and_then(Value::as_array))
         .map(|list| list.iter().filter_map(parse_web_illust).collect())
         .unwrap_or_default();
     let next = ["next", "nextUrl", "next_url"]
         .iter()
-        .find_map(|key| body.get(*key).and_then(Value::as_str))
+        .filter_map(|key| body.get(*key).and_then(Value::as_str))
+        .map(str::trim)
         .filter(|value| !value.is_empty())
-        .map(str::to_string);
+        .filter_map(|value| discovery_page_link(requested, value, mode))
+        .find(|url| url != requested)
+        .map(|url| url.to_string())
+        .or_else(|| {
+            // 发现接口也可能只返回一批作品。游标编号属于应用，下一次仍访问同一接口。
+            if mode != "r18" || items.is_empty() {
+                return None;
+            }
+            let batch = cursor.and_then(discovery_batch_number).unwrap_or(0);
+            batch.checked_add(1).map(|next| format!("{DISCOVERY_BATCH_PREFIX}{next}"))
+        });
     OnlinePage { items, next }
 }
 
@@ -2677,13 +2804,7 @@ fn parse_web_illust(value: &Value) -> Option<OnlineIllust> {
             })
             .unwrap_or(0)
     };
-    let url = ["url", "imageUrl", "image_url"]
-        .iter()
-        .find_map(|key| value.get(*key).and_then(Value::as_str))
-        .or_else(|| value.pointer("/urls/medium").and_then(Value::as_str))
-        .or_else(|| value.pointer("/urls/square").and_then(Value::as_str))
-        .unwrap_or("")
-        .to_string();
+    let [url_square, url_medium, url_large, url_original] = web_illust_image_urls(value, illust_id);
     let tags = value
         .get("tags")
         .and_then(Value::as_array)
@@ -2704,10 +2825,10 @@ fn parse_web_illust(value: &Value) -> Option<OnlineIllust> {
     Some(OnlineIllust {
         illust_id,
         title: text("title"),
-        url_square: url.clone(),
-        url_medium: url.clone(),
-        url_large: url.clone(),
-        url_original: url,
+        url_square,
+        url_medium,
+        url_large,
+        url_original,
         width: number("width"),
         height: number("height"),
         page_count: number("pageCount").max(1),
@@ -2735,6 +2856,66 @@ fn parse_web_illust(value: &Value) -> Option<OnlineIllust> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
     })
+}
+
+fn web_illust_image_urls(value: &Value, illust_id: i64) -> [String; 4] {
+    let image = |paths: &[&str]| {
+        paths
+            .iter()
+            .filter_map(|path| value.pointer(path).and_then(Value::as_str))
+            .find(|url| !url.is_empty())
+    };
+    let preview = image(&["/url", "/imageUrl", "/image_url"]);
+    let square = image(&["/urls/square", "/image_urls/square_medium", "/urls/thumb"]).or(preview);
+    let medium = image(&["/urls/medium", "/image_urls/medium"]);
+    let large = image(&["/urls/large", "/image_urls/large", "/urls/regular"]);
+    let original = image(&[
+        "/urls/original",
+        "/image_urls/original",
+        "/meta_single_page/original_image_url",
+    ]);
+    let master = [preview, square, medium, large]
+        .into_iter()
+        .flatten()
+        .find_map(|url| web_illust_master_path(url, illust_id));
+
+    [
+        square.or(medium).or(large).or(original).unwrap_or_default().to_owned(),
+        medium
+            .map(str::to_owned)
+            .or_else(|| master.as_ref().map(|path| format!("https://i.pximg.net/c/540x540_70{path}")))
+            .or_else(|| large.or(original).map(str::to_owned))
+            .unwrap_or_default(),
+        large
+            .map(str::to_owned)
+            .or_else(|| master.as_ref().map(|path| format!("https://i.pximg.net{path}")))
+            .or_else(|| original.map(str::to_owned))
+            .unwrap_or_default(),
+        original.unwrap_or_default().to_owned(),
+    ]
+}
+
+/// 网页发现常只给裁切缩略图。Pixiv CDN 的标准路径含时间与作品编号，可据此访问同一页的 master 图。
+fn web_illust_master_path(image: &str, illust_id: i64) -> Option<String> {
+    let url = reqwest::Url::parse(image).ok()?;
+    if url.scheme() != "https" || url.host_str() != Some("i.pximg.net") {
+        return None;
+    }
+    let path = url.path();
+    let path = path.strip_prefix("/c/")
+        .and_then(|tail| tail.split_once('/').map(|(_, path)| path))
+        .unwrap_or_else(|| path.trim_start_matches('/'));
+    let (directory, filename) = path.strip_prefix("img-master/img/")
+        .or_else(|| path.strip_prefix("custom-thumb/img/"))?
+        .rsplit_once('/')?;
+    let page_prefix = format!("{illust_id}_p");
+    let (page, size) = filename.strip_prefix(&page_prefix)?.split_once('_')?;
+    if page.is_empty() || !page.bytes().all(|byte| byte.is_ascii_digit())
+        || !matches!(size, "square1200.jpg" | "master1200.jpg" | "custom1200.jpg")
+    {
+        return None;
+    }
+    Some(format!("/img-master/img/{directory}/{page_prefix}{page}_master1200.jpg"))
 }
 
 fn parse_online_page(value: &Value) -> OnlinePage {

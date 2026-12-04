@@ -25,6 +25,7 @@ export function Recommended() {
     return (
       <OnlineFeed
         feedKey="recommended:r18"
+        discovery
         load={(cursor) => call<OnlinePage>(CMD.onlineDiscovery, { mode: "r18", cursor })}
         onOpen={openViewer}
         emptyTitle="R18 发现没有内容"

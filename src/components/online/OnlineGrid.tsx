@@ -37,9 +37,10 @@ interface OnlineGridProps {
   items: OnlineIllust[];
   onOpen: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
+  resolveOriginal?: boolean;
 }
 
-export function OnlineGrid({ items, onOpen, onBookmark }: OnlineGridProps) {
+export function OnlineGrid({ items, onOpen, onBookmark, resolveOriginal }: OnlineGridProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
 
@@ -82,6 +83,7 @@ export function OnlineGrid({ items, onOpen, onBookmark }: OnlineGridProps) {
               key={item.illust_id}
               item={item}
               bookmarked={item.is_bookmarked}
+              resolveOriginal={resolveOriginal}
               onOpen={openCard}
               onBookmark={bookmarkCard}
             />

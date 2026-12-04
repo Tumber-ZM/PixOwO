@@ -115,8 +115,6 @@ pub async fn online_discovery(
         Some("safe") => "safe",
         _ => "all",
     };
-    // 翻页游标只接受 pixiv 网页自己的地址，避免变成任意 URL 转发器
-    let cursor = cursor.filter(|value| value.starts_with("https://www.pixiv.net/"));
     client.discovery(mode, cursor.as_deref()).await
 }
 

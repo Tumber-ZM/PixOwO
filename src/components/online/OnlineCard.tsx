@@ -1,12 +1,12 @@
 import { Bookmark, Download, Layers, RotateCw } from "lucide-react";
-import { memo, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
-import { isAppError } from "../../lib/ipc";
+import { CMD, call, isAppError } from "../../lib/ipc";
 import { muteTag, muteUser } from "../../lib/mute";
 import { openIllustPage } from "../../lib/pixivWeb";
-import type { OnlineIllust } from "../../types/ipc";
+import type { OnlineDetail, OnlineIllust } from "../../types/ipc";
 import { ContextMenu, type MenuItem } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
 import { TriButton } from "../ui";
@@ -17,26 +17,57 @@ interface OnlineCardProps {
   onOpen: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
   bookmarked: boolean;
+  resolveOriginal?: boolean;
 }
 
 /**
  * 在线作品卡片：延续本地瀑布流卡片的视觉（`.wall-tile`），
  * 图片按原始比例铺满，悬停浮出标题与快捷操作。
  */
-function OnlineCardView({ item, onOpen, onBookmark, bookmarked }: OnlineCardProps) {
+function OnlineCardView({ item, onOpen, onBookmark, bookmarked, resolveOriginal }: OnlineCardProps) {
   const { previewQuality } = useOnlineAuth();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [tagPicker, setTagPicker] = useState(false);
   const [mutedHere, setMutedHere] = useState<ReadonlySet<string>>(new Set());
   const [muteError, setMuteError] = useState<string | null>(null);
 
-  // 列表画质三档：medium 省流量、large 看得清、original 只在用户明确要求时用
-  const preferred =
-    previewQuality === "original"
-      ? item.url_original || item.url_large || item.url_medium
-      : previewQuality === "large"
-        ? item.url_large || item.url_medium
-        : item.url_medium || item.url_square;
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [resolvedOriginal, setResolvedOriginal] = useState<string | null>(null);
+  const needsOriginal = resolveOriginal && previewQuality === "original" && !item.url_original;
+
+  useEffect(() => {
+    const card = cardRef.current;
+    if (!card || !needsOriginal || resolvedOriginal !== null) return;
+
+    let cancelled = false;
+    // 发现列表的原图地址可从详情补齐，只在原图档的卡片进入视口时请求。
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: item.illust_id }).then(
+        (detail) => {
+          if (!cancelled) setResolvedOriginal(detail.original_urls[0] ?? "");
+        },
+        () => {
+          if (!cancelled) setResolvedOriginal("");
+        },
+      );
+    });
+    observer.observe(card);
+    return () => {
+      cancelled = true;
+      observer.disconnect();
+    };
+  }, [item.illust_id, needsOriginal, resolvedOriginal]);
+
+  const fallback = item.url_medium || item.url_square;
+  const large = item.url_large || fallback;
+  let preferred: string | null = previewQuality === "large" ? large : fallback;
+  if (previewQuality === "original") {
+    preferred = needsOriginal && resolvedOriginal === null
+      ? null
+      : item.url_original || resolvedOriginal || large;
+  }
   const { src, error: imageError, retry, handleImageError } = useOnlineImage(preferred);
   // 宽高比来自接口元数据；拿不到就不锁比例，让图片自然撑开一次
   const lockRatio = item.width > 0 && item.height > 0;
@@ -95,6 +126,7 @@ function OnlineCardView({ item, onOpen, onBookmark, bookmarked }: OnlineCardProp
   return (
     <>
       <div
+        ref={cardRef}
         className="wall-tile overflow-hidden"
         role="button"
         tabIndex={0}

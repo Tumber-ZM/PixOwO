@@ -13,7 +13,6 @@ const LOGIN_URL: &str = "https://app-api.pixiv.net/web/v1/login";
 const CALLBACK_DOMAIN: &str = "app-api.pixiv.net";
 const CALLBACK_PATH: &str = "/web/v1/users/auth/pixiv/callback";
 const LOGIN_WINDOW_LABEL: &str = "pixiv-login";
-const DISCOVERY_URL: &str = "https://www.pixiv.net/ajax/discovery/artworks";
 const WEB_SIGN_IN_URL: &str =
     "https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F";
 
@@ -251,7 +250,7 @@ async fn wait_for_web_session(
     user_id: i64,
     wait: Duration,
 ) -> Option<String> {
-    let url: Url = DISCOVERY_URL.parse().ok()?;
+    let url: Url = pixiv::DISCOVERY_URL.parse().ok()?;
     let deadline = Instant::now() + wait;
     loop {
         let view = window.clone();
