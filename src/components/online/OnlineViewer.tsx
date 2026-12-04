@@ -35,12 +35,17 @@ export function OnlineViewer() {
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const session = useUi((state) => state.onlineSession);
 
-  const [detail, setDetail] = useState<OnlineDetail | null>(null);
+  const [detailState, setDetailState] = useState<OnlineDetail | null>(null);
   const [page, setPage] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<"detail" | "comments">("detail");
+  /** 相关推荐展开时占满侧栏内容区；换作品保持展开，关闭查看器后回到紧凑条 */
+  const [relatedExpanded, setRelatedExpanded] = useState(false);
+
+  // 详情按作品 id 对齐：切作品后旧详情立即失效，迟到响应也进不了新作品的界面
+  const detail = detailState?.illust_id === item?.illust_id ? detailState : null;
 
   const isBookmarked = item ? (onlineBookmarks[item.illust_id] ?? bookmarked) : false;
 
@@ -87,12 +92,12 @@ export function OnlineViewer() {
     if (!item) return undefined;
     setPage(0);
     setBookmarked(item.is_bookmarked);
-    setDetail(null);
+    setDetailState(null);
     setError(null);
     let cancelled = false;
     call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: item.illust_id })
       .then((value) => {
-        if (!cancelled) setDetail(value);
+        if (!cancelled) setDetailState(value);
       })
       .catch((reason: unknown) => {
         if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
@@ -106,6 +111,11 @@ export function OnlineViewer() {
   useEffect(() => {
     setPanel("detail");
   }, [item?.illust_id]);
+
+  // 关闭查看器后再打开默认回到详情 + 紧凑相关条
+  useEffect(() => {
+    if (!item) setRelatedExpanded(false);
+  }, [item]);
 
   const { detailQuality } = useOnlineAuth();
   // 列表接口偶尔缺 user 字段（尤其是网页 discovery），详情里作者信息更完整
@@ -214,13 +224,17 @@ export function OnlineViewer() {
         {/* 评论面板：占用侧栏内容区，自带输入区；底部条仍留在下面 */}
         {panel === "comments" && (
           <OnlineComments
-            key={item.illust_id}
+            key={`comments-${item.illust_id}`}
             illustId={item.illust_id}
             onBack={() => setPanel("detail")}
           />
         )}
         <div
-          className={panel === "comments" ? "hidden" : "min-h-0 flex-1 overflow-y-auto p-6"}
+          className={
+            panel === "comments" || relatedExpanded
+              ? "hidden"
+              : "min-h-0 flex-1 overflow-y-auto p-6"
+          }
         >
           {/* 标题 + 关闭 */}
           <div className="flex items-start justify-between gap-3">
@@ -308,14 +322,17 @@ export function OnlineViewer() {
           {error && <p className="mt-2 text-micro text-danger">{error}</p>}
         </div>
 
-        {/* 相关推荐：固定在内容区下方、底部操作条上方，仅详情面板显示 */}
-        {panel === "detail" && (
-          <OnlineRelated
-            key={item.illust_id}
-            illustId={item.illust_id}
-            onOpen={openOnlineViewer}
-          />
-        )}
+        {/* 相关推荐：收起时贴在内容区下方，展开时占满内容区；评论面板打开时隐藏但保留数据 */}
+        <OnlineRelated
+          key={item.illust_id}
+          illustId={item.illust_id}
+          title={title}
+          expanded={relatedExpanded}
+          visible={panel === "detail"}
+          onToggle={() => setRelatedExpanded((value) => !value)}
+          onClose={close}
+          onOpen={openOnlineViewer}
+        />
 
         {/* 底部固定条：右下角三个图标按钮 */}
         <div

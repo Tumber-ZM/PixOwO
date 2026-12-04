@@ -216,8 +216,14 @@ interface UiState {
   taskRevisions: Record<number, number>;
   /** 上一次扫描的汇总，非空时弹出结果面板 */
   scanResult: ScanResult | null;
-  /** 作品增删 / 扫描 / 同步完成后递增，列表与侧栏统计据此重新取数 */
-  dataEpoch: number;
+  /**
+   * 整库被整体替换（导入备份、导入旧库、重关联图片）时递增。
+   * 已访问列表据此在下次进入时重取；扫描 / 同步 / 删除 / 下载等普通写操作
+   * 不递增，避免隐藏页面被后台写入带着重拉、丢滚动。
+   */
+  libraryEpoch: number;
+  /** 作者头像批量更新后递增：只让作者列表重取，不扩散到其它已访问页面 */
+  authorsEpoch: number;
   /** 只刷新侧栏统计（删除后作品数变化） */
   statsEpoch: number;
   setScanOpen: (open: boolean) => void;
@@ -225,7 +231,12 @@ interface UiState {
   removeTask: (id: number) => void;
   setScanResult: (result: ScanResult | null) => void;
   bumpStats: () => void;
+  /** 写操作完成：刷新侧栏统计；列表不再跟随后台写入自动重拉 */
   bumpData: () => void;
+  /** 整库替换（恢复备份等）：让已访问列表整体失效 */
+  bumpLibrary: () => void;
+  /** 作者头像更新：只让作者列表局部重取 */
+  bumpAuthors: () => void;
 
   q: string;
   sort: SortKey;
@@ -243,6 +254,16 @@ interface UiState {
   nestedView: boolean;
   setPageSearch: (key: PageSearchKey, value: string) => void;
   setNestedView: (nested: boolean) => void;
+
+  /**
+   * 根侧栏项被重复点击的次数。
+   * 只有侧栏点当前项才会递增：视图据此刷新首屏或从子列表回父页；
+   * 程序化导航（查看器跳标签/作者/收藏夹）走 `setView`，不会触发刷新。
+   */
+  viewActivate: Record<ViewKey, number>;
+  onlineViewActivate: Record<OnlineViewKey, number>;
+  activateView: (view: ViewKey) => void;
+  activateOnlineView: (view: OnlineViewKey) => void;
 
   setView: (view: ViewKey) => void;
   toggleLayout: () => void;
@@ -300,7 +321,8 @@ export const useUi = create<UiState>()(
       tasks: {},
       taskRevisions: {},
       scanResult: null,
-      dataEpoch: 0,
+      libraryEpoch: 0,
+      authorsEpoch: 0,
       statsEpoch: 0,
 
       q: "",
@@ -313,8 +335,45 @@ export const useUi = create<UiState>()(
       deletedOnly: false,
       pageSearch: { authors: "", tags: "", favorites: "", bookmarkSubs: "" },
       nestedView: false,
+      viewActivate: {
+        gallery: 0,
+        authors: 0,
+        tags: 0,
+        favorites: 0,
+        bookmarkSubs: 0,
+        local: 0,
+      },
+      onlineViewActivate: {
+        recommended: 0,
+        ranking: 0,
+        following: 0,
+        followingUsers: 0,
+        search: 0,
+        bookmarks: 0,
+        mine: 0,
+        downloads: 0,
+      },
 
-      setView: (view) => set({ view }),
+      // 切页只换视图；子列表状态由各页自己保存，顶栏先交还全局筛选
+      setView: (view) => set((state) => (state.view === view ? state : { view, nestedView: false })),
+      // 侧栏重复点击当前项：递增计数交给该页决定刷新还是回父页
+      activateView: (view) =>
+        set((state) =>
+          state.view === view
+            ? { viewActivate: { ...state.viewActivate, [view]: state.viewActivate[view] + 1 } }
+            : { view, nestedView: false },
+        ),
+      activateOnlineView: (onlineView) =>
+        set((state) =>
+          state.onlineView === onlineView
+            ? {
+                onlineViewActivate: {
+                  ...state.onlineViewActivate,
+                  [onlineView]: state.onlineViewActivate[onlineView] + 1,
+                },
+              }
+            : { onlineView },
+        ),
       setMode: (mode) => set({ mode }),
       setOnlineView: (onlineView) => set({ onlineView }),
       // 在线搜索：提交即落到搜索视图，侧栏高亮跟着走
@@ -405,10 +464,17 @@ export const useUi = create<UiState>()(
 
       // 查看器里点标签/收藏夹：先切视图，再把目标交给对应视图消费
       openTag: (name) =>
-        set({ view: "tags", pendingTag: name, pendingFavorite: null, pendingAuthor: null }),
+        set({
+          view: "tags",
+          nestedView: false,
+          pendingTag: name,
+          pendingFavorite: null,
+          pendingAuthor: null,
+        }),
       openFavorite: (id, name) =>
         set({
           view: "favorites",
+          nestedView: false,
           pendingFavorite: { id, name },
           pendingTag: null,
           pendingAuthor: null,
@@ -416,6 +482,7 @@ export const useUi = create<UiState>()(
       openAuthor: (id, name) =>
         set({
           view: "authors",
+          nestedView: false,
           pendingAuthor: { id, name },
           pendingTag: null,
           pendingFavorite: null,
@@ -437,12 +504,15 @@ export const useUi = create<UiState>()(
         }),
       setScanResult: (scanResult) => set({ scanResult }),
       bumpStats: () => set((state) => ({ statsEpoch: state.statsEpoch + 1 })),
-      // 列表和统计一起刷新：扫描/同步完成后当前视图立即重取
-      bumpData: () =>
+      // 普通写操作只刷新侧栏统计：已访问列表保持现状，只有显式刷新 / 页内局部 refreshKey 才重取
+      bumpData: () => set((state) => ({ statsEpoch: state.statsEpoch + 1 })),
+      // 整库替换：所有已访问列表下次进入时重取，避免继续展示旧库内容
+      bumpLibrary: () =>
         set((state) => ({
-          dataEpoch: state.dataEpoch + 1,
+          libraryEpoch: state.libraryEpoch + 1,
           statsEpoch: state.statsEpoch + 1,
         })),
+      bumpAuthors: () => set((state) => ({ authorsEpoch: state.authorsEpoch + 1 })),
 
       setQ: (q) => set({ q }),
       setPageSearch: (key, value) =>

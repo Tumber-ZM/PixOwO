@@ -3,8 +3,10 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { Tag as TagIcon } from "lucide-react";
 
 import { EmptyState } from "../components/common/EmptyState";
+import { useScrollToTop, useSubpageScroll } from "../components/layout/ViewStack";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
+import { planRepeat } from "../lib/viewNav";
 import { useUi } from "../stores/ui";
 import type { Page, TagRow } from "../types/ipc";
 
@@ -19,36 +21,50 @@ interface CurrentTag {
 
 /**
  * 标签墙。和画廊一致用无限滚动：每批 60 条，底部哨兵进入视口就取下一批并追加。
+ *
+ * 切页回来保持已加载的标签与分页；隐藏时（其它页面 / 另一模式）不发请求。
+ * 重复点「标签列表」：在标签作品里就回父页，否则清空重取第一页。
  */
 export function Tags() {
   const q = useUi((state) => state.pageSearch.tags);
   const setNestedView = useUi((state) => state.setNestedView);
+  const active = useUi((state) => state.mode === "local" && state.view === "tags");
+  const refreshSignal = useUi((state) => state.viewActivate.tags);
   // 搜索词存在 store 里：切回标签页时直接用上次的关键词取数，不必先闪一屏全量
   const [debouncedQ, setDebouncedQ] = useState(() => useUi.getState().pageSearch.tags);
   const [items, setItems] = useState<TagRow[]>([]);
-  const [page, setPage] = useState(1);
+  const [request, setRequest] = useState<{ key: string; page: number } | null>(null);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState<CurrentTag | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
-  // 防止同一批被重复请求（快速滚动时哨兵会连续触发）
+  const loadedKey = useRef<string | null>(null);
+  // 防止同一批被重复请求（哨兵重建时会立刻回调一次）
   const inFlight = useRef(false);
+  const lastRefresh = useRef(refreshSignal);
 
   // 查看器里点标签会写 pendingTag，这里消费一次后清空
   const pendingTag = useUi((state) => state.pendingTag);
   const consumePending = useUi((state) => state.consumePending);
-  // 删除作品后 dataEpoch 递增，列表跟着重新拉一次
-  const dataEpoch = useUi((state) => state.dataEpoch);
+  // 整库被替换（恢复备份等）后已访问标签页必须重取；普通写操作不再影响列表
+  const libraryEpoch = useUi((state) => state.libraryEpoch);
+  const rememberScroll = useSubpageScroll(current !== null);
+  const scrollToTop = useScrollToTop();
+
+  const listKey = `${debouncedQ}|${libraryEpoch}|${reloadKey}`;
+  const page = request?.key === listKey ? request.page : 1;
 
   // 打开某个标签的作品列表时，把顶栏交还给全局筛选（标签搜索框只在列表态显示）
   useLayoutEffect(() => {
+    if (!active) return undefined;
     setNestedView(current !== null);
     return () => setNestedView(false);
-  }, [current, setNestedView]);
+  }, [active, current, setNestedView]);
 
   useEffect(() => {
     if (!pendingTag) return;
@@ -61,30 +77,50 @@ export function Tags() {
     return () => clearTimeout(timer);
   }, [q]);
 
-  // 搜索词或数据版本变了：清空累积结果，退回第 1 批
+  // 重复点击当前侧栏项：子列表回父页（不重拉），根列表刷新第一页
   useEffect(() => {
+    if (refreshSignal === lastRefresh.current) return;
+    lastRefresh.current = refreshSignal;
+    if (planRepeat(current !== null) === "back-to-parent") {
+      setCurrent(null);
+      return;
+    }
+    scrollToTop();
+    // 刷新用当前搜索词：不等待 300ms 防抖，避免紧接着又因防抖再取一次
+    setDebouncedQ(q);
+    setReloadKey((key) => key + 1);
+  }, [current, q, refreshSignal, scrollToTop]);
+
+  // 搜索词 / 整库版本 / 手动刷新变化：清空累积结果，退回第 1 批（仅前台根列表）
+  useEffect(() => {
+    if (!active || current !== null || loadedKey.current === listKey) return;
+    loadedKey.current = listKey;
     setItems([]);
     setTotal(0);
     setTotalPages(1);
-    setPage(1);
-  }, [debouncedQ, dataEpoch]);
+    setRequest({ key: listKey, page: 1 });
+  }, [active, current, listKey]);
 
+  // 已发出的请求在页面隐藏时继续结算；只有查询真的变化才在 cleanup 里作废
   useEffect(() => {
-    let cancelled = false;
+    if (!request || request.key !== listKey) return;
+    const fetchPage = request.page;
 
-    if (page === 1) setLoading(true);
+    let cancelled = false;
+    inFlight.current = true;
+    if (fetchPage === 1) setLoading(true);
     else setLoadingMore(true);
 
     call<Page<TagRow>>(CMD.listTags, {
-      query: { q: debouncedQ.trim() || undefined, page, page_size: PAGE_SIZE },
+      query: { q: debouncedQ.trim() || undefined, page: fetchPage, page_size: PAGE_SIZE },
     })
       .then((result) => {
         if (cancelled) return;
         setItems((previous) => {
           // 数据变动后可能重复出现同一个标签，按 id 去重
-          const seen = new Set(page === 1 ? [] : previous.map((item) => item.id));
+          const seen = new Set(fetchPage === 1 ? [] : previous.map((item) => item.id));
           const fresh = result.items.filter((item) => !seen.has(item.id));
-          return page === 1 ? fresh : [...previous, ...fresh];
+          return fetchPage === 1 ? fresh : [...previous, ...fresh];
         });
         setTotal(result.total);
         setTotalPages(Math.max(1, result.total_pages));
@@ -93,46 +129,46 @@ export function Tags() {
       .catch((reason: unknown) => {
         if (cancelled) return;
         setError(isAppError(reason) ? reason.message : String(reason));
+        // 失败后不自动重试：换搜索词或重新点侧栏项才会再取
       })
       .finally(() => {
-        if (cancelled) return;
         inFlight.current = false;
+        if (cancelled) return;
         setLoading(false);
         setLoadingMore(false);
       });
 
     return () => {
       cancelled = true;
-      // 注意：不要在这里重置 inFlight。cleanup 发生在下一次请求发出之前，
-      // 提前放开会让哨兵在请求完成前再次通过检查、把 page 多推一格。
+      inFlight.current = false;
     };
-  }, [debouncedQ, page, dataEpoch]);
+  }, [request, listKey, debouncedQ]);
 
   // 底部哨兵：出现即加载下一批。提前 800px 预取，滚动时才不会卡顿。
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel) return;
+    if (!sentinel || !active || current !== null) return undefined;
 
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
-        if (inFlight.current) return;
-        if (loading || page >= totalPages) return;
-        inFlight.current = true;
-        setPage((current) => current + 1);
+        if (inFlight.current || loading || loadingMore || page >= totalPages) return;
+        setRequest({ key: listKey, page: page + 1 });
       },
       { rootMargin: "800px 0px" },
     );
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [loading, page, totalPages]);
+  }, [active, current, listKey, loading, loadingMore, page, totalPages]);
 
   if (current) {
     return (
       <ArtworkList
         extraQuery={{ tag: current.name }}
         heading={`# ${current.label}`}
+        active={active}
+        onChanged={() => setReloadKey((key) => key + 1)}
         onBack={() => setCurrent(null)}
       />
     );
@@ -155,9 +191,10 @@ export function Tags() {
                   key={row.id}
                   type="button"
                   className="tag-tile"
-                  onClick={() =>
-                    setCurrent({ name: row.name, label: row.translated_name ?? row.name })
-                  }
+                  onClick={() => {
+                    rememberScroll();
+                    setCurrent({ name: row.name, label: row.translated_name ?? row.name });
+                  }}
                   title={`# ${row.translated_name ?? row.name}（${row.count} 件）`}
                 >
                   {row.cover_path && (

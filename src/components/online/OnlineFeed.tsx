@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
+import {
+  createFeed,
+  feedReducer,
+  type FeedState,
+} from "../../lib/feedSession";
 import { isOnlineIllustMuted } from "../../lib/mute";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useUi } from "../../stores/ui";
 import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { EmptyState } from "../common/EmptyState";
+import { useScrollToTop } from "../layout/ViewStack";
 import { Button } from "../ui";
 import { OnlineGrid } from "./OnlineGrid";
 
@@ -18,13 +24,25 @@ interface OnlineFeedProps {
   emptyTitle: string;
   emptyHint?: string;
   discovery?: boolean;
+  /** 所在分区是否在前台（在线模式 + 当前页）：隐藏时不发请求 */
+  active?: boolean;
+  /** 侧栏重复点击当前项的计数：变化时重取首屏（保留筛选/搜索词） */
+  refreshSignal?: number;
+}
+
+function normalizeError(reason: unknown): AppError {
+  return isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) };
 }
 
 /**
  * 在线列表本体：所有在线分区共用。
  *
  * 游标分页（Pixiv 的 `next_url`），底部哨兵提前 800px 取下一页；
- * 同一个 `feedKey` 下累积，换条件时 generation 递增，在途的旧请求直接作废。
+ * 请求状态在 `lib/feedSession.ts` 的纯 reducer 里：同一时间只允许一个在途请求，
+ * 刷新/换账号后迟到的旧响应按请求 id 与账号代数丢弃。
+ *
+ * 列表在这里只挂载一次（上层 `ViewStack` 不卸载已访问页面），
+ * 所以切走再回来不会重新取数；重复点当前侧栏项才用 `refreshSignal` 刷新首屏。
  */
 export function OnlineFeed({
   feedKey,
@@ -33,115 +51,117 @@ export function OnlineFeed({
   emptyTitle,
   emptyHint,
   discovery = false,
+  active = true,
+  refreshSignal,
 }: OnlineFeedProps) {
-  const [items, setItems] = useState<OnlineIllust[]>([]);
-  const [hasMore, setHasMore] = useState(true);
-  const [loading, setLoading] = useState(true);
-  const [repeatedBatch, setRepeatedBatch] = useState(false);
-  const [error, setError] = useState<AppError | null>(null);
+  const session = useUi((state) => state.onlineSession);
+  const [feed, dispatch] = useReducer(
+    feedReducer,
+    undefined,
+    (): FeedState => createFeed(feedKey, useUi.getState().onlineSession),
+  );
   const [bookmarkError, setBookmarkError] = useState<string | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
 
-  const inFlight = useRef(false);
-  const nextRef = useRef<string | null>(null);
-  const seen = useRef(new Set<number>());
-  const generation = useRef(0);
-  const sentinelRef = useRef<HTMLDivElement>(null);
-  // 启动时网络/代理可能比应用晚就绪：首屏失败自动再试一次，避免必须手动刷新
-  const autoRetried = useRef(false);
-  // load 每次渲染都是新函数：放进 ref，避免 effect 反复触发
   const loadRef = useRef(load);
   loadRef.current = load;
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  const scrollToTop = useScrollToTop();
+  // 清缓存是异步的：回调里必须重新确认自己还在前台、查询也没换
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const feedKeyRef = useRef(feedKey);
+  feedKeyRef.current = feedKey;
 
-  const fetchPage = useCallback(async (cursor: string | undefined) => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    const startedAt = generation.current;
-    setLoading(true);
-    try {
-      const page = await loadRef.current(cursor);
-      if (startedAt !== generation.current) return;
-      const fresh = page.items.filter((item) => {
-        if (seen.current.has(item.illust_id)) return false;
-        seen.current.add(item.illust_id);
-        return true;
-      });
-      if (fresh.length > 0) setItems((previous) => [...previous, ...fresh]);
-      const nextPage = page.next !== null && page.next !== cursor && page.items.length > 0;
-      nextRef.current = page.next;
-      setHasMore(nextPage);
-      setRepeatedBatch(discovery && nextPage && fresh.length === 0);
-      setError(null);
-    } catch (reason: unknown) {
-      if (startedAt !== generation.current) return;
-      setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
-    } finally {
-      if (startedAt === generation.current) {
-        inFlight.current = false;
-        setLoading(false);
-      }
-    }
-  }, [discovery]);
-
-  // 条件变化：清空，从第一页重来。generation 递增让旧请求的结果作废。
-  useLayoutEffect(() => {
-    inFlight.current = false;
-    nextRef.current = null;
-    seen.current.clear();
-    setItems([]);
-    setHasMore(true);
-    setRepeatedBatch(false);
-    setError(null);
-    autoRetried.current = false;
-    void fetchPage(undefined);
-    return () => {
-      generation.current += 1;
-    };
-  }, [feedKey, fetchPage]);
-
-  const retryPage = useCallback(async () => {
-    if (inFlight.current) return;
-    const startedAt = generation.current;
-    const cursor = nextRef.current ?? undefined;
-    autoRetried.current = true;
-    setError(null);
-    if (cursor === undefined) {
-      // 启动时代理可能还没就绪，重试首屏前重新建客户端。
-      inFlight.current = true;
-      setLoading(true);
-      await call(CMD.onlineResetClient).catch(() => undefined);
-      if (startedAt !== generation.current) return;
-      inFlight.current = false;
-    }
-    await fetchPage(cursor);
-  }, [fetchPage]);
-
+  // 首次访问 / 换筛选 / 换账号 / 回到前台：只在需要时拉首屏，隐藏时不发请求
   useEffect(() => {
-    if (!error || nextRef.current !== null || autoRetried.current) return undefined;
-    const timer = window.setTimeout(() => void retryPage(), 3000);
-    return () => window.clearTimeout(timer);
-  }, [error, retryPage]);
+    dispatch({ type: "enter", key: feedKey, session, active });
+  }, [active, feedKey, session]);
 
-  // 底部哨兵：进入视口就取下一页
+  // 一旦离开过该分区，就作废「离开前点下、还在等清缓存」的刷新
+  const visit = useRef(0);
+  useEffect(() => {
+    if (!active) visit.current += 1;
+  }, [active]);
+
+  // 侧栏重复点击：清掉后端 API 缓存后重取首屏。缓存 TTL 是 2–5 分钟，
+  // 不清的话「手动刷新」会拿到同一份旧列表。
+  const lastSignal = useRef(refreshSignal ?? 0);
+  const refreshToken = useRef(0);
+  useEffect(() => {
+    if (refreshSignal === undefined || refreshSignal === lastSignal.current) return;
+    lastSignal.current = refreshSignal;
+    if (!active) return;
+    scrollToTop();
+    const token = ++refreshToken.current;
+    const visitAtClick = visit.current;
+    const targetKey = feedKey;
+    void call(CMD.onlineApiCacheClear)
+      .catch(() => undefined)
+      .then(() => {
+        // 清缓存期间可能又点了一次（交给更新的 token）、离开过分区、或换了查询：
+        // 旧 feed 上都不能再补发请求
+        if (token !== refreshToken.current || visit.current !== visitAtClick) return;
+        if (!activeRef.current || feedKeyRef.current !== targetKey) return;
+        dispatch({ type: "refresh", active: true });
+      });
+  }, [active, feedKey, refreshSignal, scrollToTop]);
+
+  // 有在途请求就发起 IPC；请求身份由 reducer 分配，effect 只负责「真的只发一次」
+  const started = useRef(0);
+  useEffect(() => {
+    const request = feed.pending;
+    if (!request || started.current === request.id) return;
+    started.current = request.id;
+    const requestSession = feed.session;
+    loadRef.current(request.cursor ?? undefined)
+      .then((page) =>
+        dispatch({
+          type: "result",
+          requestId: request.id,
+          session: requestSession,
+          page,
+          discovery,
+        }),
+      )
+      .catch((reason: unknown) =>
+        dispatch({
+          type: "failure",
+          requestId: request.id,
+          session: requestSession,
+          error: normalizeError(reason),
+        }),
+      );
+  }, [discovery, feed.pending, feed.session]);
+
+  // 显式重试：首屏失败时先重建客户端（启动时网络/代理可能还没就绪），
+  // 再按游标重取；不做定时自动重试，避免首屏失败后反复打接口。
+  const retryPage = useCallback(async () => {
+    if (!active || feed.pending) return;
+    if (feed.items.length === 0) {
+      await call(CMD.onlineResetClient).catch(() => undefined);
+    }
+    dispatch({ type: "retry", active: true });
+  }, [active, feed.items.length, feed.pending]);
+
+  // 底部哨兵：进入视口就取下一页（隐藏页面没有交集，不会偷偷发请求）
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || error || repeatedBatch) return undefined;
+    if (!sentinel || feed.error || feed.repeatedBatch) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
-        if (inFlight.current || !hasMore || loading) return;
-        void fetchPage(nextRef.current ?? undefined);
+        dispatch({ type: "loadMore", active });
       },
       { rootMargin: "800px 0px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [error, fetchPage, hasMore, loading, repeatedBatch]);
+  }, [active, feed.error, feed.next, feed.pending, feed.repeatedBatch]);
 
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
 
-  const session = useUi((state) => state.onlineSession);
   const toggleBookmark = async (item: OnlineIllust) => {
     if (busy.has(item.illust_id) || session !== useUi.getState().onlineSession) return;
     const nextBookmarked = !item.is_bookmarked;
@@ -152,13 +172,11 @@ export function OnlineFeed({
         bookmarked: nextBookmarked,
       });
       if (session !== useUi.getState().onlineSession) return;
-      setItems((previous) =>
-        previous.map((row) =>
-          row.illust_id === item.illust_id
-            ? { ...row, is_bookmarked: nextBookmarked }
-            : row,
-        ),
-      );
+      dispatch({
+        type: "bookmark",
+        illustId: item.illust_id,
+        bookmarked: nextBookmarked,
+      });
       setOnlineBookmark(item.illust_id, nextBookmarked);
       // 收藏成功且开关打开时，顺带入库一份（下载内部自己去重）
       if (nextBookmarked && useUi.getState().autoDownloadOnBookmark) {
@@ -166,7 +184,7 @@ export function OnlineFeed({
       }
       setBookmarkError(null);
     } catch (reason: unknown) {
-      setBookmarkError(isAppError(reason) ? reason.message : String(reason));
+      setBookmarkError(normalizeError(reason).message);
     } finally {
       setBusy((previous) => {
         const next = new Set(previous);
@@ -183,13 +201,13 @@ export function OnlineFeed({
   // 收藏状态来自 store 覆盖层：在查看器里收藏后，卡片也能立刻跟着变。
   const visible = useMemo(
     () =>
-      items
+      feed.items
         .filter((item) => !isOnlineIllustMuted(item, muteTags, muteUsers))
         .map((item) => {
           const bookmarked = onlineBookmarks[item.illust_id];
           return bookmarked === undefined ? item : { ...item, is_bookmarked: bookmarked };
         }),
-    [items, muteTags, muteUsers, onlineBookmarks],
+    [feed.items, muteTags, muteUsers, onlineBookmarks],
   );
 
   // 把当前列表交给 store：查看器靠它做「上一个 / 下一个作品」。
@@ -209,11 +227,16 @@ export function OnlineFeed({
     [feedKey, onOpen, setOnlineSourceKey],
   );
 
+  const loading = feed.loadingFirst || feed.loadingMore;
+  // 首屏请求由 effect 发起：在它真正开始前（loaded=false）也按加载中显示，
+  // 避免刚切到该分区时闪一下空状态。
+  const firstLoading = feed.loadingFirst || (!feed.loaded && !feed.error);
+
   return (
     <div className="flex flex-col gap-4 px-6 py-4">
       {bookmarkError && <p className="text-micro text-danger">{bookmarkError}</p>}
 
-      {visible.length === 0 && loading && (
+      {visible.length === 0 && firstLoading && (
         <div className="grid-wall">
           {Array.from({ length: 12 }).map((_, index) => (
             <div key={index} className="aspect-square rounded-thumb bg-surface-2 opacity-60" />
@@ -221,13 +244,13 @@ export function OnlineFeed({
         </div>
       )}
 
-      {items.length === 0 && !loading && error && (
-        <EmptyState title="加载失败" hint={error.message}>
+      {feed.items.length === 0 && !firstLoading && feed.error && (
+        <EmptyState title="加载失败" hint={feed.error.message}>
           <Button onClick={() => void retryPage()}>重试</Button>
         </EmptyState>
       )}
 
-      {visible.length === 0 && !loading && !error && (
+      {visible.length === 0 && !firstLoading && !feed.error && (
         <EmptyState title={emptyTitle} hint={emptyHint} />
       )}
 
@@ -241,17 +264,21 @@ export function OnlineFeed({
       )}
 
       <div ref={sentinelRef} className="flex min-h-10 flex-wrap items-center justify-center gap-2">
-        {loading && items.length > 0 && <Loader2 size={16} className="animate-spin text-text-3" />}
-        {!loading && error && items.length > 0 && (
+        {loading && feed.items.length > 0 && (
+          <Loader2 size={16} className="animate-spin text-text-3" />
+        )}
+        {!loading && feed.error && feed.items.length > 0 && (
           <>
-            <span role="status" className="text-micro text-danger">加载更多失败：{error.message}</span>
+            <span role="status" className="text-micro text-danger">
+              加载更多失败：{feed.error.message}
+            </span>
             <Button onClick={() => void retryPage()}>重试</Button>
           </>
         )}
-        {!loading && !error && repeatedBatch && (
+        {!loading && !feed.error && feed.repeatedBatch && (
           <Button onClick={() => void retryPage()}>再加载一批</Button>
         )}
-        {!loading && !error && !hasMore && items.length > 0 && (
+        {!loading && !feed.error && !feed.hasMore && feed.items.length > 0 && (
           <span className="text-micro text-text-3">没有更多了</span>
         )}
       </div>

@@ -18,12 +18,15 @@ import { OnlineEmpty } from "./OnlineEmpty";
 export function Mine() {
   const { hasToken } = useOnlineAuth();
   const author = useUi((state) => state.onlineAuthor);
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "mine");
+  const refreshSignal = useUi((state) => state.onlineViewActivate.mine);
   const [self, setSelf] = useState<OnlineSelf | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (author || !hasToken) return undefined;
+    // 只看自己主页时才需要认账号；切到这个分区才请求，避免隐藏页面偷偷发请求
+    if (author || !hasToken || !active || self !== null) return undefined;
     let cancelled = false;
     setError(null);
     call<OnlineSelf>(CMD.onlineSelf)
@@ -36,7 +39,7 @@ export function Mine() {
     return () => {
       cancelled = true;
     };
-  }, [author, hasToken, attempt]);
+  }, [active, author, hasToken, attempt, self]);
 
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.mine} icon={UserRound} />;
 
@@ -57,5 +60,11 @@ export function Mine() {
     );
   }
 
-  return <OnlineAuthorView userId={userId} />;
+  return (
+    <OnlineAuthorView
+      userId={userId}
+      active={active}
+      refreshSignal={refreshSignal}
+    />
+  );
 }

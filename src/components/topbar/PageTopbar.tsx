@@ -18,11 +18,11 @@ export function isPageSearchView(view: ViewKey): view is PageSearchKey {
   return view === "authors" || view === "tags" || view === "favorites" || view === "bookmarkSubs";
 }
 
-/** 作者页顶栏右侧的「更新作者头像」：拉取结果靠 dataEpoch 让作者列表自动重取。 */
+/** 作者页顶栏右侧的「更新作者头像」：拉取结果靠 authorsEpoch 让作者列表局部重取。 */
 function RefreshAvatarsButton() {
   const [refreshing, setRefreshing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const bumpData = useUi((state) => state.bumpData);
+  const bumpAuthors = useUi((state) => state.bumpAuthors);
 
   const refresh = async () => {
     if (refreshing) return;
@@ -30,7 +30,7 @@ function RefreshAvatarsButton() {
     setNotice(null);
     try {
       const updated = await taskIpc.refreshAvatars();
-      bumpData();
+      bumpAuthors();
       setNotice(`已更新 ${updated} 个头像`);
       setTimeout(() => setNotice(null), 4000);
     } catch (reason: unknown) {

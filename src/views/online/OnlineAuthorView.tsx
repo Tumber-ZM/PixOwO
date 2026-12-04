@@ -10,7 +10,15 @@ import { useUi } from "../../stores/ui";
 import type { OnlinePage, OnlineUser } from "../../types/ipc";
 
 /** 在线作者页：头像 + 作品数 + 关注 + 作品瀑布流 */
-export function OnlineAuthorView({ userId }: { userId: number }) {
+export function OnlineAuthorView({
+  userId,
+  active = true,
+  refreshSignal,
+}: {
+  userId: number;
+  active?: boolean;
+  refreshSignal?: number;
+}) {
   const [user, setUser] = useState<OnlineUser | null>(null);
   const [userError, setUserError] = useState<string | null>(null);
   const [followed, setFollowed] = useState(false);
@@ -100,6 +108,8 @@ export function OnlineAuthorView({ userId }: { userId: number }) {
 
       <OnlineFeed
         feedKey={`author:${userId}`}
+        active={active}
+        refreshSignal={refreshSignal}
         load={(cursor) => call<OnlinePage>(CMD.onlineUserIllusts, { userId, cursor })}
         onOpen={openViewer}
         emptyTitle="这位作者还没有公开作品"

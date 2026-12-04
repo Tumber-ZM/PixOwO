@@ -1,0 +1,15 @@
+/* 查看器相关推荐的大卡：沿用列表卡片的描边式焦点与悬停反馈 */
+.viewer-related-card {
+  border-radius: var(--radius-card);
+  outline: 1px solid transparent;
+  outline-offset: 2px;
+  transition: outline-color var(--dur-hover) var(--ease);
+}
+
+.viewer-related-card:hover {
+  outline-color: var(--color-line-hover);
+}
+
+.viewer-related-card:focus-visible {
+  outline-color: var(--color-focus);
+}

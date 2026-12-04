@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { useUi, type Theme } from "../../stores/ui";
+import { planOnlineSidebar } from "../../lib/viewNav";
 import { IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 import { ONLINE_NAV } from "./nav";
@@ -30,7 +31,9 @@ export function OnlineSidebar() {
   const collapsed = useUi((state) => state.sidebarCollapsed);
   const view = useUi((state) => state.onlineView);
   const setOnlineView = useUi((state) => state.setOnlineView);
+  const activateOnlineView = useUi((state) => state.activateOnlineView);
   const clearOnlineAuthor = useUi((state) => state.clearOnlineAuthor);
+  const onlineAuthor = useUi((state) => state.onlineAuthor);
   const setMode = useUi((state) => state.setMode);
   const toggleSidebar = useUi((state) => state.toggleSidebar);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
@@ -75,9 +78,19 @@ export function OnlineSidebar() {
             data-active={view === key}
             style={itemStyle}
             onClick={() => {
-              // 点「我的主页」= 回自己：清掉正在浏览的其他作者
-              if (key === "mine") clearOnlineAuthor();
-              setOnlineView(key);
+              // 正在看别的作者时点「我的主页」= 普通地回自己，不是刷新别人的列表
+              const intent = planOnlineSidebar(view, key, onlineAuthor !== null);
+              if (intent === "back-to-self") {
+                clearOnlineAuthor();
+                return;
+              }
+              if (intent === "navigate") {
+                if (key === "mine") clearOnlineAuthor();
+                setOnlineView(key);
+                return;
+              }
+              // 重复点击当前项：刷新当前查询（保留筛选与搜索词）
+              activateOnlineView(key);
             }}
             title={label}
           >

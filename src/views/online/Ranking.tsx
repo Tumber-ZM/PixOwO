@@ -16,12 +16,16 @@ export function Ranking() {
   const { hasToken } = useOnlineAuth();
   const openViewer = useUi((state) => state.openOnlineViewer);
   const mode = useUi((state) => state.onlineRankMode);
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "ranking");
+  const refreshSignal = useUi((state) => state.onlineViewActivate.ranking);
 
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.ranking} icon={TrendingUp} />;
 
   return (
     <OnlineFeed
       feedKey={`ranking:${mode}`}
+      active={active}
+      refreshSignal={refreshSignal}
       load={(cursor) => call<OnlinePage>(CMD.onlineRanking, { mode, cursor })}
       onOpen={openViewer}
       emptyTitle="榜单是空的"

@@ -1,13 +1,15 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Heart, Plus, Search } from "lucide-react";
 
 import { ContextMenu } from "../components/common/ContextMenu";
 import { EmptyState } from "../components/common/EmptyState";
 import { Dialog } from "../components/dialog/Dialog";
+import { useScrollToTop, useSubpageScroll } from "../components/layout/ViewStack";
 import { Button } from "../components/ui";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
+import { planRepeat } from "../lib/viewNav";
 import { useUi } from "../stores/ui";
 import type { ArtworkCard, BatchResult, FavoriteRow, Page } from "../types/ipc";
 
@@ -44,12 +46,21 @@ function Cover({ paths }: { paths: string[] }) {
 export function Favorites() {
   const q = useUi((state) => state.pageSearch.favorites);
   const setNestedView = useUi((state) => state.setNestedView);
+  const active = useUi((state) => state.mode === "local" && state.view === "favorites");
+  const refreshSignal = useUi((state) => state.viewActivate.favorites);
+  // 整库被替换（恢复备份等）后已访问收藏夹必须重取；普通写操作不再影响列表
+  const libraryEpoch = useUi((state) => state.libraryEpoch);
   const [rows, setRows] = useState<FavoriteRow[]>([]);
   const [covers, setCovers] = useState<Record<number, string[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState<CurrentFavorite | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [requestKey, setRequestKey] = useState<string | null>(null);
+  const loadedKey = useRef<string | null>(null);
+  const lastRefresh = useRef(refreshSignal);
+  const rememberScroll = useSubpageScroll(current !== null);
+  const scrollToTop = useScrollToTop();
 
   // 查看器里点收藏夹会写 pendingFavorite，这里消费一次后清空
   const pendingFavorite = useUi((state) => state.pendingFavorite);
@@ -63,9 +74,10 @@ export function Favorites() {
 
   // 打开某个本地收藏时，把顶栏交还给全局筛选（收藏搜索框只在列表态显示）
   useLayoutEffect(() => {
+    if (!active) return undefined;
     setNestedView(current !== null);
     return () => setNestedView(false);
-  }, [current, setNestedView]);
+  }, [active, current, setNestedView]);
 
   const keyword = q.trim().toLowerCase();
   const visibleRows = keyword
@@ -78,7 +90,30 @@ export function Favorites() {
   const [menu, setMenu] = useState<{ x: number; y: number; row: FavoriteRow } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // 重复点击当前侧栏项：在收藏夹里就回父页，否则刷新收藏夹列表
   useEffect(() => {
+    if (refreshSignal === lastRefresh.current) return;
+    lastRefresh.current = refreshSignal;
+    if (planRepeat(current !== null) === "back-to-parent") {
+      setCurrent(null);
+      return;
+    }
+    scrollToTop();
+    setRefreshKey((key) => key + 1);
+  }, [current, refreshSignal, scrollToTop]);
+
+  const listKey = `${refreshKey}|${libraryEpoch}`;
+
+  // 回到前台且查询变了才排加载；离开页面前的请求继续结算，回来不重发
+  useEffect(() => {
+    if (!active || current !== null || loadedKey.current === listKey) return;
+    loadedKey.current = listKey;
+    setRequestKey(listKey);
+  }, [active, current, listKey]);
+
+  // 请求对应的查询仍是当前查询时执行；查询变化会先 cleanup 作废旧请求
+  useEffect(() => {
+    if (!requestKey || requestKey !== listKey) return undefined;
     let cancelled = false;
     setLoading(true);
 
@@ -94,8 +129,8 @@ export function Favorites() {
             query: { favorite_id: favorite.id, page_size: 4 },
           }).catch(() => null);
           if (cancelled || !page) continue;
-          setCovers((current) => ({
-            ...current,
+          setCovers((previous) => ({
+            ...previous,
             [favorite.id]: page.items
               .map((item) => item.cover_path)
               .filter((path): path is string => Boolean(path)),
@@ -103,7 +138,9 @@ export function Favorites() {
         }
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
+        if (cancelled) return;
+        setError(isAppError(reason) ? reason.message : String(reason));
+        // 失败后不自动重试：重新点侧栏项或做一次收藏夹操作才会再取
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -112,7 +149,7 @@ export function Favorites() {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey]);
+  }, [requestKey, listKey]);
 
   const create = async () => {
     setBusy(true);
@@ -147,10 +184,9 @@ export function Favorites() {
       <ArtworkList
         extraQuery={{ favorite_id: current.id }}
         heading={current.name}
-        onBack={() => {
-          setCurrent(null);
-          setRefreshKey((key) => key + 1);
-        }}
+        active={active}
+        onChanged={() => setRefreshKey((key) => key + 1)}
+        onBack={() => setCurrent(null)}
       />
     );
   }
@@ -187,7 +223,10 @@ export function Favorites() {
                 setMenu({ x: event.clientX, y: event.clientY, row });
               }}
             >
-              <button type="button" className="block w-full" onClick={() => setCurrent({ id: row.id, name: row.name })}>
+              <button type="button" className="block w-full" onClick={() => {
+                rememberScroll();
+                setCurrent({ id: row.id, name: row.name });
+              }}>
                 <Cover paths={covers[row.id] ?? []} />
                 <div className="flex items-baseline gap-2 px-3 py-2.5 text-left">
                   <span className="truncate-1 text-body text-text">{row.name}</span>
@@ -207,7 +246,10 @@ export function Favorites() {
           y={menu.y}
           onClose={() => setMenu(null)}
           items={[
-            { label: "打开", onSelect: () => setCurrent({ id: menu.row.id, name: menu.row.name }) },
+            { label: "打开", onSelect: () => {
+              rememberScroll();
+              setCurrent({ id: menu.row.id, name: menu.row.name });
+            } },
             { label: "删除", danger: true, onSelect: () => setDeleteTarget(menu.row) },
           ]}
         />

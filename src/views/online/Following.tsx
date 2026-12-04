@@ -16,12 +16,16 @@ export function Following() {
   const { hasToken } = useOnlineAuth();
   const openViewer = useUi((state) => state.openOnlineViewer);
   const restrict = useUi((state) => state.onlineFollowRestrict);
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "following");
+  const refreshSignal = useUi((state) => state.onlineViewActivate.following);
 
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.following} icon={Activity} />;
 
   return (
     <OnlineFeed
       feedKey={`following:${restrict}`}
+      active={active}
+      refreshSignal={refreshSignal}
       load={(cursor) => call<OnlinePage>(CMD.onlineFollowing, { cursor, restrict })}
       onOpen={openViewer}
       emptyTitle="关注的人还没有新作"

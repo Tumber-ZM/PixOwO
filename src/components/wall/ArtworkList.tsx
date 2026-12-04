@@ -8,6 +8,7 @@ import type { AppError, ArtworkCard, BatchResult, ListQuery, Page } from "../../
 import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
 import { EmptyState } from "../common/EmptyState";
+import { useScrollToTop } from "../layout/ViewStack";
 import { Dialog } from "../dialog/Dialog";
 import { hasKeyboardLayer, isEditingText } from "../dialog/useKeyboardLayer";
 import { Button, Checkbox } from "../ui";
@@ -27,6 +28,10 @@ interface ArtworkListProps {
   onBack?: () => void;
   /** 列表变化后通知外层（例如删空了要回列表） */
   onChanged?: () => void;
+  /** 所在页面是否在前台：隐藏时暂停加载，回到前台只补一次 */
+  active?: boolean;
+  /** 侧栏重复点击当前项的计数：变化时重取当前查询首屏（保留筛选与随机种子） */
+  refreshSignal?: number;
 }
 
 /**
@@ -34,8 +39,19 @@ interface ArtworkListProps {
  *
  * 无限滚动：每批 60 条，底部哨兵进入视口就取下一批并追加。
  * 筛选条件变化会清空累积结果、退回第 1 批——否则新旧条件的结果会混在一起。
+ *
+ * 列表只在首次访问时挂载（`ViewStack` 不卸载已访问页面），切页回来保持
+ * 已加载数据与分页；只有重复点当前侧栏项（`refreshSignal`）才重取首屏。
+ * 隐藏时（别的页面/另一个模式）不发请求，避免后台整页重拉。
  */
-export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkListProps) {
+export function ArtworkList({
+  extraQuery,
+  heading,
+  onBack,
+  onChanged,
+  active = true,
+  refreshSignal,
+}: ArtworkListProps) {
   const q = useUi((state) => state.q);
   const sort = useUi((state) => state.sort);
   const order = useUi((state) => state.order);
@@ -50,11 +66,13 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   const cycleTheme = useUi((state) => state.cycleTheme);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
-  const dataEpoch = useUi((state) => state.dataEpoch);
+  const libraryEpoch = useUi((state) => state.libraryEpoch);
 
   const [debouncedQ, setDebouncedQ] = useState(q);
   const [items, setItems] = useState<ArtworkCard[]>([]);
-  const [request, setRequest] = useState({ key: "", page: 1, retry: 0 });
+  const [request, setRequest] = useState<{ key: string; page: number; retry: number } | null>(
+    null,
+  );
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -77,6 +95,11 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
   const sentinelRef = useRef<HTMLDivElement>(null);
   // 防止同一批被重复请求（快速滚动时哨兵会连续触发）
   const inFlight = useRef(false);
+  // 已发起过首屏的查询键：回到同一页不重拉；隐藏期间的改动等回到前台再补
+  const loadedKey = useRef<string | null>(null);
+  // 侧栏重复点击的刷新信号
+  const lastRefresh = useRef(refreshSignal ?? 0);
+  const scrollToTop = useScrollToTop();
 
   const queryKey = JSON.stringify({
     page_size: PAGE_SIZE,
@@ -90,40 +113,49 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
     seed: sort === "random" ? randomSeed : undefined,
     ...extraQuery,
   } satisfies ListQuery);
-  const listKey = JSON.stringify([queryKey, refreshKey, dataEpoch]);
-  const page = request.key === listKey ? request.page : 1;
-  const retry = request.key === listKey ? request.retry : 0;
+  const listKey = JSON.stringify([queryKey, refreshKey, libraryEpoch]);
+  const page = request?.key === listKey ? request.page : 1;
+  const retry = request?.key === listKey ? request.retry : 0;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQ(q), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [q]);
 
+  // 查询或整库版本变化 / 回到前台：同一查询只清空重取一次；隐藏时不发请求
   useEffect(() => {
+    if (!active || loadedKey.current === listKey) return;
+    loadedKey.current = listKey;
     setRequest({ key: listKey, page: 1, retry: 0 });
     setItems([]);
     setTotal(0);
     setTotalPages(1);
-  }, [listKey]);
+  }, [active, listKey]);
 
+  // 只在请求对应的查询仍是当前查询时发请求。
+  // 注意不要依赖 active：切页离开时已经发出的请求继续结算，切回来也不会重发；
+  // 查询真的变化（listKey 改变）时 cleanup 会把它作废。
   useEffect(() => {
+    if (!request || request.key !== listKey) return;
+    const fetchPage = request.page;
+
     let cancelled = false;
-    const query: ListQuery = { ...JSON.parse(queryKey), page };
+    const query: ListQuery = { ...JSON.parse(queryKey), page: fetchPage };
     const command = query.q ? CMD.searchArtworks : CMD.listArtworks;
 
     inFlight.current = true;
     setError(null);
-    setLoading(page === 1);
-    setLoadingMore(page > 1);
+    setLoading(fetchPage === 1);
+    setLoadingMore(fetchPage > 1);
 
     call<Page<ArtworkCard>>(command, { query })
       .then((result) => {
         if (cancelled) return;
         setItems((previous) => {
           // 删除后重取时可能出现重复 id，按 id 去重
-          const seen = new Set(page === 1 ? [] : previous.map((item) => item.id));
+          const seen = new Set(fetchPage === 1 ? [] : previous.map((item) => item.id));
           const fresh = result.items.filter((item) => !seen.has(item.id));
-          return page === 1 ? fresh : [...previous, ...fresh];
+          return fetchPage === 1 ? fresh : [...previous, ...fresh];
         });
         setTotal(result.total);
         setTotalPages(result.total_pages);
@@ -132,6 +164,7 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
       .catch((reason: unknown) => {
         if (cancelled) return;
         setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
+        // 失败后不自动重试：等用户点「重试」或重新点侧栏项
       })
       .finally(() => {
         if (cancelled) return;
@@ -144,7 +177,16 @@ export function ArtworkList({ extraQuery, heading, onBack, onChanged }: ArtworkL
       cancelled = true;
       inFlight.current = false;
     };
-  }, [listKey, queryKey, page, retry]);
+  }, [request, listKey, queryKey]);
+
+  // 侧栏重复点击当前项：回到第一页重取（筛选、排序、随机种子都不动）
+  useEffect(() => {
+    if (refreshSignal === undefined || refreshSignal === lastRefresh.current) return;
+    lastRefresh.current = refreshSignal;
+    if (!active) return;
+    scrollToTop();
+    setRefreshKey((key) => key + 1);
+  }, [active, refreshSignal, scrollToTop]);
 
   const loadMore = useCallback(() => {
     if (inFlight.current || loading || error || page >= totalPages) return;

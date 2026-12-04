@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -189,6 +189,8 @@ pub struct PixivClient {
     cooldown: Mutex<Option<Instant>>,
     /// 在线接口的短期缓存：同一列表反复切回来不必重新请求
     api_cache: Mutex<std::collections::HashMap<String, CachedBody>>,
+    /// 缓存代数：清缓存后，清缓存之前发出的在途响应不能回填，否则手动刷新仍会读到旧数据
+    cache_epoch: AtomicU64,
     /// 连续被限流的次数：0–4，用于自动放慢请求
     rate_penalty: Mutex<u32>,
 }
@@ -225,6 +227,7 @@ impl PixivClient {
             online_interval: Duration::from_millis(settings.online_api_delay_ms as u64),
             cooldown: Mutex::new(None),
             api_cache: Mutex::new(std::collections::HashMap::new()),
+            cache_epoch: AtomicU64::new(0),
             rate_penalty: Mutex::new(0),
         })
     }
@@ -1848,11 +1851,12 @@ impl PixivClient {
     /// 免得一条限流响应把整个在线界面卡死。
     /// 在线浏览用的 GET：间隔更长，命中风控冷却时直接失败；带短期缓存。
     async fn api_get_online(&self, url: &str) -> AppResult<Value> {
+        let epoch = self.cache_epoch.load(Ordering::SeqCst);
         if let Some(hit) = self.cache_get(url) {
             return Ok(hit);
         }
         let value = self.api_get_with(url, self.online_interval).await?;
-        self.cache_put(url, &value);
+        self.cache_put(url, &value, epoch);
         Ok(value)
     }
 
@@ -1868,10 +1872,13 @@ impl PixivClient {
         None
     }
 
-    fn cache_put(&self, url: &str, body: &Value) {
+    fn cache_put(&self, url: &str, body: &Value, epoch: u64) {
         let Ok(mut guard) = self.api_cache.lock() else {
             return;
         };
+        if self.cache_epoch.load(Ordering::SeqCst) != epoch {
+            return;
+        }
         let now = Instant::now();
         guard.retain(|_, entry| entry.until > now);
         if guard.len() >= API_CACHE_LIMIT {
@@ -1884,6 +1891,18 @@ impl PixivClient {
                 until: now + cache_ttl(url),
             },
         );
+    }
+
+    /// 清空在线接口的短期缓存。
+    ///
+    /// 用户手动刷新时调用：`cache_ttl` 内（列表 2–5 分钟）的旧响应不能
+    /// 顶替主动刷新，否则界面上看不出任何变化。只清缓存，不影响 token。
+    /// 清表和拒绝旧响应回填使用同一把锁。
+    pub fn clear_api_cache(&self) {
+        if let Ok(mut guard) = self.api_cache.lock() {
+            self.cache_epoch.fetch_add(1, Ordering::SeqCst);
+            guard.clear();
+        }
     }
 
     async fn api_get_with(&self, url: &str, interval: Duration) -> AppResult<Value> {

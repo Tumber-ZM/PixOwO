@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Users } from "lucide-react";
 
 import { EmptyState } from "../components/common/EmptyState";
+import { useScrollToTop, useSubpageScroll } from "../components/layout/ViewStack";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
+import { planRepeat } from "../lib/viewNav";
 import { useUi } from "../stores/ui";
 import type { AuthorRow } from "../types/ipc";
 
@@ -87,44 +89,85 @@ function AuthorCard({ row, onOpen }: { row: AuthorRow; onOpen: () => void }) {
 export function Authors() {
   const q = useUi((state) => state.pageSearch.authors);
   const setNestedView = useUi((state) => state.setNestedView);
+  const active = useUi((state) => state.mode === "local" && state.view === "authors");
+  // 重复点「作者列表」：在作者作品里就回父页，否则刷新作者列表
+  const refreshSignal = useUi((state) => state.viewActivate.authors);
   const [rows, setRows] = useState<AuthorRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState<AuthorRow | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [requestKey, setRequestKey] = useState<string | null>(null);
   const pendingAuthor = useUi((state) => state.pendingAuthor);
   const consumePending = useUi((state) => state.consumePending);
-  // 删除作品后 dataEpoch 递增，列表跟着重新拉一次
-  const dataEpoch = useUi((state) => state.dataEpoch);
+  // 整库被替换（恢复备份等）后已访问作者页必须重取；普通写操作不再影响列表
+  const libraryEpoch = useUi((state) => state.libraryEpoch);
+  // 页内「更新作者头像」需要立即看到新头像
+  const authorsEpoch = useUi((state) => state.authorsEpoch);
+  const rememberScroll = useSubpageScroll(current !== null);
+  const scrollToTop = useScrollToTop();
 
+  const listKey = `${q.trim()}|${libraryEpoch}|${authorsEpoch}|${reloadKey}`;
+  const loadedKey = useRef<string | null>(null);
+  const lastRefresh = useRef(refreshSignal);
+
+  // 重复点击当前侧栏项：子列表回父页（父页数据还在，不重拉），根列表刷新首屏
   useEffect(() => {
+    if (refreshSignal === lastRefresh.current) return;
+    lastRefresh.current = refreshSignal;
+    if (planRepeat(current !== null) === "back-to-parent") {
+      setCurrent(null);
+      return;
+    }
+    scrollToTop();
+    setReloadKey((key) => key + 1);
+  }, [current, refreshSignal, scrollToTop]);
+
+  // 只在回到前台且查询变了时排一次防抖加载；离开页面前的请求继续结算，回来不重发
+  useEffect(() => {
+    if (!active || current !== null || loadedKey.current === listKey) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
-      setLoading(true);
-      call<AuthorRow[]>(CMD.listAuthors, { q: q.trim() || undefined })
-        .then((data) => {
-          if (cancelled) return;
-          setRows(data);
-          setError(null);
-        })
-        .catch((reason: unknown) => {
-          if (cancelled) return;
-          setError(isAppError(reason) ? reason.message : String(reason));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
+      if (cancelled) return;
+      loadedKey.current = listKey;
+      setRequestKey(listKey);
     }, SEARCH_DEBOUNCE_MS);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [q, dataEpoch]);
+  }, [active, current, listKey]);
+
+  // 请求对应的查询仍是当前查询时执行；查询变化会在 cleanup 里作废旧请求
+  useEffect(() => {
+    if (!requestKey || requestKey !== listKey) return undefined;
+    let cancelled = false;
+    setLoading(true);
+    call<AuthorRow[]>(CMD.listAuthors, { q: q.trim() || undefined })
+      .then((data) => {
+        if (cancelled) return;
+        setRows(data);
+        setError(null);
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return;
+        setError(isAppError(reason) ? reason.message : String(reason));
+        // 失败后不自动重试：换搜索词或重新点侧栏项才会再取
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [requestKey, listKey, q]);
 
   // 打开某个作者的作品列表时，把顶栏交还给全局筛选（作者搜索框只在列表态显示）
   useLayoutEffect(() => {
+    if (!active) return undefined;
     setNestedView(current !== null);
     return () => setNestedView(false);
-  }, [current, setNestedView]);
+  }, [active, current, setNestedView]);
 
   // 从查看器点作者名进来：直接打开该作者的作品列表。这里只用到 id 与 name，
   // 其余 AuthorRow 字段不会出现在作品列表里，给占位值即可。
@@ -147,6 +190,8 @@ export function Authors() {
       <ArtworkList
         extraQuery={{ author_id: current.id }}
         heading={current.name}
+        active={active}
+        onChanged={() => setReloadKey((key) => key + 1)}
         onBack={() => setCurrent(null)}
       />
     );
@@ -164,7 +209,14 @@ export function Authors() {
         ) : (
           <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
             {rows.map((row) => (
-              <AuthorCard key={row.id} row={row} onOpen={() => setCurrent(row)} />
+              <AuthorCard
+                key={row.id}
+                row={row}
+                onOpen={() => {
+                  rememberScroll();
+                  setCurrent(row);
+                }}
+              />
             ))}
           </div>
         )}

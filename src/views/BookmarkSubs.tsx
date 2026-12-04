@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bookmark, Plus, Search } from "lucide-react";
 
 import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
 import { Button } from "../components/ui";
+import { useScrollToTop } from "../components/layout/ViewStack";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { taskIpc } from "../lib/ipcTyped";
 import { useUi } from "../stores/ui";
@@ -49,9 +50,15 @@ export function BookmarkSubs() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [requestKey, setRequestKey] = useState<string | null>(null);
+  const active = useUi((state) => state.mode === "local" && state.view === "bookmarkSubs");
+  const refreshSignal = useUi((state) => state.viewActivate.bookmarkSubs);
+  const loadedKey = useRef<string | null>(null);
+  const lastRefresh = useRef(refreshSignal);
+  const scrollToTop = useScrollToTop();
   const bumpData = useUi((state) => state.bumpData);
-  // 保存 token 后后端会自动加一条「自己的私密收藏」订阅，这里跟着刷新
-  const dataEpoch = useUi((state) => state.dataEpoch);
+  // 整库被替换（恢复备份等）后已访问订阅列表必须重取；普通写操作不再影响列表
+  const libraryEpoch = useUi((state) => state.libraryEpoch);
 
   const [addOpen, setAddOpen] = useState(false);
   const [userId, setUserId] = useState("");
@@ -65,7 +72,26 @@ export function BookmarkSubs() {
   /** 右键「检查」时的目标：用户确认后才走全量检查 */
   const [fullTarget, setFullTarget] = useState<BookmarkSub | null>(null);
 
+  // 重复点击当前侧栏项：刷新订阅列表（筛选/搜索词不动）
   useEffect(() => {
+    if (refreshSignal === lastRefresh.current) return;
+    lastRefresh.current = refreshSignal;
+    if (!active) return;
+    scrollToTop();
+    setRefreshKey((key) => key + 1);
+  }, [active, refreshSignal, scrollToTop]);
+
+  const listKey = `${refreshKey}|${libraryEpoch}`;
+
+  // 回到前台且查询变了才加载；离开页面前的请求继续结算，回来不重发
+  useEffect(() => {
+    if (!active || loadedKey.current === listKey) return;
+    loadedKey.current = listKey;
+    setRequestKey(listKey);
+  }, [active, listKey]);
+
+  useEffect(() => {
+    if (!requestKey || requestKey !== listKey) return undefined;
     let cancelled = false;
     setLoading(true);
     call<BookmarkSub[]>(CMD.listBookmarkSubs)
@@ -75,7 +101,9 @@ export function BookmarkSubs() {
         setError(null);
       })
       .catch((reason: unknown) => {
-        if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
+        if (cancelled) return;
+        setError(isAppError(reason) ? reason.message : String(reason));
+        // 失败后不自动重试：重新点侧栏项或做一次订阅操作才会再取
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -83,7 +111,7 @@ export function BookmarkSubs() {
     return () => {
       cancelled = true;
     };
-  }, [refreshKey, dataEpoch]);
+  }, [requestKey, listKey]);
 
   const doPreview = async () => {
     const id = Number(userId.trim());

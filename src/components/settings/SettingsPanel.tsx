@@ -85,6 +85,7 @@ export function SettingsPanel() {
   const open = useUi((state) => state.settingsOpen);
   const setOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
+  const bumpLibrary = useUi((state) => state.bumpLibrary);
   const pushToast = useUi((state) => state.pushToast);
 
   const [tab, setTab] = useState<TabKey>("general");
@@ -548,7 +549,8 @@ export function SettingsPanel() {
         `导入完成：作品 ${report.artworks} · 图片 ${report.images} · 缩略图 ${report.thumbs_restored}${relinked}${backup}`,
       );
       setPendingZip(null);
-      bumpData();
+      // 整库被替换：已访问列表必须整体失效，不能继续显示旧库内容
+      bumpLibrary();
       refreshSizes();
     } catch (reason: unknown) {
       setMigrationError(isAppError(reason) ? reason.message : String(reason));
@@ -588,7 +590,8 @@ export function SettingsPanel() {
       );
       setPendingLegacy(false);
       setLegacySource(null);
-      bumpData();
+      // 批量导入旧库：同样属于整库级替换
+      bumpLibrary();
       refreshSizes();
     } catch (reason: unknown) {
       setMigrationError(isAppError(reason) ? reason.message : String(reason));
@@ -606,7 +609,8 @@ export function SettingsPanel() {
       setMigrationNotice(
         `重新关联：更新 ${report.relinked} 条 · 仍缺失 ${report.missing} · 同名多份未动 ${report.ambiguous}`,
       );
-      bumpData();
+      // 批量改写图片路径：缓存里的封面路径不能继续当真
+      bumpLibrary();
     } catch (reason: unknown) {
       setMigrationError(isAppError(reason) ? reason.message : String(reason));
     } finally {

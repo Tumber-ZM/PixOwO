@@ -1,9 +1,13 @@
 import { useUi } from "../../stores/ui";
+import { ONLINE_NAV } from "./nav";
 import { ONLINE_VIEWS } from "../../views/online";
 import { OnlineAuthProvider } from "./OnlineAuth";
 import { OnlineSidebar } from "./OnlineSidebar";
 import { OnlineTopbar } from "./OnlineTopbar";
 import { OnlineViewer } from "./OnlineViewer";
+import { ViewStack } from "../layout/ViewStack";
+
+const VIEW_ORDER = ONLINE_NAV.map((item) => item.key);
 
 /**
  * 在线模式外壳：与本地 `AppShell` 同一套三段式布局，
@@ -11,9 +15,9 @@ import { OnlineViewer } from "./OnlineViewer";
  */
 export function OnlineShell() {
   const view = useUi((state) => state.onlineView);
+  const mode = useUi((state) => state.mode);
   const session = useUi((state) => state.onlineSession);
   const changing = useUi((state) => state.onlineSessionChanging);
-  const View = ONLINE_VIEWS[view];
 
   if (changing) {
     return <div className="grid h-full place-items-center bg-paper text-text-2" role="status">正在更新在线账号…</div>;
@@ -25,9 +29,16 @@ export function OnlineShell() {
         <OnlineSidebar />
         <div className="flex min-w-0 flex-1 flex-col">
           <OnlineTopbar />
-          <main className="min-h-0 flex-1 overflow-y-auto">
-            <View />
-          </main>
+          {/* 访问过的分区只切显示不卸载：切回来保留列表、游标与滚动位置 */}
+          <ViewStack
+            active={view}
+            order={VIEW_ORDER}
+            visible={mode === "online"}
+            render={(key) => {
+              const View = ONLINE_VIEWS[key];
+              return <View />;
+            }}
+          />
         </div>
         {/* 查看器挂在两栏之外：整窗浮层，Esc / 点关闭回到列表 */}
         <OnlineViewer />

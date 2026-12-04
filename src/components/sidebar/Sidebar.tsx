@@ -25,6 +25,7 @@ import {
 import { Dialog } from "../dialog/Dialog";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
+import { planLocalSidebar } from "../../lib/viewNav";
 import { activeTaskOf, useUi, type Theme, type ViewKey } from "../../stores/ui";
 import type { Stats } from "../../types/ipc";
 import { IconButton } from "../ui";
@@ -62,6 +63,7 @@ export function Sidebar() {
   const theme = useUi((s) => s.theme);
   const safeMode = useUi((s) => s.safeMode);
   const setView = useUi((s) => s.setView);
+  const activateView = useUi((s) => s.activateView);
   const toggleSidebar = useUi((s) => s.toggleSidebar);
   const cycleTheme = useUi((s) => s.cycleTheme);
   const toggleSafeMode = useUi((s) => s.toggleSafeMode);
@@ -72,7 +74,8 @@ export function Sidebar() {
   const statsEpoch = useUi((s) => s.statsEpoch);
   const scanResult = useUi((s) => s.scanResult);
 
-  // 统计只算 Pixiv 作品：本地文件（pixiv_id < 0）后端 SQL 里已经排除
+  // 统计只算 Pixiv 作品：本地文件（pixiv_id < 0）后端 SQL 里已经排除。
+  // 统计只在数据版本/扫描结果变化时重取；切页不需要重新统计。
   const [stats, setStats] = useState<Stats | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -84,7 +87,7 @@ export function Sidebar() {
     return () => {
       cancelled = true;
     };
-  }, [view, statsEpoch, scanResult]);
+  }, [statsEpoch, scanResult]);
 
   const tasks = useUi((s) => s.tasks);
   const bumpData = useUi((s) => s.bumpData);
@@ -220,7 +223,11 @@ export function Sidebar() {
             className="nav-item"
             data-active={view === key}
             style={itemStyle}
-            onClick={() => setView(key)}
+            onClick={() => {
+              // 点当前页：交给该页刷新首屏（或在子列表里回到父页）
+              if (planLocalSidebar(view, key) === "repeat") activateView(key);
+              else setView(key);
+            }}
             title={label}
           >
             <Icon size={16} />

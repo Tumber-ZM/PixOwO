@@ -420,6 +420,17 @@ pub(crate) fn reset_client(state: &OnlineClient) {
     }
 }
 
+/// 手动刷新列表前清掉在线接口的短期缓存。
+///
+/// 列表缓存 TTL 是 2–5 分钟（`net::pixiv::cache_ttl`），不清的话用户主动
+/// 刷新仍然会拿到旧列表。只清 API 缓存，不重建客户端、不动账号与 token。
+#[tauri::command]
+pub fn online_api_cache_clear(state: tauri::State<'_, OnlineClient>) {
+    if let Ok(client) = client(&state) {
+        client.clear_api_cache();
+    }
+}
+
 /// 在线作品下载进本地资料库的结果。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct OnlineDownloadReport {

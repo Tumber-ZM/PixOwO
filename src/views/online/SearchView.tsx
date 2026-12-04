@@ -42,6 +42,8 @@ export function SearchView() {
   const query = useUi((state) => state.onlineQuery);
   const submitOnlineQuery = useUi((state) => state.submitOnlineQuery);
   const openViewer = useUi((state) => state.openOnlineViewer);
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "search");
+  const refreshSignal = useUi((state) => state.onlineViewActivate.search);
 
   const target = useUi((state) => state.onlineSearchTarget);
   const sort = useUi((state) => state.onlineSearchSort);
@@ -79,11 +81,7 @@ export function SearchView() {
             <p className="text-micro text-text-3">最近搜索</p>
             <div className="flex flex-wrap gap-2">
               {history.map((word) => (
-                <TriButton
-                  key={word}
-                  active={false}
-                  onClick={() => submitOnlineQuery(word)}
-                >
+                <TriButton key={word} active={false} onClick={() => submitOnlineQuery(word)}>
                   {word}
                 </TriButton>
               ))}
@@ -97,6 +95,8 @@ export function SearchView() {
   return (
     <OnlineFeed
       feedKey={`search:${query}:${target}:${sort}:${bookmarkMin}:${startDate}:${endDate}`}
+      active={active}
+      refreshSignal={refreshSignal}
       load={(cursor) =>
         call<OnlinePage>(CMD.onlineSearch, {
           word: query,

@@ -18,6 +18,8 @@ export function Recommended() {
   const { hasToken } = useOnlineAuth();
   const openViewer = useUi((state) => state.openOnlineViewer);
   const mode = useUi((state) => state.onlineRecommendedMode);
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "recommended");
+  const refreshSignal = useUi((state) => state.onlineViewActivate.recommended);
 
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.recommended} icon={Sparkles} />;
 
@@ -26,6 +28,8 @@ export function Recommended() {
       <OnlineFeed
         feedKey="recommended:r18"
         discovery
+        active={active}
+        refreshSignal={refreshSignal}
         load={(cursor) => call<OnlinePage>(CMD.onlineDiscovery, { mode: "r18", cursor })}
         onOpen={openViewer}
         emptyTitle="R18 发现没有内容"
@@ -37,6 +41,8 @@ export function Recommended() {
   return (
     <OnlineFeed
       feedKey="recommended"
+      active={active}
+      refreshSignal={refreshSignal}
       load={(cursor) => call<OnlinePage>(CMD.onlineRecommended, { cursor })}
       onOpen={openViewer}
       emptyTitle="今天没有推荐"
