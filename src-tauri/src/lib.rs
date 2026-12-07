@@ -127,6 +127,7 @@ pub fn run() {
             commands::online::online_search,
             commands::online::online_self,
             commands::online::online_set_bookmark,
+            commands::online::online_user_avatar,
             commands::online::online_user_detail,
             commands::online::online_user_illusts,
             commands::scan::default_scan_root,

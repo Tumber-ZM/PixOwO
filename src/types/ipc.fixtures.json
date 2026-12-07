@@ -1,10 +1,12 @@
 {
   "AccountView": {
+    "avatar_path": null,
     "has_token": true,
     "has_web_session": false,
     "id": "account-1",
     "is_active": true,
-    "name": "main"
+    "name": "main",
+    "pixiv_user_id": 42
   },
   "BundleImportReport": {
     "artworks": 100,

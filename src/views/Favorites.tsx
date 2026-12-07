@@ -11,7 +11,7 @@ import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { planRepeat } from "../lib/viewNav";
 import { useUi } from "../stores/ui";
-import type { ArtworkCard, BatchResult, FavoriteRow, Page } from "../types/ipc";
+import type { ArtworkCard, ArtworkCover, BatchResult, FavoriteRow, Page } from "../types/ipc";
 
 /** 当前正在看的收藏夹。跳转只需要 id + 名称。 */
 interface CurrentFavorite {
@@ -20,16 +20,17 @@ interface CurrentFavorite {
 }
 
 /** 封面拼图：取该收藏夹前 4 张缩略图铺 2×2（`06-界面规格.md` §6）。 */
-function Cover({ paths }: { paths: string[] }) {
+function Cover({ covers }: { covers: ArtworkCover[] }) {
   return (
     <div className="grid grid-cols-2 gap-px bg-line">
       {Array.from({ length: 4 }).map((_, index) => {
-        const path = paths[index];
+        const cover = covers[index];
         return (
           <div key={index} className="aspect-square overflow-hidden bg-surface-2">
-            {path ? (
+            {cover ? (
               <img
-                src={convertFileSrc(path)}
+                src={convertFileSrc(cover.path)}
+                data-r18={cover.is_r18 || undefined}
                 alt=""
                 className="h-full w-full object-cover"
                 loading="lazy"
@@ -51,7 +52,7 @@ export function Favorites() {
   // 整库被替换（恢复备份等）后已访问收藏夹必须重取；普通写操作不再影响列表
   const libraryEpoch = useUi((state) => state.libraryEpoch);
   const [rows, setRows] = useState<FavoriteRow[]>([]);
-  const [covers, setCovers] = useState<Record<number, string[]>>({});
+  const [covers, setCovers] = useState<Record<number, ArtworkCover[]>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState<CurrentFavorite | null>(null);
@@ -131,9 +132,9 @@ export function Favorites() {
           if (cancelled || !page) continue;
           setCovers((previous) => ({
             ...previous,
-            [favorite.id]: page.items
-              .map((item) => item.cover_path)
-              .filter((path): path is string => Boolean(path)),
+            [favorite.id]: page.items.flatMap(({ cover_path, is_r18 }) =>
+              cover_path ? [{ path: cover_path, is_r18 }] : [],
+            ),
           }));
         }
       })
@@ -227,7 +228,7 @@ export function Favorites() {
                 rememberScroll();
                 setCurrent({ id: row.id, name: row.name });
               }}>
-                <Cover paths={covers[row.id] ?? []} />
+                <Cover covers={covers[row.id] ?? []} />
                 <div className="flex items-baseline gap-2 px-3 py-2.5 text-left">
                   <span className="truncate-1 text-body text-text">{row.name}</span>
                   <span className="ml-auto shrink-0 text-micro text-text-2">

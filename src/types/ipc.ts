@@ -99,6 +99,11 @@ export interface FavoriteRow {
   artwork_count: number;
 }
 
+export interface ArtworkCover {
+  path: string;
+  is_r18: boolean;
+}
+
 export interface AuthorRow {
   id: number;
   pixiv_user_id: number;
@@ -106,7 +111,7 @@ export interface AuthorRow {
   artwork_count: number;
   avatar_path: string | null;
   /** 该作者最近几件作品的缩略图，用于列表卡片的封面条 */
-  covers: string[];
+  covers: ArtworkCover[];
 }
 
 export interface TagRow {
@@ -116,11 +121,13 @@ export interface TagRow {
   count: number;
   /** 该标签下随机一张作品的缩略图 */
   cover_path: string | null;
+  cover_is_r18: boolean;
 }
 
 export interface BookmarkSub {
   pixiv_user_id: number;
   name: string | null;
+  avatar_path: string | null;
   last_pid: number | null;
   auto_download: boolean;
   /** public = 对方的公开收藏；private = 本账号自己的收藏（私密 + 公开两份都翻） */
@@ -268,6 +275,8 @@ export interface SettingsView {
 export interface AccountView {
   id: string;
   name: string;
+  pixiv_user_id: number | null;
+  avatar_path: string | null;
   is_active: boolean;
   has_token: boolean;
   has_web_session: boolean;

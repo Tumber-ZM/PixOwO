@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { TaskProgress } from "./components/scan/TaskProgress";
+import { ToastHost } from "./components/ui";
 import { UpdateToast } from "./components/update/UpdateToast";
 import { ScanDialog } from "./components/scan/ScanDialog";
 import { ScanResultDialog } from "./components/scan/ScanResultDialog";
@@ -16,6 +17,7 @@ import type { SettingsView } from "./types/ipc";
 export default function App() {
   const theme = useUi((state) => state.theme);
   const safeMode = useUi((state) => state.safeMode);
+  const safeModePolicy = useUi((state) => state.safeModePolicy);
   const upsertTask = useUi((state) => state.upsertTask);
 
   useEffect(() => {
@@ -24,10 +26,9 @@ export default function App() {
     return watchSystemTheme(() => applyTheme("system"));
   }, [theme]);
 
-  // 安全模式挂到 <html>，让所有 img（卡片缩略图、查看器大图）统一模糊
-  useEffect(() => {
-    document.documentElement.dataset.safeMode = safeMode ? "true" : "false";
-  }, [safeMode]);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.safeMode = safeMode ? safeModePolicy : "off";
+  }, [safeMode, safeModePolicy]);
 
   // 屏蔽规则只存后端：启动拉一次，在线列表据此过滤
   useEffect(() => {
@@ -98,6 +99,7 @@ export default function App() {
       <ScanResultDialog />
       <TaskProgress />
       <UpdateToast />
+      <ToastHost />
       <Dialog
         open={startupNotice !== null}
         title="数据库已升级"

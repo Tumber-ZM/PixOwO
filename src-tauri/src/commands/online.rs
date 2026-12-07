@@ -316,6 +316,14 @@ pub async fn online_user_detail(
     client(&state)?.user_detail(user_id).await
 }
 
+#[tauri::command]
+pub async fn online_user_avatar(
+    state: tauri::State<'_, OnlineClient>,
+    user_id: i64,
+) -> AppResult<Option<String>> {
+    client(&state)?.user_avatar_url(user_id).await
+}
+
 /// 当前登录账号：在线模式判断「我的主页」显示谁。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct OnlineSelf {

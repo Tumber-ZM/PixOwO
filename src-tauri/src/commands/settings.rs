@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::commands::browse;
+use crate::commands::{browse, download};
 use crate::error::{AppError, AppResult};
 use crate::models::{AccountView, SettingsInput, SettingsView};
 use crate::net::pixiv::web_session_user_id;
@@ -52,7 +52,7 @@ struct AccountFile {
     name: String,
     refresh_token: String,
     web_session: Option<String>,
-    /// Pixiv 用户 ID；网页登录能拿到，手工粘贴 token 时为 None
+    /// Pixiv 用户 ID，由网页登录或成功换票补齐。
     #[serde(default)]
     user_id: Option<i64>,
 }
@@ -371,27 +371,44 @@ pub fn web_session() -> AppResult<Option<String>> {
     Ok(current_web_session(&file))
 }
 
-/// 换票后 Pixiv 会下发新的 refresh token，用它替换旧值。
-///
-/// 只在文件里的值仍等于 `expected` 时才写：用户刚在设置里粘贴了新 token
-/// 的情况下，不能让一个还持有旧 token 的客户端把新值覆盖掉。
-/// 返回是否真的写入（false = 已被别的流程改过，丢弃本次结果）。
-pub fn replace_refresh_token(expected: &str, new_token: &str) -> AppResult<bool> {
+/// 按发起换票时的 token 找回账号，即使当前账号已在请求期间切换。
+pub fn record_account_refresh(
+    expected: &str,
+    rotated: Option<&str>,
+    user_id: Option<i64>,
+) -> AppResult<bool> {
     let _guard = lock_settings_io();
     let mut file = read_file()?;
-    let current = current_token(&file).or_else(|| non_empty(file.refresh_token.clone()));
-    if current.as_deref().map(str::trim) != Some(expected.trim()) {
+    if !apply_account_refresh(&mut file, expected, rotated, user_id) {
         return Ok(false);
-    }
-    if active_account(&file).is_some() {
-        if let Some(account) = active_account_mut(&mut file) {
-            account.refresh_token = new_token.trim().to_string();
-        }
-    } else {
-        file.refresh_token = non_empty(Some(new_token.to_string()));
     }
     write_file(&file)?;
     Ok(true)
+}
+
+fn apply_account_refresh(
+    file: &mut SettingsFile,
+    expected: &str,
+    rotated: Option<&str>,
+    user_id: Option<i64>,
+) -> bool {
+    let Some(account) = file.accounts.as_mut().and_then(|accounts| {
+        accounts
+            .iter_mut()
+            .find(|account| account.refresh_token.trim() == expected)
+    }) else {
+        return false;
+    };
+    let mut changed = false;
+    if let Some(user_id) = user_id.filter(|id| *id > 0 && Some(*id) != account.user_id) {
+        account.user_id = Some(user_id);
+        changed = true;
+    }
+    if let Some(token) = rotated.filter(|token| *token != expected) {
+        account.refresh_token = token.to_owned();
+        changed = true;
+    }
+    changed
 }
 
 /// 网页登录成功后一次性写回 refresh token 与网页会话，并成为当前账号。
@@ -588,6 +605,8 @@ fn account_views(file: &SettingsFile) -> Vec<AccountView> {
         .map(|account| AccountView {
             id: account.id.clone(),
             name: account.name.clone(),
+            pixiv_user_id: account.user_id,
+            avatar_path: None,
             is_active: active == Some(account.id.as_str()),
             has_token: !account.refresh_token.trim().is_empty(),
             has_web_session: account_web_session(account).is_some(),
@@ -600,7 +619,14 @@ fn account_views(file: &SettingsFile) -> Vec<AccountView> {
 pub fn list_accounts() -> AppResult<Vec<AccountView>> {
     let _guard = lock_settings_io();
     let file = read_file()?;
-    Ok(account_views(&file))
+    let data_dir = paths::data_dir()?;
+    let mut accounts = account_views(&file);
+    for account in &mut accounts {
+        account.avatar_path = account
+            .pixiv_user_id
+            .and_then(|id| download::cached_avatar_path(&data_dir, id));
+    }
+    Ok(accounts)
 }
 
 /// 切换当前账号。在线状态由前端负责清空（旧的 access token 不能带过去）。
@@ -921,6 +947,20 @@ mod tests {
         assert!(!accounts[1].has_web_session);
         assert!(apply_web_login(&mut file, "second-rotated", Some("43_new"), Some(43), None).unwrap());
         assert_eq!(current_web_session(&file).as_deref(), Some("43_new"));
+    }
+
+    #[test]
+    fn account_refresh_updates_the_original_account_after_switching() {
+        let mut file = SettingsFile::default();
+        apply_web_login(&mut file, "first", None, None, None).unwrap();
+        apply_web_login(&mut file, "second", None, Some(22), None).unwrap();
+        assert!(apply_account_refresh(&mut file, "first", Some("rotated"), Some(11)));
+        assert!(!apply_account_refresh(&mut file, "first", None, Some(99)));
+        assert_eq!(current_token(&file).as_deref(), Some("second"));
+        let accounts = account_views(&file);
+        assert_eq!(accounts[0].pixiv_user_id, Some(11));
+        assert_eq!(accounts[1].pixiv_user_id, Some(22));
+        assert!(accounts[1].is_active);
     }
 
     #[test]

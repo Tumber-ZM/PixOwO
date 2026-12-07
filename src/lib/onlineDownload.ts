@@ -10,7 +10,7 @@ import { CMD, call, isAppError } from "./ipc";
  * 进度写到 `onlineDownloads`，由「下载队列」视图展示。
  */
 export function downloadOnlineIllust(item: OnlineIllust) {
-  const { onlineSession, onlineDownloads, addOnlineDownload, patchOnlineDownload, bumpData } = useUi.getState();
+  const { onlineSession, onlineDownloads, addOnlineDownload, patchOnlineDownload, markArtworkImported } = useUi.getState();
   const existing = onlineDownloads.find((task) => task.illust_id === item.illust_id);
   if (existing?.status === "running" || existing?.status === "done") return;
 
@@ -18,6 +18,7 @@ export function downloadOnlineIllust(item: OnlineIllust) {
     illust_id: item.illust_id,
     title: item.title,
     url_square: item.url_square,
+    is_r18: item.is_r18,
     status: "running",
   });
 
@@ -30,7 +31,7 @@ export function downloadOnlineIllust(item: OnlineIllust) {
         });
       }
       // 入库结果属于本地资料库，即使在线账号已切换也要刷新。
-      bumpData();
+      markArtworkImported();
     })
     .catch((reason: unknown) => {
       if (onlineSession !== useUi.getState().onlineSession) return;

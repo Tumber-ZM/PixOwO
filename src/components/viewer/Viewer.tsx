@@ -1,22 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import {
-  ArrowLeft,
-  ChevronLeft,
-  ChevronRight,
-  PanelLeftClose,
-  PanelLeftOpen,
-} from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { AppError, ArtworkDetail } from "../../types/ipc";
 import { ContextMenu } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
-import { isEditingText, useKeyboardLayer } from "../dialog/useKeyboardLayer";
-import { Button, Checkbox, IconButton } from "../ui";
+import { Checkbox } from "../ui";
 import { FavoritePicker } from "./FavoritePicker";
-import { ViewerImage, type ViewerImageHandle } from "./ViewerImage";
+import { ViewerFrame } from "./ViewerFrame";
 import { ViewerInfo } from "./ViewerInfo";
 
 interface ViewerProps {
@@ -30,6 +22,7 @@ interface ViewerProps {
   hasMore?: boolean;
   /** 走到最后一件时请求下一批 */
   onLoadMore?: () => void;
+  loadingMore?: boolean;
   loadMoreError?: string;
   onRetryLoadMore?: () => void;
 }
@@ -41,6 +34,7 @@ export function Viewer({
   onChanged,
   hasMore = false,
   onLoadMore,
+  loadingMore = false,
   loadMoreError,
   onRetryLoadMore,
 }: ViewerProps) {
@@ -53,16 +47,13 @@ export function Viewer({
   const [deleteFiles, setDeleteFiles] = useState(false);
   const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [infoCollapsed, setInfoCollapsed] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const imageRef = useRef<ViewerImageHandle>(null);
 
   const openTag = useUi((state) => state.openTag);
   const openFavorite = useUi((state) => state.openFavorite);
   const openAuthor = useUi((state) => state.openAuthor);
   const cycleTheme = useUi((state) => state.cycleTheme);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
-  const panelRef = useRef<HTMLDivElement>(null);
 
   const currentId = artworkIds[index];
 
@@ -100,58 +91,6 @@ export function Viewer({
     setIndex((current) => Math.min(artworkIds.length - 1, current + 1));
   }, [artworkIds.length]);
 
-  // 停到最后一件且还有未加载的作品时，自动再取一批；
-  // artworkIds 由父组件追加，index 不变，所以不会跳走
-  useEffect(() => {
-    if (!hasMore || !onLoadMore) return;
-    if (index < artworkIds.length - 1) return;
-    onLoadMore();
-  }, [index, artworkIds.length, hasMore, onLoadMore]);
-
-  useKeyboardLayer(panelRef, {
-    onEscape: onClose,
-    onKeyDown: (event) => {
-      if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-
-      // 小键盘 +/- 的 event.key 已经是 "+"/"-"，再用 code 兜底非美式布局
-      if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
-        imageRef.current?.zoomIn();
-        return;
-      }
-      if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") {
-        imageRef.current?.zoomOut();
-        return;
-      }
-
-      switch (event.key) {
-        case "ArrowLeft":
-          // 多页作品先翻页，到第一页才切到上一个作品
-          if (page > 0) setPage(page - 1);
-          else goPrev();
-          break;
-        case "ArrowRight":
-          // 到最后一页才切到下一个作品
-          if (page < (detail?.page_count ?? 1) - 1) setPage(page + 1);
-          else goNext();
-          break;
-        case "ArrowUp":
-        case ",":
-          setPage((current) => Math.max(0, current - 1));
-          break;
-        case "ArrowDown":
-        case ".":
-          setPage((current) => Math.min((detail?.page_count ?? 1) - 1, current + 1));
-          break;
-        case "f":
-        case "F":
-          if (detail) setFavoriteOpen(true);
-          break;
-        default:
-          break;
-      }
-    },
-  });
-
   const handleDelete = async () => {
     setBusy(true);
     try {
@@ -170,110 +109,50 @@ export function Viewer({
   const src = imagePath ? convertFileSrc(imagePath) : null;
 
   return (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label={detail?.title ?? "作品查看器"}
-      tabIndex={-1}
-      className="pa-viewer fixed inset-0 z-40 flex"
-      style={{ background: "var(--viewer-bg)" }}
+    <ViewerFrame
+      title={detail?.title ?? "作品查看器"}
+      index={index}
+      count={artworkIds.length}
+      page={page}
+      pageCount={detail?.page_count ?? 1}
+      image={{ src, isR18: detail?.is_r18, loading: !detail && !error }}
+      error={error?.message}
+      pagination={hasMore && onLoadMore ? {
+        loading: loadingMore,
+        error: loadMoreError,
+        loadMore: onLoadMore,
+        retry: onRetryLoadMore ?? onLoadMore,
+      } : undefined}
+      onClose={onClose}
+      onPage={setPage}
+      onPrev={goPrev}
+      onNext={goNext}
+      onFavorite={() => { if (detail) setFavoriteOpen(true); }}
       onContextMenu={(event) => {
         event.preventDefault();
-        // 查看器挂在画廊内部，不拦住冒泡就会同时弹出画廊的空白菜单
         event.stopPropagation();
         setMenu({ x: event.clientX, y: event.clientY });
       }}
-    >
-      <ViewerInfo
-        detail={detail}
-        onFavorite={() => setFavoriteOpen(true)}
-        onDelete={() => setDeleteOpen(true)}
-        onOpenTag={(name) => {
-          onClose();
-          openTag(name);
-        }}
-        onOpenFavorite={(favorite) => {
-          onClose();
-          openFavorite(favorite.id, favorite.name);
-        }}
-        onOpenAuthor={(authorId, name) => {
-          onClose();
-          openAuthor(authorId, name);
-        }}
-        collapsed={infoCollapsed}
-      />
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-12 shrink-0 items-center gap-3 px-4">
-          <Button
-            style={{ color: "var(--viewer-text)", borderColor: "var(--viewer-line)" }}
-            onClick={onClose}
-            icon={<ArrowLeft size={14} />}
-          >
-            返回
-          </Button>
-
-          <div className="ml-2 flex items-center gap-1">
-            <IconButton
-              style={{ color: "var(--viewer-text-2)" }}
-              label="上一个作品（←）"
-              onClick={goPrev}
-              disabled={index <= 0}
-            >
-              <ChevronLeft size={16} />
-            </IconButton>
-            <span
-              className="min-w-[52px] text-center text-micro"
-              style={{ color: "var(--viewer-text-2)" }}
-            >
-              {index + 1} / {artworkIds.length}
-            </span>
-            <IconButton
-              style={{ color: "var(--viewer-text-2)" }}
-              label="下一个作品（→）"
-              onClick={goNext}
-              disabled={index >= artworkIds.length - 1}
-            >
-              <ChevronRight size={16} />
-            </IconButton>
-          </div>
-          {error && (
-            <span className="text-micro" style={{ color: "var(--color-danger)" }}>
-              {error.message}
-            </span>
-          )}
-          {loadMoreError && index === artworkIds.length - 1 && (
-            <>
-              <span className="truncate text-micro text-danger" title={loadMoreError}>
-                加载更多失败
-              </span>
-              <Button onClick={onRetryLoadMore}>重试</Button>
-            </>
-          )}
-
-          <IconButton
-            className="ml-auto"
-            label={infoCollapsed ? "展开信息栏" : "收起信息栏"}
-            onClick={() => setInfoCollapsed((value) => !value)}
-          >
-            {infoCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </IconButton>
-        </div>
-
-        <ViewerImage
-          ref={imageRef}
-          src={src}
-          pageIndex={page}
-          pageCount={detail?.page_count ?? 1}
-          onPageChange={setPage}
-          onPrevArtwork={goPrev}
-          onNextArtwork={goNext}
-          canPrevArtwork={index > 0}
-          canNextArtwork={index < artworkIds.length - 1}
+      info={(
+        <ViewerInfo
+          detail={detail}
+          onFavorite={() => setFavoriteOpen(true)}
+          onDelete={() => setDeleteOpen(true)}
+          onOpenTag={(name) => {
+            onClose();
+            openTag(name);
+          }}
+          onOpenFavorite={(favorite) => {
+            onClose();
+            openFavorite(favorite.id, favorite.name);
+          }}
+          onOpenAuthor={(authorId, name) => {
+            onClose();
+            openAuthor(authorId, name);
+          }}
         />
-      </div>
-
+      )}
+    >
       {favoriteOpen && detail && (
         <FavoritePicker
           artworkIds={[detail.id]}
@@ -332,6 +211,6 @@ export function Viewer({
           <Checkbox checked={deleteFiles} onChange={setDeleteFiles} label="同时删除本地源文件" />
         </div>
       </Dialog>
-    </div>
+    </ViewerFrame>
   );
 }

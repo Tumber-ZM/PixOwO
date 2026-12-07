@@ -5,5 +5,5 @@ import { useUi } from "../stores/ui";
 export function Gallery() {
   const active = useUi((state) => state.mode === "local" && state.view === "gallery");
   const refreshSignal = useUi((state) => state.viewActivate.gallery);
-  return <ArtworkList active={active} refreshSignal={refreshSignal} />;
+  return <ArtworkList active={active} refreshSignal={refreshSignal} refreshOnImport />;
 }

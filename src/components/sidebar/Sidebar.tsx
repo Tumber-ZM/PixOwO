@@ -4,18 +4,10 @@ import {
   Bell,
   Bookmark,
   FolderOpen,
-  Globe,
   Heart,
   Images,
-  Lock,
-  Monitor,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   RefreshCw,
   ScanLine,
-  Settings,
-  Sun,
   Tag,
   Users,
   Wrench,
@@ -26,9 +18,9 @@ import { Dialog } from "../dialog/Dialog";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
 import { planLocalSidebar } from "../../lib/viewNav";
-import { activeTaskOf, useUi, type Theme, type ViewKey } from "../../stores/ui";
+import { activeTaskOf, useUi, type ViewKey } from "../../stores/ui";
 import type { Stats } from "../../types/ipc";
-import { IconButton } from "../ui";
+import { SidebarFrame, SidebarItem } from "./SidebarFrame";
 
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
   { key: "gallery", label: "画廊", Icon: Images },
@@ -51,25 +43,12 @@ const ACTIONS: ReadonlyArray<{
   { label: "校验图片", Icon: Wrench, action: "repair" },
 ];
 
-const THEME_META: Record<Theme, { label: string; Icon: LucideIcon }> = {
-  light: { label: "浅色", Icon: Sun },
-  dark: { label: "深色", Icon: Moon },
-  system: { label: "跟随系统", Icon: Monitor },
-};
-
 export function Sidebar() {
   const collapsed = useUi((s) => s.sidebarCollapsed);
   const view = useUi((s) => s.view);
-  const theme = useUi((s) => s.theme);
-  const safeMode = useUi((s) => s.safeMode);
   const setView = useUi((s) => s.setView);
   const activateView = useUi((s) => s.activateView);
-  const toggleSidebar = useUi((s) => s.toggleSidebar);
-  const cycleTheme = useUi((s) => s.cycleTheme);
-  const toggleSafeMode = useUi((s) => s.toggleSafeMode);
-  const setSettingsOpen = useUi((s) => s.setSettingsOpen);
   const setScanOpen = useUi((s) => s.setScanOpen);
-  const setMode = useUi((s) => s.setMode);
   const pushToast = useUi((s) => s.pushToast);
   const statsEpoch = useUi((s) => s.statsEpoch);
   const scanResult = useUi((s) => s.scanResult);
@@ -194,146 +173,69 @@ export function Sidebar() {
     }
   };
 
-  const { label: themeLabel, Icon: ThemeIcon } = THEME_META[theme];
-  // 折叠态要居中，但 .nav-item 自带 `padding: 0 14px`，utility 优先级盖不住，只能内联覆盖
-  const itemStyle = collapsed ? { justifyContent: "center", padding: 0 } : undefined;
-
   return (
-    <aside
-      className="flex shrink-0 flex-col border-r border-line bg-surface transition-[width] duration-overlay ease-pa"
-      style={{ width: collapsed ? "var(--sidebar-w-collapsed)" : "var(--sidebar-w)" }}
-    >
-      <div
-        className={`flex h-12 shrink-0 items-center px-4 ${collapsed ? "justify-center" : "justify-between"}`}
-      >
-        {!collapsed && <span className="text-body text-text">PixOwO</span>}
-        <IconButton
-          label={collapsed ? "展开侧栏" : "折叠侧栏"}
-          onClick={toggleSidebar}
-        >
-          {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-        </IconButton>
-      </div>
+    <>
+      <SidebarFrame status={stats
+        ? `${stats.artworks} 作品 · ${stats.images} 图 · ${stats.authors} 作者`
+        : "— 作品 · — 图 · — 作者"
+      }>
+        <nav aria-label="本地导航" className="mt-6 flex flex-col gap-1 px-2">
+          {NAV.map(({ key, label, Icon }) => (
+            <SidebarItem
+              key={key}
+              label={label}
+              icon={Icon}
+              active={view === key}
+              aria-current={view === key ? "page" : undefined}
+              onClick={() => {
+                // 点当前页：交给该页刷新首屏（或在子列表里回到父页）
+                if (planLocalSidebar(view, key) === "repeat") activateView(key);
+                else setView(key);
+              }}
+            />
+          ))}
+        </nav>
 
-      <nav className="mt-6 flex flex-col gap-1 px-2">
-        {NAV.map(({ key, label, Icon }) => (
-          <button
-            key={key}
-            type="button"
-            className="nav-item"
-            data-active={view === key}
-            style={itemStyle}
-            onClick={() => {
-              // 点当前页：交给该页刷新首屏（或在子列表里回到父页）
-              if (planLocalSidebar(view, key) === "repeat") activateView(key);
-              else setView(key);
-            }}
-            title={label}
-          >
-            <Icon size={16} />
-            {!collapsed && <span>{label}</span>}
-          </button>
-        ))}
-      </nav>
+        <div className="mt-6 flex flex-col gap-1 px-2">
+          {!collapsed && <p className="group-label mb-2">操作</p>}
+          {ACTIONS.map(({ label, Icon, action }) => (
+            <SidebarItem
+              key={label}
+              label={label}
+              icon={Icon}
+              disabled={
+                action === undefined ||
+                (action === "sync" && syncing) ||
+                (action === "subs" && subRunning) ||
+                (action === "repair" && repairRunning)
+              }
+              title={
+                action === "scan"
+                  ? "扫描本地图片目录并入库"
+                  : action === "sync"
+                    ? "同步作品元数据（标题 / 作者 / 标签 / R18 / AI）；Shift+点击 = 全量重同步"
+                    : action === "subs"
+                      ? "检查所有启用的收藏订阅，下载新作品并入库"
+                      : action === "repair"
+                        ? "全库核对图片页数，和 Pixiv 比对后补齐缺页"
+                        : label
+              }
+              onClick={
+                action === "scan"
+                  ? () => setScanOpen(true)
+                  : action === "sync"
+                    ? (event) => runSync(event.shiftKey)
+                    : action === "subs"
+                      ? runSubs
+                      : action === "repair"
+                        ? runRepair
+                        : undefined
+              }
+            />
+          ))}
+        </div>
 
-      <div className="mt-6 flex flex-col gap-1 px-2">
-        {!collapsed && <p className="group-label mb-2">操作</p>}
-        {ACTIONS.map(({ label, Icon, action }) => (
-          <button
-            key={label}
-            type="button"
-            className="nav-item"
-            style={itemStyle}
-            disabled={
-              action === undefined ||
-              (action === "sync" && syncing) ||
-              (action === "subs" && subRunning) ||
-              (action === "repair" && repairRunning)
-            }
-            title={
-              action === "scan"
-                ? "扫描本地图片目录并入库"
-                : action === "sync"
-                  ? "同步作品元数据（标题 / 作者 / 标签 / R18 / AI）；Shift+点击 = 全量重同步"
-                  : action === "subs"
-                    ? "检查所有启用的收藏订阅，下载新作品并入库"
-                    : action === "repair"
-                      ? "全库核对图片页数，和 Pixiv 比对后补齐缺页"
-                      : label
-            }
-            onClick={
-              action === "scan"
-                ? () => setScanOpen(true)
-                : action === "sync"
-                  ? (event) => runSync(event.shiftKey)
-                  : action === "subs"
-                    ? runSubs
-                    : action === "repair"
-                      ? runRepair
-                      : undefined
-            }
-          >
-            <Icon size={16} />
-            {!collapsed && <span>{label}</span>}
-          </button>
-        ))}
-      </div>
-
-      <div className="mt-auto flex flex-col gap-1 px-2 pb-3">
-        {!collapsed && (
-          <p className="px-2 pb-2 text-micro text-text-2">
-            {stats
-              ? `${stats.artworks} 作品 · ${stats.images} 图 · ${stats.authors} 作者`
-              : "— 作品 · — 图 · — 作者"}
-          </p>
-        )}
-
-        {/* 模式切换是导航动作，放在底部操作区最上面，翻转后面向在线面 */}
-        <button
-          type="button"
-          className="nav-item"
-          style={itemStyle}
-          onClick={() => setMode("online")}
-          title="切换到在线模式：浏览 Pixiv"
-        >
-          <Globe size={16} />
-          {!collapsed && <span>在线模式</span>}
-        </button>
-
-        <button
-          type="button"
-          className="nav-item"
-          style={itemStyle}
-          onClick={toggleSafeMode}
-          data-active={safeMode}
-          title={safeMode ? "关闭安全模式" : "开启安全模式（模糊所有图片）"}
-        >
-          <Lock size={16} />
-          {!collapsed && <span>安全模式</span>}
-        </button>
-
-        <button
-          type="button"
-          className="nav-item"
-          style={itemStyle}
-          onClick={cycleTheme}
-          title={`主题：${themeLabel}`}
-        >
-          <ThemeIcon size={16} />
-          {!collapsed && <span>{themeLabel}</span>}
-        </button>
-
-        <button
-          type="button"
-          className="nav-item"
-          style={itemStyle}
-          onClick={() => setSettingsOpen(true)}
-          title="设置"
-        >
-          <Settings size={16} />
-          {!collapsed && <span>设置</span>}
-        </button>
-      </div>
+      </SidebarFrame>
 
       <Dialog
         open={syncError !== null}
@@ -364,6 +266,6 @@ export function Sidebar() {
       >
         <p className="text-micro text-danger">{repairError}</p>
       </Dialog>
-    </aside>
+    </>
   );
 }

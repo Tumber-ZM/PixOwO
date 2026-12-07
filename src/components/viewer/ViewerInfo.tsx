@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, Copy, FolderOpen, Link, Lock, Star, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, FolderOpen, Link, Star, Trash2 } from "lucide-react";
 
 import { CMD, call } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { ArtworkDetail, FavoriteRef } from "../../types/ipc";
 import { Button, IconButton } from "../ui";
+import { ViewerSafeModeButton } from "./ViewerSafeModeButton";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, SkeletonInfo, TagList } from "./info";
 
 interface ViewerInfoProps {
@@ -15,8 +16,6 @@ interface ViewerInfoProps {
   onOpenFavorite: (favorite: FavoriteRef) => void;
   /** 点击作者名跳到作者页 */
   onOpenAuthor: (authorId: number, name: string) => void;
-  /** 信息栏是否收起（由 Viewer 控制） */
-  collapsed?: boolean;
 }
 
 function formatDate(raw: string | null): string {
@@ -80,27 +79,10 @@ export function ViewerInfo({
   onOpenTag,
   onOpenFavorite,
   onOpenAuthor,
-  collapsed = false,
 }: ViewerInfoProps) {
   const [moreOpen, setMoreOpen] = useState(false);
-  const safeMode = useUi((state) => state.safeMode);
-  const toggleSafeMode = useUi((state) => state.toggleSafeMode);
 
-  const asideClass = `flex shrink-0 flex-col border-r ${collapsed ? "border-r-0" : ""}`;
-  const asideStyle = {
-    width: collapsed ? 0 : "var(--viewer-info-w)",
-    overflow: "hidden",
-    background: "var(--viewer-panel)",
-    borderColor: "var(--viewer-line)",
-  };
-
-  if (!detail) {
-    return (
-      <aside className={asideClass} style={asideStyle}>
-        <SkeletonInfo />
-      </aside>
-    );
-  }
+  if (!detail) return <SkeletonInfo />;
 
   const title = detail.title ?? `Pixiv ${detail.pixiv_id}`;
   const authorName = detail.author_name ?? "未知作者";
@@ -118,7 +100,7 @@ export function ViewerInfo({
   };
 
   return (
-    <aside className={asideClass} style={asideStyle}>
+    <>
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
         {/* 标题 */}
         <h2
@@ -302,15 +284,7 @@ export function ViewerInfo({
         >
           {isFaved ? "已收藏" : "收藏"}
         </Button>
-        <IconButton
-          className="ml-auto"
-          active={safeMode}
-          label={safeMode ? "关闭安全模式" : "开启安全模式（模糊所有图片）"}
-          style={{ color: safeMode ? "var(--color-accent)" : "var(--viewer-text-2)" }}
-          onClick={toggleSafeMode}
-        >
-          <Lock size={14} />
-        </IconButton>
+        <ViewerSafeModeButton className="ml-auto" />
         <IconButton
           label={sourcePath ? "在文件夹中定位" : "该作品没有本地文件"}
           style={{ color: "var(--viewer-text-2)" }}
@@ -326,6 +300,6 @@ export function ViewerInfo({
           <Trash2 size={14} />
         </IconButton>
       </div>
-    </aside>
+    </>
   );
 }

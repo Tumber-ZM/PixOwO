@@ -506,7 +506,7 @@ a {
 
 @media (max-width: 900px) {
   .grid-wall {
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(130px, 100%), 1fr));
   }
 }
 
@@ -658,8 +658,7 @@ a {
 
 .wall-card:hover .wall-check,
 .wall-tile:hover .wall-check,
-.wall-card:focus-within .wall-check,
-.wall-tile:focus-visible .wall-check,
+.wall-check:focus-visible,
 .wall-check[data-checked="true"] {
   opacity: 1;
 }
@@ -669,7 +668,7 @@ a {
   border-color: var(--color-accent);
 }
 
-/* 卡片快捷按钮：悬停与复选框一起出现，位于其左侧 */
+/* 指针悬停或键盘聚焦快捷按钮时，显示该组操作。 */
 .wall-actions {
   opacity: 0;
   transition: opacity var(--dur-hover) var(--ease);
@@ -677,8 +676,7 @@ a {
 
 .wall-card:hover .wall-actions,
 .wall-tile:hover .wall-actions,
-.wall-card:focus-within .wall-actions,
-.wall-tile:focus-visible .wall-actions {
+.wall-actions:has(:focus-visible) {
   opacity: 1;
 }
 
@@ -922,10 +920,9 @@ a {
   background: var(--color-surface-2);
 }
 
-/* 安全模式：全局模糊图片。
-   作用于所有 <img>，卡片缩略图与查看器大图一并生效；
-   lucide 图标是内联 SVG，不受影响。 */
-[data-safe-mode="true"] img {
+/* 安全模式按浏览偏好模糊全部图片或仅标记为 R18 的作品图。 */
+[data-safe-mode="all"] img,
+[data-safe-mode="r18"] img[data-r18="true"] {
   filter: blur(24px);
 }
 
@@ -957,28 +954,6 @@ a {
 .page-btn[data-active="true"] {
   color: var(--color-accent-text);
   border-color: var(--color-accent);
-}
-
-/* ── 在线卡片底部信息条 ──────────────────────────────────
-   与本地瀑布流标题同一套规则：默认隐藏，悬停浮出，不抢图片。
-   在线卡片把标题、作者、收藏数压在同一条渐变里。 */
-.online-tile-caption {
-  position: absolute;
-  inset: auto 0 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding: 28px 10px 8px;
-  background: linear-gradient(transparent, var(--color-scrim));
-  color: var(--color-on-scrim);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity var(--dur-hover) var(--ease);
-}
-
-.wall-tile:hover .online-tile-caption,
-.wall-tile:focus-visible .online-tile-caption {
-  opacity: 1;
 }
 
 /* 分区标题的短横线装饰（查看器信息区） */

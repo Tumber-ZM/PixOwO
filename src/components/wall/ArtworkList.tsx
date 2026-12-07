@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Images, Loader2 } from "lucide-react";
+import { Images, Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
@@ -8,6 +8,7 @@ import type { AppError, ArtworkCard, BatchResult, ListQuery, Page } from "../../
 import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
 import { EmptyState } from "../common/EmptyState";
+import { PageBackButton } from "../layout/PageBackButton";
 import { useScrollToTop } from "../layout/ViewStack";
 import { Dialog } from "../dialog/Dialog";
 import { hasKeyboardLayer, isEditingText } from "../dialog/useKeyboardLayer";
@@ -32,6 +33,15 @@ interface ArtworkListProps {
   active?: boolean;
   /** 侧栏重复点击当前项的计数：变化时重取当前查询首屏（保留筛选与随机种子） */
   refreshSignal?: number;
+  /** 作品入库后，在前台复查已加载的页。 */
+  refreshOnImport?: boolean;
+}
+
+interface ListRequest {
+  key: string;
+  page: number;
+  retry: number;
+  replace?: boolean;
 }
 
 /**
@@ -41,8 +51,8 @@ interface ArtworkListProps {
  * 筛选条件变化会清空累积结果、退回第 1 批——否则新旧条件的结果会混在一起。
  *
  * 列表只在首次访问时挂载（`ViewStack` 不卸载已访问页面），切页回来保持
- * 已加载数据与分页；只有重复点当前侧栏项（`refreshSignal`）才重取首屏。
- * 隐藏时（别的页面/另一个模式）不发请求，避免后台整页重拉。
+ * 已加载数据与分页。重复点当前侧栏项会刷新首屏，在线入库会在相关列表回到前台时复查已加载的页。
+ * 已发出的请求可以在页面隐藏时完成。
  */
 export function ArtworkList({
   extraQuery,
@@ -51,6 +61,7 @@ export function ArtworkList({
   onChanged,
   active = true,
   refreshSignal,
+  refreshOnImport = false,
 }: ArtworkListProps) {
   const q = useUi((state) => state.q);
   const sort = useUi((state) => state.sort);
@@ -67,12 +78,12 @@ export function ArtworkList({
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
   const libraryEpoch = useUi((state) => state.libraryEpoch);
+  const importEpoch = useUi((state) => refreshOnImport ? state.artworkImportEpoch : 0);
 
   const [debouncedQ, setDebouncedQ] = useState(q);
   const [items, setItems] = useState<ArtworkCard[]>([]);
-  const [request, setRequest] = useState<{ key: string; page: number; retry: number } | null>(
-    null,
-  );
+  const [loadedPage, setLoadedPage] = useState(0);
+  const [request, setRequest] = useState<ListRequest | null>(null);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
@@ -97,6 +108,7 @@ export function ArtworkList({
   const inFlight = useRef(false);
   // 已发起过首屏的查询键：回到同一页不重拉；隐藏期间的改动等回到前台再补
   const loadedKey = useRef<string | null>(null);
+  const handledImport = useRef(importEpoch);
   // 侧栏重复点击的刷新信号
   const lastRefresh = useRef(refreshSignal ?? 0);
   const scrollToTop = useScrollToTop();
@@ -114,8 +126,6 @@ export function ArtworkList({
     ...extraQuery,
   } satisfies ListQuery);
   const listKey = JSON.stringify([queryKey, refreshKey, libraryEpoch]);
-  const page = request?.key === listKey ? request.page : 1;
-  const retry = request?.key === listKey ? request.retry : 0;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQ(q), SEARCH_DEBOUNCE_MS);
@@ -124,43 +134,59 @@ export function ArtworkList({
 
   // 查询或整库版本变化 / 回到前台：同一查询只清空重取一次；隐藏时不发请求
   useEffect(() => {
-    if (!active || loadedKey.current === listKey) return;
-    loadedKey.current = listKey;
-    setRequest({ key: listKey, page: 1, retry: 0 });
-    setItems([]);
-    setTotal(0);
-    setTotalPages(1);
-  }, [active, listKey]);
+    if (!active) return;
+    if (loadedKey.current !== listKey) {
+      loadedKey.current = listKey;
+      setLoadedPage(0);
+      handledImport.current = importEpoch;
+      setRequest({ key: listKey, page: 1, retry: 0 });
+      setItems([]);
+      setTotal(0);
+      setTotalPages(1);
+    } else if (!viewer && handledImport.current !== importEpoch) {
+      handledImport.current = importEpoch;
+      setRequest({ key: listKey, page: Math.max(1, loadedPage), retry: 0, replace: true });
+    }
+  }, [active, importEpoch, listKey, loadedPage, viewer]);
 
   // 只在请求对应的查询仍是当前查询时发请求。
   // 注意不要依赖 active：切页离开时已经发出的请求继续结算，切回来也不会重发；
   // 查询真的变化（listKey 改变）时 cleanup 会把它作废。
   useEffect(() => {
     if (!request || request.key !== listKey) return;
-    const fetchPage = request.page;
+    const { page: fetchPage, replace } = request;
 
     let cancelled = false;
-    const query: ListQuery = { ...JSON.parse(queryKey), page: fetchPage };
+    const query: ListQuery = JSON.parse(queryKey);
     const command = query.q ? CMD.searchArtworks : CMD.listArtworks;
 
     inFlight.current = true;
     setError(null);
-    setLoading(fetchPage === 1);
-    setLoadingMore(fetchPage > 1);
+    setLoading(fetchPage === 1 && !replace);
+    setLoadingMore(fetchPage > 1 || Boolean(replace));
 
-    call<Page<ArtworkCard>>(command, { query })
-      .then((result) => {
-        if (cancelled) return;
-        setItems((previous) => {
-          // 删除后重取时可能出现重复 id，按 id 去重
-          const seen = new Set(fetchPage === 1 ? [] : previous.map((item) => item.id));
-          const fresh = result.items.filter((item) => !seen.has(item.id));
-          return fetchPage === 1 ? fresh : [...previous, ...fresh];
-        });
-        setTotal(result.total);
-        setTotalPages(result.total_pages);
-        setError(null);
-      })
+    const fetchPages = async () => {
+      let result = await call<Page<ArtworkCard>>(command, { query: { ...query, page: replace ? 1 : fetchPage } });
+      const incoming = [...result.items];
+      // 保留当前列表，直到已加载的页全部复查完，避免滚动位置随骨架屏归零。
+      if (replace) {
+        for (let next = 2; !cancelled && next <= Math.min(fetchPage, result.total_pages); next += 1) {
+          result = await call<Page<ArtworkCard>>(command, { query: { ...query, page: next } });
+          incoming.push(...result.items);
+        }
+      }
+      if (cancelled) return;
+      setLoadedPage(result.page);
+      setItems((previous) => {
+        const merged = new Map((replace || fetchPage === 1 ? [] : previous).map((card) => [card.id, card]));
+        for (const card of incoming) if (!merged.has(card.id)) merged.set(card.id, card);
+        return [...merged.values()];
+      });
+      setTotal(result.total);
+      setTotalPages(result.total_pages);
+    };
+
+    void fetchPages()
       .catch((reason: unknown) => {
         if (cancelled) return;
         setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
@@ -189,21 +215,21 @@ export function ArtworkList({
   }, [active, refreshSignal, scrollToTop]);
 
   const loadMore = useCallback(() => {
-    if (inFlight.current || loading || error || page >= totalPages) return;
+    if (!active || inFlight.current || loading || error || loadedPage >= totalPages) return;
     inFlight.current = true;
-    setRequest({ key: listKey, page: page + 1, retry: 0 });
-  }, [listKey, loading, error, page, totalPages]);
+    setRequest({ key: listKey, page: loadedPage + 1, retry: 0 });
+  }, [active, listKey, loadedPage, loading, error, totalPages]);
 
   const retryPage = () => {
-    if (inFlight.current) return;
+    if (!active || inFlight.current || !request || request.key !== listKey) return;
     inFlight.current = true;
-    setRequest({ key: listKey, page, retry: retry + 1 });
+    setRequest({ ...request, retry: request.retry + 1 });
   };
 
   // 底部哨兵：出现即加载下一批。提前 800px 预取，滚动时才不会卡顿。
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || error) return;
+    if (!active || !sentinel || error) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -214,7 +240,7 @@ export function ArtworkList({
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [error, loadMore]);
+  }, [active, error, loadMore]);
 
   // Ctrl+A 全选当前已加载的作品（输入框里不抢键）
   useEffect(() => {
@@ -319,7 +345,7 @@ export function ArtworkList({
   };
 
   const showBar = Boolean(onBack || heading || filtered);
-  const hasMore = page < totalPages;
+  const hasMore = loadedPage < totalPages;
 
   return (
     <div
@@ -333,11 +359,7 @@ export function ArtworkList({
     >
       {showBar && (
         <div className="mb-4 flex h-10 items-center gap-3">
-          {onBack && (
-            <Button onClick={onBack} icon={<ArrowLeft size={14} />}>
-                返回
-              </Button>
-          )}
+          {onBack && <PageBackButton onBack={onBack} />}
           {heading && <span className="text-body text-text">{heading}</span>}
           {filtered && <span className="text-micro text-text-2">{summary}</span>}
           {filtered && (
@@ -441,7 +463,8 @@ export function ArtworkList({
           initialIndex={viewer.index}
           hasMore={hasMore}
           onLoadMore={loadMore}
-          loadMoreError={page > 1 ? error?.message : undefined}
+          loadingMore={loadingMore}
+          loadMoreError={loadedPage > 0 ? error?.message : undefined}
           onRetryLoadMore={retryPage}
           onClose={() => setViewer(null)}
           onChanged={refresh}

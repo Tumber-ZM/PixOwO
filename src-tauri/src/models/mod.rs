@@ -122,7 +122,13 @@ pub struct AuthorRow {
     pub artwork_count: i64,
     pub avatar_path: Option<String>,
     /// 该作者最近几件作品的缩略图，用于列表卡片的封面条
-    pub covers: Vec<String>,
+    pub covers: Vec<ArtworkCover>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtworkCover {
+    pub path: String,
+    pub is_r18: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -133,6 +139,7 @@ pub struct TagRow {
     pub count: i64,
     /// 该标签下随机一张作品的缩略图，用于标签画廊的封面
     pub cover_path: Option<String>,
+    pub cover_is_r18: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -164,6 +171,7 @@ pub struct JobSnapshot {
 pub struct BookmarkSub {
     pub pixiv_user_id: i64,
     pub name: Option<String>,
+    pub avatar_path: Option<String>,
     pub last_pid: Option<i64>,
     pub auto_download: bool,
     /// `public` = 对方的公开收藏；`private` = 当前登录账号自己的收藏
@@ -219,6 +227,8 @@ pub struct SettingsView {
 pub struct AccountView {
     pub id: String,
     pub name: String,
+    pub pixiv_user_id: Option<i64>,
+    pub avatar_path: Option<String>,
     pub is_active: bool,
     pub has_token: bool,
     pub has_web_session: bool,

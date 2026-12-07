@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { PixivAvatar } from "../../common/PixivAvatar";
 import { Dialog } from "../../dialog/Dialog";
 import { isAppError } from "../../../lib/ipc";
 import { accountIpc } from "../../../lib/ipcTyped";
@@ -81,6 +82,7 @@ export function NetworkSection({
   onOnlineConcurrencyChange,
 }: NetworkSectionProps) {
   const pushToast = useUi((state) => state.pushToast);
+  const sessionChanging = useUi((state) => state.onlineSessionChanging);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<AccountView | null>(null);
@@ -178,6 +180,11 @@ export function NetworkSection({
               key={account.id}
               className="flex flex-wrap items-center gap-3 rounded-card border border-line px-3 py-2"
             >
+              <PixivAvatar
+                path={account.avatar_path}
+                userId={account.pixiv_user_id}
+                active={!sessionChanging}
+              />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-body text-text">
                   {account.name}

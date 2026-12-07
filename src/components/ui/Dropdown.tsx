@@ -2,22 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 
-export interface DropdownItem {
-  key: string;
+export interface DropdownItem<K extends string = string> {
+  key: K;
   label: string;
   hint?: string;
 }
 
-export interface DropdownProps {
+export interface DropdownProps<K extends string = string> {
   /** 触发按钮内容，如「排序：添加时间 ↓」 */
   label: ReactNode;
-  items: DropdownItem[];
+  items: readonly DropdownItem<K>[];
   value: string;
-  onChange: (key: string) => void;
+  onChange: (key: K) => void;
   /** tri：三态筛选按钮（默认）；box：盒式输入外观 */
   variant?: "tri" | "box";
   /** 可选的无障碍名称；不传则由触发按钮内容充当 */
   ariaLabel?: string;
+  active?: boolean;
 }
 
 /** 与弹层 `w-44` 一致 */
@@ -33,14 +34,15 @@ const MENU_GAP = 8;
  * 键盘：打开时焦点落在当前项，↑/↓ 循环移动，Enter/空格（原生按钮行为）
  * 选中并关闭，Esc 关闭并把焦点还给触发按钮，点击外部关闭。
  */
-export function Dropdown({
+export function Dropdown<K extends string>({
   label,
   items,
   value,
   onChange,
   variant = "tri",
   ariaLabel,
-}: DropdownProps) {
+  active,
+}: DropdownProps<K>) {
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -96,7 +98,7 @@ export function Dropdown({
     itemRefs.current[next]?.focus();
   };
 
-  const select = (key: string) => {
+  const select = (key: K) => {
     onChange(key);
     close(true);
   };
@@ -133,6 +135,7 @@ export function Dropdown({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={ariaLabel}
+        data-active={active}
         onClick={() => {
           if (open) setPosition(null);
           else openMenu();

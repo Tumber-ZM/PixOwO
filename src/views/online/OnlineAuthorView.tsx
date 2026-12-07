@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { UserCheck, UserPlus } from "lucide-react";
 
+import { PageBackButton } from "../../components/layout/PageBackButton";
+import { useScrollToTop } from "../../components/layout/ViewStack";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { Button } from "../../components/ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -14,10 +16,12 @@ export function OnlineAuthorView({
   userId,
   active = true,
   refreshSignal,
+  onBack,
 }: {
   userId: number;
   active?: boolean;
   refreshSignal?: number;
+  onBack?: () => void;
 }) {
   const [user, setUser] = useState<OnlineUser | null>(null);
   const [userError, setUserError] = useState<string | null>(null);
@@ -64,7 +68,8 @@ export function OnlineAuthorView({
 
   return (
     <div className="flex flex-col">
-      <div className="flex items-center gap-4 px-6 pt-5">
+      <div className="flex flex-wrap items-center gap-4 px-6 pt-5">
+        {onBack && <PageBackButton onBack={onBack} />}
         <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-subheading text-text-2">
           {avatar ? (
             <img
@@ -107,6 +112,7 @@ export function OnlineAuthorView({
       {followError && <p className="mt-2 px-6 text-micro text-danger">{followError}</p>}
 
       <OnlineFeed
+        key={userId}
         feedKey={`author:${userId}`}
         active={active}
         refreshSignal={refreshSignal}
@@ -116,5 +122,22 @@ export function OnlineAuthorView({
         emptyHint="换一位作者，或者去推荐与排行榜看看。"
       />
     </div>
+  );
+}
+
+/** 作者详情使用独立的滚动位置，回退时交还来源页。 */
+export function VisitedOnlineAuthor() {
+  const author = useUi((state) => state.onlineAuthor);
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "mine" && Boolean(state.onlineAuthor));
+  const onBack = useUi((state) => state.returnFromOnlineAuthor);
+  const scrollToTop = useScrollToTop();
+  const authorId = author?.id;
+
+  useEffect(() => {
+    if (authorId !== undefined) scrollToTop();
+  }, [authorId, scrollToTop]);
+
+  return authorId === undefined ? null : (
+    <OnlineAuthorView key={authorId} userId={authorId} active={active} onBack={onBack} />
   );
 }

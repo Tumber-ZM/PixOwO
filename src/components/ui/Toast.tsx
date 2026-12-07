@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { useUi } from "../../stores/ui";
 import { IconButton } from "./IconButton";
 
-/** 右下角通知堆叠：挂在 AppShell 根节点内，数据来自 ui store。 */
+/** 右下角通知堆叠：挂在应用根节点内，数据来自 ui store。 */
 export function ToastHost() {
   const toasts = useUi((state) => state.toasts);
   const dismissToast = useUi((state) => state.dismissToast);

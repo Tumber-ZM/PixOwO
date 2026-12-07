@@ -1,78 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, Search, SlidersHorizontal } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { Dialog } from "../dialog/Dialog";
-import { IconButton, TriButton } from "../ui";
+import { LayoutToggle } from "../topbar/LayoutToggle";
+import { TopbarLayout } from "../topbar/TopbarLayout";
+import { Dropdown, IconButton, TriButton } from "../ui";
 import { RANK_MODES } from "./rankModes";
-
-/** 顶栏里的小下拉：和本地排序菜单同一套 tri-btn + 浮层样式 */
-function Menu({
-  label,
-  active,
-  width = "w-44",
-  children,
-}: {
-  label: ReactNode;
-  active?: boolean;
-  width?: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPointerDown = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [open]);
-
-  return (
-    <div className="relative" ref={ref}>
-      <TriButton
-        className="inline-flex items-center gap-1"
-        active={Boolean(active)}
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-      >
-        {label}
-        <ChevronDown size={12} />
-      </TriButton>
-      {open && (
-        <div
-          className={`absolute left-0 top-full z-20 mt-2 ${width} rounded-btn border border-line bg-surface p-1`}
-          onClick={() => setOpen(false)}
-        >
-          {children}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function MenuItem({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      className="flex w-full items-center justify-between rounded-btn px-3 py-2 text-label text-text-2 hover:bg-surface-2"
-      onClick={onClick}
-    >
-      <span>{children}</span>
-      {active && <span className="text-micro text-text-3">当前</span>}
-    </button>
-  );
-}
 
 const TARGETS = [
   { key: "partial", label: "标签·部分" },
@@ -87,10 +21,10 @@ const SORTS = [
 ] as const;
 
 const BOOKMARK_STEPS = [
-  { value: "", label: "不限" },
-  { value: "100", label: "100+" },
-  { value: "1000", label: "1000+" },
-  { value: "5000", label: "5000+" },
+  { key: "", label: "不限" },
+  { key: "100", label: "100+" },
+  { key: "1000", label: "1000+" },
+  { key: "5000", label: "5000+" },
 ] as const;
 
 const DATE_PRESETS = [
@@ -98,6 +32,7 @@ const DATE_PRESETS = [
   { key: "week", label: "最近一周" },
   { key: "month", label: "最近一月" },
   { key: "year", label: "最近一年" },
+  { key: "custom", label: "自定义日期…" },
 ] as const;
 
 /** 本地时区的 YYYY-MM-DD（不能用 toISOString，会差一天） */
@@ -133,7 +68,7 @@ function RankModeMenu() {
 
   return (
     <>
-      <div className="scroll-x-hidden flex min-w-0 items-center gap-1 overflow-x-auto">
+      <div className="flex items-center gap-1">
         {visible.map(({ key, label }) => (
           <TriButton
             key={key}
@@ -240,7 +175,11 @@ function FollowRestrictToggle() {
   );
 }
 
-/** 搜索筛选：四个紧凑下拉，样式与本地画廊顶栏一致 */
+function filterLabel(text: string) {
+  return <>{text}<ChevronDown size={12} /></>;
+}
+
+/** 搜索筛选与本地排序共用下拉组件。 */
 function SearchFilters() {
   const target = useUi((state) => state.onlineSearchTarget);
   const sort = useUi((state) => state.onlineSearchSort);
@@ -248,88 +187,37 @@ function SearchFilters() {
   const start = useUi((state) => state.onlineSearchStart);
   const end = useUi((state) => state.onlineSearchEnd);
   const patch = useUi((state) => state.patchOnlineSearch);
-
   const [dateOpen, setDateOpen] = useState(false);
   const [draftStart, setDraftStart] = useState(start);
   const [draftEnd, setDraftEnd] = useState(end);
 
   const targetLabel = TARGETS.find((item) => item.key === target)?.label ?? "标签·部分";
   const sortLabel = SORTS.find((item) => item.key === sort)?.label ?? "最新";
-  const bookmarkLabel =
-    BOOKMARK_STEPS.find((item) => item.value === bookmarkMin)?.label ??
-    (bookmarkMin ? `${bookmarkMin}+` : "不限");
-  const preset = datePresetOf(start, end);
-  const dateLabel =
-    preset === "custom" || preset === null
-      ? "自定义"
-      : (DATE_PRESETS.find((item) => item.key === preset)?.label ?? "不限");
+  const bookmarkLabel = BOOKMARK_STEPS.find((item) => item.key === bookmarkMin)?.label ?? `${bookmarkMin}+`;
+  const preset = datePresetOf(start, end) ?? "custom";
+  const dateLabel = preset === "custom" ? "自定义" : DATE_PRESETS.find((item) => item.key === preset)?.label;
 
   return (
     <>
-      <Menu label={`范围：${targetLabel}`}>
-        {TARGETS.map((item) => (
-          <MenuItem
-            key={item.key}
-            active={target === item.key}
-            onClick={() => patch({ target: item.key })}
-          >
-            {item.label}
-          </MenuItem>
-        ))}
-      </Menu>
-
-      <Menu label={`排序：${sortLabel}`}>
-        {SORTS.map((item) => (
-          <MenuItem
-            key={item.key}
-            active={sort === item.key}
-            onClick={() => patch({ sort: item.key })}
-          >
-            {item.label}
-          </MenuItem>
-        ))}
-      </Menu>
-
-      <Menu label={`收藏：${bookmarkLabel}`}>
-        {BOOKMARK_STEPS.map((item) => (
-          <MenuItem
-            key={item.label}
-            active={bookmarkMin === item.value}
-            onClick={() => patch({ bookmarkMin: item.value })}
-          >
-            {item.label}
-          </MenuItem>
-        ))}
-      </Menu>
-
-      <Menu label={`日期：${dateLabel}`} active={preset !== null && preset !== "all"}>
-        {DATE_PRESETS.map((item) => (
-          <MenuItem
-            key={item.key}
-            active={preset === item.key}
-            onClick={() => {
-              if (item.key === "all") patch({ start: "", end: "" });
-              else if (item.key === "week") patch({ start: localDate(7), end: "" });
-              else if (item.key === "month") patch({ start: localDate(30), end: "" });
-              else patch({ start: localDate(365), end: "" });
-            }}
-          >
-            {item.label}
-          </MenuItem>
-        ))}
-        <div className="my-1 h-px bg-line" />
-        <button
-          type="button"
-          className="flex w-full items-center rounded-btn px-3 py-2 text-label text-text-2 hover:bg-surface-2"
-          onClick={() => {
+      <Dropdown label={filterLabel(`范围：${targetLabel}`)} items={TARGETS} value={target}
+        onChange={(key) => patch({ target: key })} />
+      <Dropdown label={filterLabel(`排序：${sortLabel}`)} items={SORTS} value={sort}
+        onChange={(key) => patch({ sort: key })} />
+      <Dropdown label={filterLabel(`收藏：${bookmarkLabel}`)} items={BOOKMARK_STEPS} value={bookmarkMin}
+        onChange={(key) => patch({ bookmarkMin: key })} />
+      <Dropdown label={filterLabel(`日期：${dateLabel}`)} items={DATE_PRESETS} value={preset}
+        active={preset !== "all"}
+        onChange={(key) => {
+          if (key === "custom") {
             setDraftStart(start);
             setDraftEnd(end);
             setDateOpen(true);
-          }}
-        >
-          自定义日期…
-        </button>
-      </Menu>
+          } else {
+            const days = { week: 7, month: 30, year: 365 } as const;
+            patch({ start: key === "all" ? "" : localDate(days[key]), end: "" });
+          }
+        }}
+      />
 
       <Dialog
         open={dateOpen}
@@ -383,32 +271,29 @@ export function OnlineTopbar() {
   }, [query]);
 
   return (
-    <header className="flex h-topbar shrink-0 items-center gap-3 border-b border-line bg-paper px-6">
-      {view === "search" && (
-        <>
-          <form
-            className="flex min-w-0 max-w-[320px] flex-1 items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submitOnlineQuery(draft.trim());
-            }}
-          >
-            <Search size={16} className="shrink-0 text-text-3" />
-            <input
-              className="box-input"
-              placeholder="搜索 Pixiv 作品 / 标签…"
-              value={draft}
-              onChange={(event) => setDraft(event.currentTarget.value)}
-              aria-label="搜索 Pixiv 作品或标签"
-            />
-          </form>
-          <SearchFilters />
-        </>
-      )}
-
+    <TopbarLayout search={view === "search" && (
+      <form
+        className="flex min-w-0 items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          submitOnlineQuery(draft.trim());
+        }}
+      >
+        <Search size={16} className="shrink-0 text-text-3" />
+        <input
+          className="box-input"
+          placeholder="搜索 Pixiv 作品 / 标签…"
+          value={draft}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          aria-label="搜索 Pixiv 作品或标签"
+        />
+      </form>
+    )}>
+      {view === "search" && <SearchFilters />}
       {view === "recommended" && <RecommendModeToggle />}
       {view === "ranking" && <RankModeMenu />}
       {(view === "following" || view === "followingUsers") && <FollowRestrictToggle />}
-    </header>
+      {view !== "downloads" && view !== "followingUsers" && <LayoutToggle online />}
+    </TopbarLayout>
   );
 }

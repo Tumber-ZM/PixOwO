@@ -60,33 +60,36 @@ export interface OnlineImageState {
  * 重试一次往往就好了，还不行也至少让人知道是图挂了。
  */
 export function useOnlineImage(url: string | null | undefined): OnlineImageState {
-  const [src, setSrc] = useState<string | null>(() => (url ? (cache.get(url) ?? null) : null));
+  const [loaded, setLoaded] = useState<{ url: string; src: string } | null>(() => {
+    const hit = url ? cache.get(url) : undefined;
+    return url && hit ? { url, src: hit } : null;
+  });
   const [error, setError] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!url) {
-      setSrc(null);
+      setLoaded(null);
       setError(false);
       setMessage(null);
       return undefined;
     }
     const hit = cache.get(url);
     if (hit) {
-      setSrc(hit);
+      setLoaded({ url, src: hit });
       setError(false);
       setMessage(null);
       return undefined;
     }
 
     let cancelled = false;
-    setSrc(null);
+    setLoaded(null);
     setError(false);
     setMessage(null);
     resolveOnlineImage(url)
       .then((value) => {
-        if (!cancelled) setSrc(value);
+        if (!cancelled) setLoaded({ url, src: value });
       })
       .catch((reason: unknown) => {
         if (cancelled) return;
@@ -120,10 +123,11 @@ export function useOnlineImage(url: string | null | undefined): OnlineImageState
     // 文件可能已被缓存清理删掉，或后端把错误页当成了图片。
     // 这里不清 attempt，避免坏图无限自动重试；交给用户点重试。
     cache.delete(url);
-    setSrc(null);
+    setLoaded(null);
     setError(true);
     setMessage("图片解码失败，请重试");
   }, [url]);
 
+  const src = loaded?.url === url ? (loaded?.src ?? null) : null;
   return { src, error, message, retry, handleImageError };
 }

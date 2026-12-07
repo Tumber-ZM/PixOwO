@@ -3,6 +3,11 @@ import { X } from "lucide-react";
 import { Button, Field, IconButton, SectionCard, SegmentedControl, Switch } from "../../ui";
 import { useUi } from "../../../stores/ui";
 
+const SAFE_MODE_OPTIONS = [
+  { value: "all", label: "模糊全部" },
+  { value: "r18", label: "只模糊 R18" },
+];
+
 const PREVIEW_QUALITY_OPTIONS = [
   { value: "medium", label: "中图" },
   { value: "large", label: "大图" },
@@ -83,6 +88,8 @@ export function BrowseSection({
 }: BrowseSectionProps) {
   const safeMode = useUi((state) => state.safeMode);
   const toggleSafeMode = useUi((state) => state.toggleSafeMode);
+  const safeModePolicy = useUi((state) => state.safeModePolicy);
+  const setSafeModePolicy = useUi((state) => state.setSafeModePolicy);
   const muteTags = useUi((state) => state.muteTags);
   const muteUsers = useUi((state) => state.muteUsers);
 
@@ -117,8 +124,16 @@ export function BrowseSection({
       </SectionCard>
 
       <SectionCard title="内容显示">
-        <Field label="安全模式" description="模糊所有图片，侧栏可快速切换">
-          <Switch checked={safeMode} onChange={() => toggleSafeMode()} label="安全模式" />
+        <Field label="安全模式" description="可在侧栏或作品查看器里快速切换。">
+          <Switch checked={safeMode} onChange={toggleSafeMode} label="安全模式" />
+        </Field>
+        <Field label="安全模式策略" description="开启安全模式时生效，适用于本地和在线模式。">
+          <SegmentedControl
+            value={safeModePolicy}
+            options={SAFE_MODE_OPTIONS}
+            onChange={(value) => setSafeModePolicy(value === "r18" ? "r18" : "all")}
+            ariaLabel="安全模式策略"
+          />
         </Field>
         <Field
           label="收藏后自动下载"

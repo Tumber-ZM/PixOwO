@@ -57,12 +57,13 @@ function AuthorCard({ row, onOpen }: { row: AuthorRow; onOpen: () => void }) {
     <button type="button" className="author-card" onClick={onOpen} title={row.name}>
       <div className="grid grid-cols-3 gap-px bg-line">
         {Array.from({ length: 3 }).map((_, index) => {
-          const path = covers[index];
+          const cover = covers[index];
           return (
             <div key={index} className="aspect-square overflow-hidden bg-surface-2">
-              {path && (
+              {cover && (
                 <img
-                  src={convertFileSrc(path)}
+                  src={convertFileSrc(cover.path)}
+                  data-r18={cover.is_r18 || undefined}
                   alt=""
                   className="h-full w-full object-cover"
                   loading="lazy"
@@ -188,6 +189,7 @@ export function Authors() {
   if (current) {
     return (
       <ArtworkList
+        refreshOnImport
         extraQuery={{ author_id: current.id }}
         heading={current.name}
         active={active}

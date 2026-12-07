@@ -197,15 +197,26 @@ export function SettingsPanel() {
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
   const [checkOnStart, setCheckOnStart] = useState(true);
 
-  /** 账号列表与当前账号状态一起刷新：切换后 token / 网页会话标记要跟着变。 */
+  const accountRequest = useRef(0);
+  /** 账号列表与当前账号状态一起刷新。旧 token 账号在首次识别后补上 Pixiv ID。 */
   const loadAccounts = async () => {
+    const request = ++accountRequest.current;
+    const session = useUi.getState().onlineSession;
+    const isCurrent = () => request === accountRequest.current && session === useUi.getState().onlineSession;
     try {
       const list = await accountIpc.list();
+      if (!isCurrent()) return;
       setAccounts(list);
       const active = list.find((account) => account.is_active);
       setHasWebSession(active?.has_web_session ?? false);
+      if (active?.has_token && !active.pixiv_user_id && !useUi.getState().onlineSessionChanging) {
+        void call(CMD.onlineSelf)
+          .then(() => isCurrent() ? accountIpc.list() : null)
+          .then((updated) => { if (updated && isCurrent()) setAccounts(updated); })
+          .catch(() => undefined);
+      }
     } catch (reason: unknown) {
-      setError(isAppError(reason) ? reason.message : String(reason));
+      if (isCurrent()) setError(isAppError(reason) ? reason.message : String(reason));
     }
   };
 

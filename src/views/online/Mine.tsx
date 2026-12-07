@@ -11,14 +11,10 @@ import type { OnlineSelf } from "../../types/ipc";
 import { OnlineAuthorView } from "./OnlineAuthorView";
 import { OnlineEmpty } from "./OnlineEmpty";
 
-/**
- * 「我的主页」：没指定作者时先认出当前账号，再按作者页渲染。
- * 从查看器点作者名进来时用 `onlineAuthor`，这里就不再请求自己。
- */
+/** 当前账号的公开主页与作品。 */
 export function Mine() {
   const { hasToken } = useOnlineAuth();
-  const author = useUi((state) => state.onlineAuthor);
-  const active = useUi((state) => state.mode === "online" && state.onlineView === "mine");
+  const active = useUi((state) => state.mode === "online" && state.onlineView === "mine" && !state.onlineAuthor);
   const refreshSignal = useUi((state) => state.onlineViewActivate.mine);
   const [self, setSelf] = useState<OnlineSelf | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +22,7 @@ export function Mine() {
 
   useEffect(() => {
     // 只看自己主页时才需要认账号；切到这个分区才请求，避免隐藏页面偷偷发请求
-    if (author || !hasToken || !active || self !== null) return undefined;
+    if (!hasToken || !active || self !== null) return undefined;
     let cancelled = false;
     setError(null);
     call<OnlineSelf>(CMD.onlineSelf)
@@ -39,11 +35,11 @@ export function Mine() {
     return () => {
       cancelled = true;
     };
-  }, [active, author, hasToken, attempt, self]);
+  }, [active, hasToken, attempt, self]);
 
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.mine} icon={UserRound} />;
 
-  const userId = author?.id ?? self?.user_id ?? null;
+  const userId = self?.user_id ?? null;
   if (userId === null) {
     return (
       <EmptyState

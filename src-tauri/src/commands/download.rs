@@ -374,6 +374,11 @@ fn collect_existing(dir: &Path, prefix: &str) -> Vec<DownloadedFile> {
     out
 }
 
+pub(super) fn cached_avatar_path(data_dir: &Path, pixiv_user_id: i64) -> Option<String> {
+    let path = data_dir.join("avatars").join(format!("{pixiv_user_id}.png"));
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
 /// 作者头像落到 `data_dir/avatars/<pixiv_user_id>.png`（旧项目同路径）。
 ///
 /// 只有「文件不存在」或「库里的头像地址变了」才重下：作者换头像后要能跟着更新。

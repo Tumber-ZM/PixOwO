@@ -494,22 +494,14 @@ impl PixivClient {
             *guard = Some(shape);
         }
 
-        // Pixiv 换票会下发新的 refresh token，旧的那张随时可能被吊销。
-        // 写回设置并更新内存，否则客户端跑一阵子就会整个失效。
-        // 返回 false 说明用户刚在设置里换了新 token，以文件为准，不覆盖。
-        if let Some(rotated) = body
+        let rotated = body
             .pointer("/response/refresh_token")
             .and_then(Value::as_str)
             .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-        {
-            if rotated != refresh_token
-                && settings::replace_refresh_token(&refresh_token, &rotated).unwrap_or(false)
-            {
-                if let Ok(mut guard) = self.refresh_token.lock() {
-                    *guard = rotated;
-                }
+            .filter(|value| !value.is_empty() && *value != refresh_token);
+        if settings::record_account_refresh(&refresh_token, rotated, user_id).unwrap_or(false) {
+            if let (Some(rotated), Ok(mut guard)) = (rotated, self.refresh_token.lock()) {
+                *guard = rotated.to_owned();
             }
         }
 
@@ -1079,12 +1071,12 @@ impl PixivClient {
             .map_err(|error| AppError::internal(format!("作者信息无法解析：{error}")))
     }
 
-    /// 取用户头像地址（`/v1/user/detail`）。
+    /// 取用户头像地址，复用在线作者详情的短期缓存。
     pub async fn user_avatar_url(&self, user_id: i64) -> AppResult<Option<String>> {
-        let body = self.user_detail_body(user_id).await?;
+        let body = self.online_user_detail_body(user_id).await?;
         Ok(body
-            .pointer("/user/profile_image_urls/medium")
-            .and_then(Value::as_str)
+            .pointer("/user/profile_image_urls")
+            .and_then(pick_avatar_url)
             .map(str::to_string))
     }
 
@@ -2459,10 +2451,14 @@ impl PixivClient {
         Ok(OnlineUserPage { items, next })
     }
 
+    async fn online_user_detail_body(&self, user_id: i64) -> AppResult<Value> {
+        let url = format!("{API_BASE}/v1/user/detail?user_id={user_id}&filter=for_android");
+        self.api_get_online(&url).await
+    }
+
     /// 用户详情：名字、头像、简介、作品/关注数、是否已关注。
     pub async fn user_detail(&self, user_id: i64) -> AppResult<OnlineUser> {
-        let url = format!("{API_BASE}/v1/user/detail?user_id={user_id}&filter=for_android");
-        let value = self.api_get_online(&url).await?;
+        let value = self.online_user_detail_body(user_id).await?;
         let user = value
             .get("user")
             .ok_or_else(|| AppError::not_found("找不到这个用户"))?;

@@ -8,7 +8,7 @@ use crate::commands::download;
 use crate::commands::task::{TaskKind, TaskRegistry, TaskSlot, TaskUpdate};
 use crate::db;
 use crate::error::{AppError, AppResult};
-use crate::models::{AuthorRow, BookmarkSub, ListQuery, Page, SubPreview, TagRow};
+use crate::models::{ArtworkCover, AuthorRow, BookmarkSub, ListQuery, Page, SubPreview, TagRow};
 use crate::net::pixiv::{AuthShape, PixivClient};
 use crate::platform::paths;
 
@@ -23,6 +23,29 @@ fn open_library() -> AppResult<db::LibraryConnection> {
 fn like_pattern(q: Option<&str>) -> Option<String> {
     let keyword = q.map(str::trim).filter(|s| !s.is_empty())?;
     Some(format!("%{}%", crate::db::query::escape_like(keyword)))
+}
+
+const COVER_R18_SQL: &str = "SELECT EXISTS (
+    SELECT 1 FROM artworks w
+    JOIN artwork_tags at ON at.artwork_id = w.id
+    JOIN tags t ON t.id = at.tag_id
+    WHERE w.pixiv_id = ?1 AND t.name IN ('R-18', 'R-18G')
+)";
+
+fn artwork_cover(
+    rating: &mut rusqlite::Statement<'_>,
+    data_dir: &Path,
+    pixiv_id: i64,
+) -> AppResult<Option<ArtworkCover>> {
+    let path = data_dir.join("thumbnails").join(format!("{pixiv_id}.jpg"));
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let is_r18 = rating.query_row([pixiv_id], |row| row.get(0))?;
+    Ok(Some(ArtworkCover {
+        path: path.to_string_lossy().into_owned(),
+        is_r18,
+    }))
 }
 
 /// 作者列表。每个作者带上最近 3 件作品的缩略图，供列表卡片做封面条。
@@ -63,34 +86,24 @@ pub fn list_authors_with(
         ))
     })?;
 
+    let mut rating = conn.prepare(COVER_R18_SQL)?;
     let mut out = Vec::new();
     for row in rows {
         let (id, pixiv_user_id, name, artwork_count, profile_image, cover_ids) = row?;
-        let covers = cover_ids
-            .into_iter()
-            .flatten()
-            .filter_map(|pixiv_id| {
-                let candidate = data_dir.join("thumbnails").join(format!("{pixiv_id}.jpg"));
-                candidate
-                    .is_file()
-                    .then(|| candidate.to_string_lossy().to_string())
-            })
-            .collect();
+        let mut covers = Vec::new();
+        for pixiv_id in cover_ids.into_iter().flatten() {
+            if let Some(cover) = artwork_cover(&mut rating, data_dir, pixiv_id)? {
+                covers.push(cover);
+            }
+        }
 
         out.push(AuthorRow {
             id,
             pixiv_user_id,
             name,
             artwork_count,
-            avatar_path: {
-                // 优先本地缓存的头像（同步/订阅时下到 avatars/），其次旧库里的 URL
-                let cached = data_dir.join("avatars").join(format!("{pixiv_user_id}.png"));
-                if cached.is_file() {
-                    Some(cached.to_string_lossy().to_string())
-                } else {
-                    profile_image.filter(|value| !value.trim().is_empty())
-                }
-            },
+            avatar_path: download::cached_avatar_path(data_dir, pixiv_user_id)
+                .or_else(|| profile_image.filter(|value| !value.trim().is_empty())),
             covers,
         });
     }
@@ -160,22 +173,21 @@ pub fn list_tags_with(
         },
     )?;
 
+    let mut rating = conn.prepare(COVER_R18_SQL)?;
     let mut items = Vec::with_capacity(page_size as usize);
     for row in rows {
         let (id, name, translated_name, count, cover_pixiv_id) = row?;
-        // 封面统一走 400px 缩略图，不直接引原图
-        let cover_path = cover_pixiv_id.and_then(|pixiv_id| {
-            let candidate = data_dir.join("thumbnails").join(format!("{pixiv_id}.jpg"));
-            candidate
-                .is_file()
-                .then(|| candidate.to_string_lossy().to_string())
-        });
+        let cover = cover_pixiv_id
+            .map(|pixiv_id| artwork_cover(&mut rating, data_dir, pixiv_id))
+            .transpose()?
+            .flatten();
         items.push(TagRow {
             id,
             name,
             translated_name,
             count,
-            cover_path,
+            cover_is_r18: cover.as_ref().is_some_and(|cover| cover.is_r18),
+            cover_path: cover.map(|cover| cover.path),
         });
     }
 
@@ -209,11 +221,8 @@ pub fn author_avatar_with(
         )
         .map_err(|_| AppError::not_found(format!("作者 {author_id} 不存在")))?;
 
-    let candidate = data_dir
-        .join("avatars")
-        .join(format!("{pixiv_user_id}.png"));
-    if candidate.is_file() {
-        return Ok(Some(candidate.to_string_lossy().to_string()));
+    if let Some(path) = download::cached_avatar_path(data_dir, pixiv_user_id) {
+        return Ok(Some(path));
     }
 
     if let Some(path) = profile_image.filter(|p| !p.is_empty()) {
@@ -229,6 +238,7 @@ fn sub_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BookmarkSub> {
     Ok(BookmarkSub {
         pixiv_user_id: row.get(0)?,
         name: row.get(1)?,
+        avatar_path: None,
         last_pid: row.get(2)?,
         auto_download: row.get::<_, i64>(3)? != 0,
         last_checked: row.get(4)?,
@@ -481,7 +491,12 @@ pub async fn list_bookmark_subs() -> AppResult<Vec<BookmarkSub>> {
     }
 
     let conn = open_library()?;
-    list_subs_with(&conn)
+    let data_dir = paths::data_dir()?;
+    let mut subs = list_subs_with(&conn)?;
+    for sub in &mut subs {
+        sub.avatar_path = download::cached_avatar_path(&data_dir, sub.pixiv_user_id);
+    }
+    Ok(subs)
 }
 
 /// 逐个把缺失的订阅昵称补进库；失败/超时都由调用方吞掉。
@@ -696,6 +711,28 @@ mod tests {
         let stats = crate::commands::artworks::stats_with(&conn).unwrap();
         assert_eq!(stats.artworks, before - 1, "隐藏作品不计入作品总数");
         assert_eq!(stats.deleted, 1, "隐藏数量单独统计");
+    }
+
+    #[test]
+    fn cover_rating_comes_from_the_artwork_not_the_gallery_tag() {
+        let conn = memory_db();
+        conn.execute("UPDATE tags SET name = 'R-18G' WHERE id = 1", [])
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("pixowo-cover-test-{}", std::process::id()));
+        let thumbnails = dir.join("thumbnails");
+        std::fs::create_dir_all(&thumbnails).unwrap();
+        for pixiv_id in [100, 101, 102] {
+            std::fs::write(thumbnails.join(format!("{pixiv_id}.jpg")), []).unwrap();
+        }
+        let authors = list_authors_with(&conn, &dir, None).unwrap();
+        let tags = list_tags_with(&conn, &dir, &ListQuery::default()).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            authors[0].covers.iter().map(|cover| cover.is_r18).collect::<Vec<_>>(),
+            [false, true, true]
+        );
+        assert!(tags.items.iter().any(|tag| tag.name == "R-18G" && tag.cover_is_r18));
+        assert!(tags.items.iter().any(|tag| tag.name == "风景" && !tag.cover_is_r18));
     }
 
     #[test]

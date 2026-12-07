@@ -3,6 +3,7 @@ import { Bookmark, Plus, Search } from "lucide-react";
 
 import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
+import { PixivAvatar } from "../components/common/PixivAvatar";
 import { Button } from "../components/ui";
 import { useScrollToTop } from "../components/layout/ViewStack";
 import { CMD, call, isAppError } from "../lib/ipc";
@@ -228,8 +229,9 @@ export function BookmarkSubs() {
           {visibleRows.map((row) => (
             <div
               key={row.pixiv_user_id}
-              className="flex h-[88px] items-center gap-4 border-b border-line"
+              className="flex min-h-[88px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-line py-3"
             >
+              <PixivAvatar path={row.avatar_path} userId={row.pixiv_user_id} active={active} />
               <div className="min-w-0 flex-1">
                 <p className="truncate-1 text-body text-text">
                   {displayName(row.name, row.pixiv_user_id)}

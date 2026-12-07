@@ -69,6 +69,7 @@ export const CMD = {
   onlineSelf: "online_self",
   onlineIllustDetail: "online_illust_detail",
   onlineUserIllusts: "online_user_illusts",
+  onlineUserAvatar: "online_user_avatar",
   onlineUserDetail: "online_user_detail",
   onlineFollowUser: "online_follow_user",
   onlineFollowingUsers: "online_following_users",

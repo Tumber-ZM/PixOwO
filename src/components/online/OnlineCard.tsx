@@ -1,30 +1,29 @@
-import { Bookmark, Download, Layers, RotateCw } from "lucide-react";
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Bookmark, Download } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { muteTag, muteUser } from "../../lib/mute";
 import { openIllustPage } from "../../lib/pixivWeb";
+import type { Layout } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust } from "../../types/ipc";
 import { ContextMenu, type MenuItem } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
 import { TriButton } from "../ui";
+import { WallAction, WallCard } from "../wall/WallCard";
 import { useOnlineAuth } from "./OnlineAuth";
 
 interface OnlineCardProps {
   item: OnlineIllust;
+  layout: Layout;
   onOpen: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
   bookmarked: boolean;
   resolveOriginal?: boolean;
 }
 
-/**
- * 在线作品卡片：延续本地瀑布流卡片的视觉（`.wall-tile`），
- * 图片按原始比例铺满，悬停浮出标题与快捷操作。
- */
-function OnlineCardView({ item, onOpen, onBookmark, bookmarked, resolveOriginal }: OnlineCardProps) {
+function OnlineCardView({ item, layout, onOpen, onBookmark, bookmarked, resolveOriginal }: OnlineCardProps) {
   const { previewQuality } = useOnlineAuth();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [tagPicker, setTagPicker] = useState(false);
@@ -69,24 +68,7 @@ function OnlineCardView({ item, onOpen, onBookmark, bookmarked, resolveOriginal 
       : item.url_original || resolvedOriginal || large;
   }
   const { src, error: imageError, retry, handleImageError } = useOnlineImage(preferred);
-  // 宽高比来自接口元数据；拿不到就不锁比例，让图片自然撑开一次
-  const lockRatio = item.width > 0 && item.height > 0;
-  const ratio = lockRatio ? item.width / item.height : 3 / 4;
-
-
-
-  const stop = (event: MouseEvent<HTMLElement>) => {
-    event.stopPropagation();
-    event.preventDefault();
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onOpen(item);
-    }
-  };
+  const ratio = item.width > 0 && item.height > 0 ? item.width / item.height : undefined;
 
   const fail = (reason: unknown) => {
     setMuteError(isAppError(reason) ? reason.message : String(reason));
@@ -125,123 +107,33 @@ function OnlineCardView({ item, onOpen, onBookmark, bookmarked, resolveOriginal 
 
   return (
     <>
-      <div
-        ref={cardRef}
-        className="wall-tile overflow-hidden"
-        role="button"
-        tabIndex={0}
+      <WallCard
+        cardRef={cardRef}
+        layout={layout}
         title={item.title || `Pixiv ${item.illust_id}`}
-        style={lockRatio ? { aspectRatio: String(ratio) } : undefined}
-        onClick={() => onOpen(item)}
-        onKeyDown={handleKeyDown}
+        author={item.user_name || "未知作者"}
+        stats={String(item.total_bookmarks)}
+        src={src}
+        aspectRatio={ratio}
+        badges={{ r18: item.is_r18, ai: item.ai_type === 2, gif: item.is_ugoira, pages: item.page_count }}
+        onImageError={handleImageError}
+        onRetryImage={imageError ? retry : undefined}
+        onOpen={() => onOpen(item)}
         onContextMenu={(event) => {
           event.preventDefault();
           setMenu({ x: event.clientX, y: event.clientY });
         }}
-      >
-        {src ? (
-          <img
-            src={src}
-            alt=""
-            loading="lazy"
-            decoding="async"
-            onError={handleImageError}
-            // 淡入交给 CSS 动画：用 state 控制 opacity 时，缓存命中的图
-            // 会在 onLoad 之后才被 effect 置回 0，永远不显示
-            className="online-tile-img"
-            // 内联样式压过 `.wall-tile img { height:auto }`：
-            // 盒子尺寸在加载前后不变，列高就不会被图片撑得抖一下
-            style={
-              lockRatio
-                ? {
-                    position: "absolute",
-                    inset: 0,
-                    width: "100%",
-                    height: "100%",
-                    objectFit: "cover",
-                  }
-                : {
-                    // 没有宽高元数据时只能让图片自己撑开，此时不锁盒子尺寸
-                    display: "block",
-                    width: "100%",
-                    height: "auto",
-                  }
-            }
-          />
-        ) : imageError ? (
-          <button
-            type="button"
-            className={`wall-tile-placeholder border-0 bg-transparent p-0 ${lockRatio ? "absolute inset-0" : ""}`}
-            style={lockRatio ? undefined : { aspectRatio: String(ratio) }}
-            title="图片加载失败，点击重试"
-            aria-label="图片加载失败，点击重试"
-            onClick={(event) => {
-              stop(event);
-              retry();
-            }}
-          >
-            <RotateCw size={14} className="text-text-3" />
-          </button>
-        ) : (
-          <span
-            className={`wall-tile-placeholder ${lockRatio ? "absolute inset-0" : ""}`}
-            style={lockRatio ? undefined : { aspectRatio: String(ratio) }}
-          />
+        actions={(
+          <>
+            <WallAction label={bookmarked ? "取消收藏" : "收藏"} active={bookmarked} onClick={() => onBookmark(item)}>
+              <Bookmark size={11} fill={bookmarked ? "currentColor" : "none"} />
+            </WallAction>
+            <WallAction label="下载到本地库" onClick={() => downloadOnlineIllust(item)}>
+              <Download size={11} />
+            </WallAction>
+          </>
         )}
-
-        <div className="absolute left-1.5 top-1.5 flex flex-wrap gap-1">
-          {item.is_r18 && <span className="badge badge-r18">R18</span>}
-          {item.ai_type === 2 && <span className="badge badge-ai">AI</span>}
-          {item.is_ugoira && <span className="badge badge-gif">GIF</span>}
-          {item.page_count > 1 && (
-            <span className="badge badge-page">
-              <Layers size={8} />
-              {item.page_count}
-            </span>
-          )}
-        </div>
-
-        <div className="wall-actions absolute right-1.5 top-1.5 z-[2] flex gap-1.5">
-          <button
-            type="button"
-            className="wall-action"
-            title={bookmarked ? "取消收藏" : "收藏"}
-            aria-label={bookmarked ? "取消收藏" : "收藏"}
-            style={
-              bookmarked
-                ? { color: "var(--color-accent)", borderColor: "var(--color-accent)" }
-                : undefined
-            }
-            onClick={(event) => {
-              stop(event);
-              onBookmark(item);
-            }}
-          >
-            <Bookmark size={11} fill={bookmarked ? "currentColor" : "none"} />
-          </button>
-
-          <button
-            type="button"
-            className="wall-action"
-            title="下载到本地库"
-            aria-label="下载到本地库"
-            onClick={(event) => {
-              stop(event);
-              downloadOnlineIllust(item);
-            }}
-          >
-            <Download size={11} />
-          </button>
-        </div>
-
-        <div className="online-tile-caption">
-          <span className="truncate-1 text-label">{item.title || `Pixiv ${item.illust_id}`}</span>
-          <span className="flex items-center gap-2 text-micro opacity-80">
-            <span className="truncate-1 flex-1">{item.user_name}</span>
-            <span className="shrink-0">{item.total_bookmarks}</span>
-          </span>
-        </div>
-      </div>
+      />
 
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(null)} />

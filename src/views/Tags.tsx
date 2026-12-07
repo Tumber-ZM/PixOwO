@@ -165,6 +165,7 @@ export function Tags() {
   if (current) {
     return (
       <ArtworkList
+        refreshOnImport
         extraQuery={{ tag: current.name }}
         heading={`# ${current.label}`}
         active={active}
@@ -200,6 +201,7 @@ export function Tags() {
                   {row.cover_path && (
                     <img
                       src={convertFileSrc(row.cover_path)}
+                      data-r18={row.cover_is_r18 || undefined}
                       alt=""
                       loading="lazy"
                       decoding="async"

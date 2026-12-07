@@ -25,12 +25,23 @@ export type TriState = "all" | "hide" | "only";
 export type SortKey = "first_seen" | "create_date" | "title" | "pixiv_id" | "random";
 /** 画廊布局：固定网格（1:1 裁切 + 图下信息）/ 瀑布流（原比例 + 悬停浮出标题） */
 export type Layout = "grid" | "masonry";
+export type SafeModePolicy = "all" | "r18";
 
-/** 在线下载任务：只保留本次运行内的进度，不写盘 */
+/** 查看器使用来源列表的分页与重试入口。 */
+export interface ListPagination {
+  loading: boolean;
+  error?: string;
+  manual?: boolean;
+  loadMore: () => void;
+  retry: () => void;
+}
+
+/** 在线下载任务：只保留本次运行内的进度。 */
 export interface OnlineDownloadTask {
   illust_id: number;
   title: string;
   url_square: string;
+  is_r18: boolean;
   status: "running" | "done" | "failed";
   message?: string;
 }
@@ -104,6 +115,7 @@ let nextToastId = 1;
 interface UiState {
   view: ViewKey;
   layout: Layout;
+  onlineLayout: Layout | null;
   sidebarCollapsed: boolean;
   theme: Theme;
 
@@ -119,6 +131,8 @@ interface UiState {
    * 查看器靠它做「上一个 / 下一个作品」，不额外请求接口。
    */
   onlineLists: Record<string, OnlineIllust[]>;
+  onlineFeedPagination: { key: string; pagination: ListPagination } | null;
+  registerOnlineFeedPagination: (key: string, pagination: ListPagination) => () => void;
   /** 在线收藏状态覆盖：列表与查看器共用，避免收藏后重开显示旧状态 */
   onlineBookmarks: Record<number, boolean>;
   /** 打开查看器时来自哪个分区，决定用哪份列表切作品 */
@@ -163,7 +177,7 @@ interface UiState {
   muteUsers: MutedUser[];
   setMuteRules: (rules: MuteRules) => void;
   /** 在线模式正在浏览的作者；null = 还没进作者页 */
-  onlineAuthor: { id: number; name: string } | null;
+  onlineAuthor: { id: number; name: string; source: OnlineViewKey } | null;
   /** 本次运行内的在线下载进度 */
   onlineDownloads: OnlineDownloadTask[];
   setMode: (mode: AppMode) => void;
@@ -173,6 +187,7 @@ interface UiState {
   closeOnlineViewer: () => void;
   openOnlineAuthor: (id: number, name: string) => void;
   clearOnlineAuthor: () => void;
+  returnFromOnlineAuthor: () => void;
   /** 切换账号后清空在线列表与查看器：上一账号的数据不能留在界面上 */
   onlineSession: number;
   onlineSessionChanging: boolean;
@@ -184,8 +199,9 @@ interface UiState {
     patch: Partial<Omit<OnlineDownloadTask, "illust_id">>,
   ) => void;
 
-  /** 安全模式：全局模糊所有图片，防止内容外泄 */
   safeMode: boolean;
+  safeModePolicy: SafeModePolicy;
+  setSafeModePolicy: (policy: SafeModePolicy) => void;
   /** 在线模式收藏后自动下载到本地库：设置页保存时写入，收藏时读取 */
   autoDownloadOnBookmark: boolean;
   setAutoDownloadOnBookmark: (value: boolean) => void;
@@ -222,6 +238,8 @@ interface UiState {
    * 不递增，避免隐藏页面被后台写入带着重拉、丢滚动。
    */
   libraryEpoch: number;
+  artworkImportEpoch: number;
+  markArtworkImported: () => void;
   /** 作者头像批量更新后递增：只让作者列表重取，不扩散到其它已访问页面 */
   authorsEpoch: number;
   /** 只刷新侧栏统计（删除后作品数变化） */
@@ -267,6 +285,7 @@ interface UiState {
 
   setView: (view: ViewKey) => void;
   toggleLayout: () => void;
+  toggleOnlineLayout: () => void;
   toggleSidebar: () => void;
   setTheme: (theme: Theme) => void;
   cycleTheme: () => void;
@@ -286,6 +305,7 @@ export const useUi = create<UiState>()(
     (set) => ({
       view: "gallery",
       layout: "grid",
+      onlineLayout: null,
       sidebarCollapsed: false,
       theme: "system",
       mode: "local",
@@ -293,6 +313,7 @@ export const useUi = create<UiState>()(
       onlineQuery: "",
       onlineViewer: null,
       onlineLists: {},
+      onlineFeedPagination: null,
       onlineBookmarks: {},
       onlineSourceKey: null,
       onlineSession: 0,
@@ -311,6 +332,7 @@ export const useUi = create<UiState>()(
       onlineAuthor: null,
       onlineDownloads: [],
       safeMode: false,
+      safeModePolicy: "all",
       autoDownloadOnBookmark: false,
       settingsOpen: false,
       toasts: [],
@@ -322,6 +344,7 @@ export const useUi = create<UiState>()(
       taskRevisions: {},
       scanResult: null,
       libraryEpoch: 0,
+      artworkImportEpoch: 0,
       authorsEpoch: 0,
       statsEpoch: 0,
 
@@ -385,6 +408,7 @@ export const useUi = create<UiState>()(
         set((state) => ({
           onlineSession: state.onlineSession + 1,
           onlineLists: {},
+          onlineFeedPagination: null,
           onlineSourceKey: null,
           onlineViewer: null,
           onlineAuthor: null,
@@ -392,6 +416,13 @@ export const useUi = create<UiState>()(
           onlineDownloads: [],
         })),
       setOnlineSessionChanging: (onlineSessionChanging) => set({ onlineSessionChanging }),
+      registerOnlineFeedPagination: (key, pagination) => {
+        const registration = { key, pagination };
+        set({ onlineFeedPagination: registration });
+        return () => set((state) => state.onlineFeedPagination === registration
+          ? { onlineFeedPagination: null }
+          : state);
+      },
       setOnlineList: (key, items) =>
         set((state) => ({ onlineLists: { ...state.onlineLists, [key]: items } })),
       setOnlineBookmark: (illustId, bookmarked) =>
@@ -424,9 +455,20 @@ export const useUi = create<UiState>()(
           onlineSearchEnd: patch.end ?? state.onlineSearchEnd,
         })),
       // 点作者名：切到「作者页」并记住是谁
-      openOnlineAuthor: (id, name) =>
-        set({ onlineAuthor: { id, name }, onlineView: "mine", onlineViewer: null }),
+      openOnlineAuthor: (id, name) => set((state) => ({
+        onlineAuthor: {
+          id,
+          name,
+          source: state.onlineView === "mine" ? (state.onlineAuthor?.source ?? "mine") : state.onlineView,
+        },
+        onlineView: "mine",
+        onlineViewer: null,
+      })),
       clearOnlineAuthor: () => set({ onlineAuthor: null }),
+      returnFromOnlineAuthor: () => set((state) => ({
+        onlineView: state.onlineAuthor?.source ?? "mine",
+        onlineAuthor: null,
+      })),
       addOnlineDownload: (task) =>
         set((state) => ({
           onlineDownloads: [
@@ -442,6 +484,9 @@ export const useUi = create<UiState>()(
         })),
       toggleLayout: () =>
         set((state) => ({ layout: state.layout === "grid" ? "masonry" : "grid" })),
+      toggleOnlineLayout: () => set((state) => ({
+        onlineLayout: (state.onlineLayout ?? state.layout) === "grid" ? "masonry" : "grid",
+      })),
       toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
       setTheme: (theme) => set({ theme }),
       // 三态循环：浅色 → 深色 → 跟随系统
@@ -450,6 +495,7 @@ export const useUi = create<UiState>()(
           theme: s.theme === "light" ? "dark" : s.theme === "dark" ? "system" : "light",
         })),
       toggleSafeMode: () => set((s) => ({ safeMode: !s.safeMode })),
+      setSafeModePolicy: (safeModePolicy) => set({ safeModePolicy }),
       setAutoDownloadOnBookmark: (autoDownloadOnBookmark) => set({ autoDownloadOnBookmark }),
       setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
       pushToast: (toast) => {
@@ -506,6 +552,10 @@ export const useUi = create<UiState>()(
       bumpStats: () => set((state) => ({ statsEpoch: state.statsEpoch + 1 })),
       // 普通写操作只刷新侧栏统计：已访问列表保持现状，只有显式刷新 / 页内局部 refreshKey 才重取
       bumpData: () => set((state) => ({ statsEpoch: state.statsEpoch + 1 })),
+      markArtworkImported: () => set((state) => ({
+        artworkImportEpoch: state.artworkImportEpoch + 1,
+        statsEpoch: state.statsEpoch + 1,
+      })),
       // 整库替换：所有已访问列表下次进入时重取，避免继续展示旧库内容
       bumpLibrary: () =>
         set((state) => ({
@@ -544,7 +594,9 @@ export const useUi = create<UiState>()(
         sidebarCollapsed: state.sidebarCollapsed,
         theme: state.theme,
         safeMode: state.safeMode,
+        safeModePolicy: state.safeModePolicy,
         layout: state.layout,
+        onlineLayout: state.onlineLayout,
         sort: state.sort,
         order: state.order,
         mode: state.mode,

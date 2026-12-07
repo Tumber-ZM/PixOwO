@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -14,6 +14,7 @@ import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { EmptyState } from "../common/EmptyState";
 import { useScrollToTop } from "../layout/ViewStack";
 import { Button } from "../ui";
+import { SkeletonGrid } from "../wall/SkeletonGrid";
 import { OnlineGrid } from "./OnlineGrid";
 
 interface OnlineFeedProps {
@@ -144,6 +145,23 @@ export function OnlineFeed({
     dispatch({ type: "retry", active: true });
   }, [active, feed.items.length, feed.pending]);
 
+  const loadMore = useCallback(() => {
+    dispatch({ type: "loadMore", active: activeRef.current });
+  }, []);
+
+  const registerPagination = useUi((state) => state.registerOnlineFeedPagination);
+  useLayoutEffect(() => {
+    if (!active || feed.key !== feedKey || feed.session !== session || !feed.loaded || !feed.hasMore) return;
+    return registerPagination(feedKey, {
+      loading: feed.loadingMore,
+      error: feed.error?.message,
+      manual: feed.repeatedBatch,
+      loadMore,
+      retry: () => void retryPage(),
+    });
+  }, [active, feed.error, feed.hasMore, feed.key, feed.loaded, feed.loadingMore,
+    feed.repeatedBatch, feed.session, feedKey, loadMore, registerPagination, retryPage, session]);
+
   // 底部哨兵：进入视口就取下一页（隐藏页面没有交集，不会偷偷发请求）
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -151,13 +169,13 @@ export function OnlineFeed({
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
-        dispatch({ type: "loadMore", active });
+        loadMore();
       },
       { rootMargin: "800px 0px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, feed.error, feed.next, feed.pending, feed.repeatedBatch]);
+  }, [active, feed.error, feed.next, feed.pending, feed.repeatedBatch, loadMore]);
 
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
@@ -214,8 +232,10 @@ export function OnlineFeed({
   // 存的是过滤后的列表，切作品时不会跳到被 R18 开关挡住的条目。
   const setOnlineList = useUi((state) => state.setOnlineList);
   useEffect(() => {
-    if (session === useUi.getState().onlineSession) setOnlineList(feedKey, visible);
-  }, [feedKey, session, visible, setOnlineList]);
+    if (feedKey === feed.key && session === feed.session && session === useUi.getState().onlineSession) {
+      setOnlineList(feedKey, visible);
+    }
+  }, [feed.key, feed.session, feedKey, session, visible, setOnlineList]);
 
   // 打开查看器前记下来源分区，多份列表同时存在时才知道该用哪份
   const setOnlineSourceKey = useUi((state) => state.setOnlineSourceKey);
@@ -236,13 +256,7 @@ export function OnlineFeed({
     <div className="flex flex-col gap-4 px-6 py-4">
       {bookmarkError && <p className="text-micro text-danger">{bookmarkError}</p>}
 
-      {visible.length === 0 && firstLoading && (
-        <div className="grid-wall">
-          {Array.from({ length: 12 }).map((_, index) => (
-            <div key={index} className="aspect-square rounded-thumb bg-surface-2 opacity-60" />
-          ))}
-        </div>
-      )}
+      {visible.length === 0 && firstLoading && <SkeletonGrid count={12} />}
 
       {feed.items.length === 0 && !firstLoading && feed.error && (
         <EmptyState title="加载失败" hint={feed.error.message}>
@@ -274,6 +288,9 @@ export function OnlineFeed({
             </span>
             <Button onClick={() => void retryPage()}>重试</Button>
           </>
+        )}
+        {!loading && !feed.error && !feed.repeatedBatch && feed.hasMore && feed.next && (
+          <button type="button" className="quiet-link" onClick={loadMore}>加载更多</button>
         )}
         {!loading && !feed.error && feed.repeatedBatch && (
           <Button onClick={() => void retryPage()}>再加载一批</Button>

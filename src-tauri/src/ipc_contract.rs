@@ -52,6 +52,8 @@ fn payloads() -> Value {
     let account = AccountView {
         id: "account-1".to_string(),
         name: "main".to_string(),
+        pixiv_user_id: Some(42),
+        avatar_path: None,
         is_active: true,
         has_token: true,
         has_web_session: false,

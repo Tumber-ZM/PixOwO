@@ -7,7 +7,6 @@ import {
   Eye,
   Heart,
   MessageSquare,
-  X,
 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -16,9 +15,9 @@ import { resolveOnlineImage, useOnlineImage } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
 import { useUi } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust, OnlinePage } from "../../types/ipc";
-import { isEditingText, useKeyboardLayer } from "../dialog/useKeyboardLayer";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
-import { ViewerImage, type ViewerImageHandle } from "../viewer/ViewerImage";
+import { ViewerFrame } from "../viewer/ViewerFrame";
+import { ViewerSafeModeButton } from "../viewer/ViewerSafeModeButton";
 import { IconButton } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 import { OnlineComments } from "./OnlineComments";
@@ -60,6 +59,9 @@ export function OnlineViewer() {
   const list = useUi((state) =>
     state.onlineSourceKey ? (state.onlineLists[state.onlineSourceKey] ?? null) : null,
   );
+  const pagination = useUi((state) =>
+    state.onlineFeedPagination?.key === state.onlineSourceKey ? state.onlineFeedPagination.pagination : undefined,
+  );
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const session = useUi((state) => state.onlineSession);
@@ -94,12 +96,11 @@ export function OnlineViewer() {
   const groupList = group.kind === "related" ? group.items : list;
   const index =
     item && groupList ? groupList.findIndex((row) => row.illust_id === item.illust_id) : -1;
-  const canPrev = index > 0;
-  const canNext = index >= 0 && groupList !== null && index < groupList.length - 1;
 
   /** 打开作品；scroll 非空表示这是「返回上一层」，到父作品后要落回原滚动位置 */
   const openItem = useCallback(
     (next: OnlineIllust, scroll: RelatedScroll | null = null) => {
+      setPage(0);
       setRestore(scroll);
       openOnlineViewer(next);
     },
@@ -113,8 +114,6 @@ export function OnlineViewer() {
   const goNext = useCallback(() => {
     if (groupList && index >= 0 && index < groupList.length - 1) openItem(groupList[index + 1]);
   }, [index, groupList, openItem]);
-
-  const imageRef = useRef<ViewerImageHandle>(null);
 
   // ── 相关推荐数据：按作品缓存，迟到响应只写自己那一轮 ────────────
   const applyRelated = useCallback((id: number, next: RelatedCacheEntry) => {
@@ -297,81 +296,39 @@ export function OnlineViewer() {
     state.onlineDownloads.find((task) => task.illust_id === illustId),
   );
 
-  // 键位与本地查看器一致：Esc 关闭、←/→ 先翻页再换作品、
-  // ↑/↓ 与 ,/. 翻页、+/- 缩放、f 收藏
-  const panelRef = useRef<HTMLDivElement>(null);
-  useKeyboardLayer(panelRef, {
-    open: item !== null,
-    onEscape: (event) => {
-      if (!isEditingText(event.target)) close();
-    },
-    onKeyDown: (event) => {
-      if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
-        event.preventDefault();
-        imageRef.current?.zoomIn();
-        return;
-      }
-      if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") {
-        event.preventDefault();
-        imageRef.current?.zoomOut();
-        return;
-      }
-      switch (event.key) {
-        case "ArrowLeft":
-          event.preventDefault();
-          if (page > 0) setPage(page - 1);
-          else goPrev();
-          break;
-        case "ArrowRight":
-          event.preventDefault();
-          if (page < pageCount - 1) setPage(page + 1);
-          else goNext();
-          break;
-        case "ArrowUp":
-        case ",":
-          event.preventDefault();
-          setPage((current) => Math.max(0, current - 1));
-          break;
-        case "ArrowDown":
-        case ".":
-          event.preventDefault();
-          setPage((current) => Math.min(pageCount - 1, current + 1));
-          break;
-        case "f":
-        case "F":
-          event.preventDefault();
-          void toggleBookmark();
-          break;
-        default:
-          break;
-      }
-    },
-  });
-
   if (!item) return null;
 
   const title = detail?.title ?? item.title;
+  const isR18 = item.is_r18 || detail?.is_r18;
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
   // 当前作品的那份相关推荐；尚未拿到响应时为 null，面板据此显示骨架
   const related = illustId === null ? null : (relatedMap[illustId] ?? null);
 
   return (
-    <div
-      ref={panelRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
-      tabIndex={-1}
-      className="fixed inset-0 z-50 flex"
-      data-viewer
-      style={{ background: "var(--viewer-bg)" }}
-    >
-      <aside
-        className="flex w-[360px] shrink-0 flex-col border-r"
-        style={{ background: "var(--viewer-panel)", borderColor: "var(--viewer-line)" }}
-      >
+    <ViewerFrame
+      online
+      title={title}
+      index={index}
+      count={index >= 0 ? (groupList?.length ?? 0) : 0}
+      page={page}
+      pageCount={pageCount}
+      image={{
+        src: currentImage.src,
+        isR18,
+        loading: Boolean(currentUrl) && !currentImage.src && !currentImage.error,
+        onError: currentImage.handleImageError,
+        error: currentImage.error,
+        onRetry: currentImage.retry,
+      }}
+      error={error ?? undefined}
+      pagination={group.kind === "source" ? pagination : undefined}
+      onClose={close}
+      onPage={setPage}
+      onPrev={goPrev}
+      onNext={goNext}
+      onFavorite={() => void toggleBookmark()}
+      info={(<>
         {/* 评论面板：占用侧栏内容区，自带输入区；底部条仍留在下面 */}
         {panel === "comments" && (
           <OnlineComments
@@ -387,25 +344,15 @@ export function OnlineViewer() {
               : "min-h-0 flex-1 overflow-y-auto p-6"
           }
         >
-          {/* 标题 + 返回上一层（根层隐藏）+ 关闭 */}
           <div className="flex items-start justify-between gap-3">
-            <p
-              className="line-clamp-3 text-subheading"
-              title={title}
-              style={{ color: "var(--viewer-text)" }}
-            >
+            <h2 className="line-clamp-3 text-subheading leading-snug" title={title} style={{ color: "var(--viewer-text)" }}>
               {title}
-            </p>
-            <div className="flex shrink-0 items-center gap-1">
-              {trail.length > 0 && (
-                <IconButton label="返回上一层" onClick={goBack}>
-                  <ArrowLeft size={16} />
-                </IconButton>
-              )}
-              <IconButton label="关闭（Esc）" onClick={close}>
-                <X size={16} />
+            </h2>
+            {trail.length > 0 && (
+              <IconButton className="shrink-0" label="返回上一层" onClick={goBack}>
+                <ArrowLeft size={16} />
               </IconButton>
-            </div>
+            )}
           </div>
 
           {/* 作者行（有头像） */}
@@ -418,7 +365,7 @@ export function OnlineViewer() {
           {/* 徽章 */}
           <div className="mt-2">
             <BadgeRow
-              r18={item.is_r18}
+              r18={isR18}
               ai={item.ai_type === 2}
               gif={item.is_ugoira}
               pages={pageCount}
@@ -477,7 +424,6 @@ export function OnlineViewer() {
             </section>
           )}
 
-          {error && <p className="mt-2 text-micro text-danger">{error}</p>}
         </div>
 
         {/* 相关推荐：收起时贴在内容区下方，展开时占满内容区；评论面板打开时隐藏但保留数据 */}
@@ -492,7 +438,6 @@ export function OnlineViewer() {
           restore={restore}
           canGoBack={trail.length > 0}
           onToggle={() => setRelatedExpanded((value) => !value)}
-          onClose={close}
           onBack={goBack}
           onRetry={() => requestRelated(item.illust_id, true)}
           onRestored={() => setRestore(null)}
@@ -501,7 +446,7 @@ export function OnlineViewer() {
 
         {/* 底部固定条：左侧固定评论，右侧收藏 / 下载 / 浏览器；下载状态贴收藏左侧 */}
         <div
-          className="flex shrink-0 items-center gap-2 border-t px-6 py-4"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-t px-6 py-4"
           style={{ borderColor: "var(--viewer-line)" }}
         >
           {/* 左侧组：评论入口，固定在左，与右侧三个操作分开 */}
@@ -530,6 +475,7 @@ export function OnlineViewer() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <ViewerSafeModeButton />
             <IconButton
               label={isBookmarked ? "已收藏（F）" : "收藏（F）"}
               active={isBookmarked}
@@ -559,24 +505,7 @@ export function OnlineViewer() {
             </IconButton>
           </div>
         </div>
-      </aside>
-
-      {/* 图片区与本地查看器共用同一套缩放 / 拖拽 / 换作品交互 */}
-      <ViewerImage
-        ref={imageRef}
-        src={currentImage.src}
-        loading={!currentImage.src && !currentImage.error && !error}
-        onError={currentImage.handleImageError}
-        error={currentImage.error}
-        onRetry={currentImage.retry}
-        pageIndex={page}
-        pageCount={pageCount}
-        onPageChange={(next) => setPage(Math.min(Math.max(next, 0), pageCount - 1))}
-        onPrevArtwork={goPrev}
-        onNextArtwork={goNext}
-        canPrevArtwork={canPrev}
-        canNextArtwork={canNext}
-      />
-    </div>
+      </>)}
+    />
   );
 }

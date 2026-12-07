@@ -11,6 +11,7 @@ export interface ViewerImageHandle {
 
 interface ViewerImageProps {
   src: string | null;
+  isR18?: boolean;
   pageIndex: number;
   pageCount: number;
   onPageChange: (page: number) => void;
@@ -72,6 +73,7 @@ function clampOffset(
  */
 export function ViewerImage({
   src,
+  isR18,
   pageIndex,
   pageCount,
   onPageChange,
@@ -220,8 +222,10 @@ export function ViewerImage({
     >
       {src ? (
         <img
+          key={src}
           ref={imgRef}
           src={src}
+          data-r18={isR18 || undefined}
           alt=""
           draggable={false}
           onError={onError}
@@ -230,7 +234,7 @@ export function ViewerImage({
           }}
           className="select-none"
           style={{
-            maxWidth: "calc(100% - 128px)",
+            maxWidth: "calc(100% - min(128px, 25%))",
             maxHeight: "calc(100% - 128px)",
             objectFit: "contain",
             transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,

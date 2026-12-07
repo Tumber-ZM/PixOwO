@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ArrowLeft, ChevronDown, ChevronUp, RefreshCw, X } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, RefreshCw } from "lucide-react";
 
 import { useOnlineImage } from "../../lib/onlineImage";
 import type { OnlineIllust } from "../../types/ipc";
@@ -25,7 +25,6 @@ interface OnlineRelatedProps {
   /** 有返回栈时才显示「返回上一层」 */
   canGoBack: boolean;
   onToggle: () => void;
-  onClose: () => void;
   onBack: () => void;
   onRetry: () => void;
   /** 返回位置已落定：上层把一次性 restore 清掉，之后收起 / 展开仍从开头开始 */
@@ -60,7 +59,7 @@ function RelatedTile({
       onClick={() => onOpen(item)}
     >
       <div className="h-24 w-24 overflow-hidden rounded bg-surface-2">
-        {image.src && <img src={image.src} alt="" className="h-full w-full object-cover" />}
+        {image.src && <img src={image.src} data-r18={item.is_r18 || undefined} alt="" className="h-full w-full object-cover" />}
       </div>
       <p className="mt-1 truncate text-micro" style={{ color: "var(--viewer-text-2)" }}>
         {item.title}
@@ -105,7 +104,7 @@ function RelatedCard({
         }
         style={{ aspectRatio: String(layout.ratio) }}
       >
-        {image.src && <img src={image.src} alt="" className="h-full w-full" />}
+        {image.src && <img src={image.src} data-r18={item.is_r18 || undefined} alt="" className="h-full w-full" />}
         <div className="wall-tile-title viewer-related-caption">
           <span className="viewer-related-title">{item.title}</span>
           <span className="viewer-related-author">{item.user_name}</span>
@@ -131,7 +130,6 @@ export function OnlineRelated({
   restore,
   canGoBack,
   onToggle,
-  onClose,
   onBack,
   onRetry,
   onRestored,
@@ -244,7 +242,7 @@ export function OnlineRelated({
     >
       {expanded ? (
         <>
-          {/* 展开态顶部：沿用详情栏标题 + 返回上一层 + 收起 + 既有关闭动作 */}
+          {/* 展开态顶部：沿用详情栏标题 + 返回上一层 + 收起 */}
           <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-3 pt-4">
             <div className="min-w-0">
               <p className="section-title text-micro" style={{ color: "var(--viewer-text-2)" }}>
@@ -273,9 +271,6 @@ export function OnlineRelated({
                   <ArrowLeft size={16} />
                 </IconButton>
               )}
-              <IconButton label="关闭（Esc）" onClick={onClose}>
-                <X size={16} />
-              </IconButton>
             </div>
           </div>
 

@@ -13,6 +13,7 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
         {src && (
           <img
             src={src}
+            data-r18={task.is_r18 || undefined}
             alt=""
             className="h-full w-full object-cover"
             onError={handleImageError}
