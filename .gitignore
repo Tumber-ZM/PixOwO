@@ -22,8 +22,8 @@ local/*.db
 # 一次性脚本（不是产品代码）
 tmp-seed.py
 
-# 内部开发文档，不随仓库公开
-/docs/internal/
+# 本地文档
+/docs/
 
 # Local diagnostics
 .shots/
