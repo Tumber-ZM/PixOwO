@@ -4,6 +4,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { AppError, ArtworkDetail } from "../../types/ipc";
+import { CoverImage } from "../common/CoverImage";
 import { ContextMenu } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
 import { Checkbox } from "../ui";
@@ -40,7 +41,8 @@ export function Viewer({
 }: ViewerProps) {
   const [index, setIndex] = useState(initialIndex);
   const [page, setPage] = useState(0);
-  const [detail, setDetail] = useState<ArtworkDetail | null>(null);
+  const [detailState, setDetail] = useState<ArtworkDetail | null>(null);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [favoriteOpen, setFavoriteOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -56,6 +58,7 @@ export function Viewer({
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
 
   const currentId = artworkIds[index];
+  const detail = detailState?.id === currentId ? detailState : null;
 
   useEffect(() => {
     if (currentId === undefined) return;
@@ -111,11 +114,26 @@ export function Viewer({
   return (
     <ViewerFrame
       title={detail?.title ?? "作品查看器"}
+      artworkKey={currentId}
       index={index}
       count={artworkIds.length}
       page={page}
       pageCount={detail?.page_count ?? 1}
-      image={{ src, isR18: detail?.is_r18, loading: !detail && !error }}
+      image={{
+        src: src === failedSrc ? null : src,
+        isR18: detail?.is_r18,
+        loading: !detail && !error,
+        error: Boolean(src && src === failedSrc) || (!detail && Boolean(error)),
+        onError: () => setFailedSrc(src),
+        onRetry: () => {
+          setFailedSrc(null);
+          setReloadKey((key) => key + 1);
+        },
+      }}
+      thumbnail={(index) => {
+        const path = detail?.images[index]?.path;
+        return <CoverImage src={path ? convertFileSrc(path) : null} isR18={detail?.is_r18} />;
+      }}
       error={error?.message}
       pagination={hasMore && onLoadMore ? {
         loading: loadingMore,
@@ -159,7 +177,7 @@ export function Viewer({
           onClose={() => setFavoriteOpen(false)}
           onSaved={() => {
             setFavoriteOpen(false);
-            // 重新拉一次详情，让左栏的「已收藏」按钮和「所在收藏夹」同步
+            // 重新拉一次详情，让检视栏的「已收藏」按钮和「所在收藏夹」同步
             setReloadKey((key) => key + 1);
             onChanged();
           }}

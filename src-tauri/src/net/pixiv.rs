@@ -1776,6 +1776,12 @@ pub struct OnlineCommentPage {
     pub next: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct OnlineUserCover {
+    pub url: String,
+    pub is_r18: bool,
+}
+
 /// 关注列表里的一行（`/v1/user/following`）
 #[derive(Debug, Clone, Serialize)]
 pub struct OnlineUserBrief {
@@ -1784,6 +1790,7 @@ pub struct OnlineUserBrief {
     pub avatar: Option<String>,
     pub comment: Option<String>,
     pub is_followed: bool,
+    pub covers: Vec<OnlineUserCover>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2439,8 +2446,8 @@ impl PixivClient {
         // 不是 `users`。两者都兼容，避免 Pixiv 改版或旧缓存响应差异。
         let items = value
             .get("user_previews")
-            .or_else(|| value.get("users"))
             .and_then(Value::as_array)
+            .or_else(|| value.get("users").and_then(Value::as_array))
             .map(|list| list.iter().filter_map(parse_following_user).collect())
             .unwrap_or_default();
         let next = value
@@ -2690,12 +2697,32 @@ impl PixivClient {
     }
 }
 
-/// 列表响应 → 一页在线结果。缺 `illusts` 时按空页处理。
-/// `/v1/user/following` 的一项：`{ user: {...}, is_followed: true }`。
-/// 有些版本直接把 user 字段铺平，这里两种都兼容。
-fn parse_following_user(value: &Value) -> Option<OnlineUserBrief> {
+/// 同时接受关注预览与扁平用户。封面随当前页返回。
+pub(crate) fn parse_following_user(value: &Value) -> Option<OnlineUserBrief> {
     let user = value.get("user").unwrap_or(value);
     let user_id = user.get("id").and_then(Value::as_i64)?;
+    let covers = value
+        .get("illusts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|illust| {
+            let images = illust.get("image_urls")?;
+            let url = ["square_medium", "medium", "large"]
+                .iter()
+                .filter_map(|key| images.get(key).and_then(Value::as_str))
+                .find(|url| !url.is_empty())?;
+            Some(OnlineUserCover {
+                url: url.to_string(),
+                is_r18: illust
+                    .get("x_restrict")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0)
+                    > 0,
+            })
+        })
+        .take(3)
+        .collect();
     Some(OnlineUserBrief {
         user_id,
         name: user
@@ -2716,6 +2743,7 @@ fn parse_following_user(value: &Value) -> Option<OnlineUserBrief> {
             .and_then(Value::as_bool)
             .or_else(|| user.get("is_followed").and_then(Value::as_bool))
             .unwrap_or(true),
+        covers,
     })
 }
 

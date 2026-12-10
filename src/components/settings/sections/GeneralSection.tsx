@@ -30,13 +30,14 @@ export function GeneralSection({
     <div className="flex flex-col gap-5">
       <SectionCard title="图片目录">
         <Field
-          label="图片目录"
+          label="本地图片位置"
           description="扫描图片时直接从这个目录读取；「收藏订阅」下载的图片也落到这里。文件名需包含 7–10 位 Pixiv 作品 ID，多图作品请用 123123_p0、123123_p1 这样的页码后缀命名，否则会被当作本地文件单独入库。"
         >
           <div className="flex w-[320px] max-w-full items-center gap-2">
             <div className="min-w-0 flex-1">
               <input
                 className="box-input"
+                aria-label="本地图片位置"
                 placeholder="例如 D:\\Pictures\\pixiv"
                 value={dir}
                 onChange={(event) => onDirChange(event.currentTarget.value)}

@@ -1,4 +1,4 @@
-import { Cloud, KeyRound, type LucideIcon } from "lucide-react";
+import { Cloud, Link2, type LucideIcon } from "lucide-react";
 
 import { EmptyState } from "../../components/common/EmptyState";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
@@ -19,8 +19,14 @@ interface OnlineEmptyProps {
  * 列表数据接口在批次 B 接入，届时逐分区替换掉这个组件。
  */
 export function OnlineEmpty({ label, icon: Icon, query }: OnlineEmptyProps) {
-  const { hasToken } = useOnlineAuth();
+  const { error, hasToken, refresh } = useOnlineAuth();
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
+
+  if (error) {
+    return <EmptyState title="读取 Pixiv 账号失败" hint={error}>
+      <Button onClick={refresh}>重试</Button>
+    </EmptyState>;
+  }
 
   if (hasToken === null) {
     return <EmptyState title="正在读取账号…" icon={Cloud} />;
@@ -28,13 +34,9 @@ export function OnlineEmpty({ label, icon: Icon, query }: OnlineEmptyProps) {
 
   if (!hasToken) {
     return (
-      <EmptyState
-        title="需要 Pixiv Refresh Token"
-        hint="在线内容用设置里保存的 token 访问 Pixiv。填好之后回到这里即可。"
-        icon={KeyRound}
-      >
-        <Button className="mt-1" onClick={() => setSettingsOpen(true)}>
-          打开设置
+      <EmptyState title="连接 Pixiv 账号" hint="连接后即可浏览推荐作品和关注动态。" icon={Link2}>
+        <Button variant="primary" onClick={() => setSettingsOpen(true, "network")}>
+          前往账号设置
         </Button>
       </EmptyState>
     );

@@ -20,27 +20,16 @@ import { taskIpc } from "../../lib/ipcTyped";
 import { planLocalSidebar } from "../../lib/viewNav";
 import { activeTaskOf, useUi, type ViewKey } from "../../stores/ui";
 import type { Stats } from "../../types/ipc";
+import { ActionMenu } from "../ui/ActionMenu";
 import { SidebarFrame, SidebarItem } from "./SidebarFrame";
 
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
   { key: "gallery", label: "画廊", Icon: Images },
-  { key: "authors", label: "作者列表", Icon: Users },
-  { key: "tags", label: "标签列表", Icon: Tag },
+  { key: "authors", label: "作者", Icon: Users },
+  { key: "tags", label: "标签", Icon: Tag },
   { key: "favorites", label: "本地收藏", Icon: Heart },
   { key: "bookmarkSubs", label: "收藏订阅", Icon: Bookmark },
   { key: "local", label: "本地作品", Icon: FolderOpen },
-];
-
-/** 操作项不是导航，不显示激活态（`06-界面规格.md` §1）。 */
-const ACTIONS: ReadonlyArray<{
-  label: string;
-  Icon: LucideIcon;
-  action?: "scan" | "sync" | "subs" | "repair";
-}> = [
-  { label: "同步元数据", Icon: RefreshCw, action: "sync" },
-  { label: "扫描图片", Icon: ScanLine, action: "scan" },
-  { label: "订阅更新", Icon: Bell, action: "subs" },
-  { label: "校验图片", Icon: Wrench, action: "repair" },
 ];
 
 export function Sidebar() {
@@ -175,11 +164,8 @@ export function Sidebar() {
 
   return (
     <>
-      <SidebarFrame status={stats
-        ? `${stats.artworks} 作品 · ${stats.images} 图 · ${stats.authors} 作者`
-        : "— 作品 · — 图 · — 作者"
-      }>
-        <nav aria-label="本地导航" className="mt-6 flex flex-col gap-1 px-2">
+      <SidebarFrame>
+        <nav aria-label="本地导航" className="rail-items">
           {NAV.map(({ key, label, Icon }) => (
             <SidebarItem
               key={key}
@@ -196,45 +182,17 @@ export function Sidebar() {
           ))}
         </nav>
 
-        <div className="mt-6 flex flex-col gap-1 px-2">
-          {!collapsed && <p className="group-label mb-2">操作</p>}
-          {ACTIONS.map(({ label, Icon, action }) => (
-            <SidebarItem
-              key={label}
-              label={label}
-              icon={Icon}
-              disabled={
-                action === undefined ||
-                (action === "sync" && syncing) ||
-                (action === "subs" && subRunning) ||
-                (action === "repair" && repairRunning)
-              }
-              title={
-                action === "scan"
-                  ? "扫描本地图片目录并入库"
-                  : action === "sync"
-                    ? "同步作品元数据（标题 / 作者 / 标签 / R18 / AI）；Shift+点击 = 全量重同步"
-                    : action === "subs"
-                      ? "检查所有启用的收藏订阅，下载新作品并入库"
-                      : action === "repair"
-                        ? "全库核对图片页数，和 Pixiv 比对后补齐缺页"
-                        : label
-              }
-              onClick={
-                action === "scan"
-                  ? () => setScanOpen(true)
-                  : action === "sync"
-                    ? (event) => runSync(event.shiftKey)
-                    : action === "subs"
-                      ? runSubs
-                      : action === "repair"
-                        ? runRepair
-                        : undefined
-              }
-            />
-          ))}
+        <div className="rail-library">
+          <ActionMenu label="管理资料库" side="right" showLabel={!collapsed}
+            footer={stats && `${stats.artworks} 件作品 · ${stats.images} 张图 · ${stats.authors} 位作者`}
+            items={[
+              { label: "扫描图片", icon: <ScanLine size={16} />, onSelect: () => setScanOpen(true) },
+              { label: "同步元数据", icon: <RefreshCw size={16} />, disabled: syncing,
+                title: "按住 Shift 点击可全量同步", onSelect: (event) => void runSync(event.shiftKey) },
+              { label: "订阅更新", icon: <Bell size={16} />, disabled: subRunning, onSelect: runSubs },
+              { label: "校验图片", icon: <Wrench size={16} />, disabled: repairRunning, onSelect: runRepair },
+            ]} />
         </div>
-
       </SidebarFrame>
 
       <Dialog

@@ -437,6 +437,11 @@ export interface OnlineSelf {
   name: string | null;
 }
 
+export interface OnlineUserCover {
+  url: string;
+  is_r18: boolean;
+}
+
 /** 关注列表里的一位作者 */
 export interface OnlineUserBrief {
   user_id: number;
@@ -444,6 +449,7 @@ export interface OnlineUserBrief {
   avatar: string | null;
   comment: string | null;
   is_followed: boolean;
+  covers?: OnlineUserCover[];
 }
 
 export interface OnlineUserPage {
@@ -455,6 +461,7 @@ export interface OnlineUserPage {
 export interface OnlineDownloadReport {
   pixiv_id: number;
   pages: number;
+  directory: string;
 }
 
 /** 被屏蔽的 Pixiv 用户 */

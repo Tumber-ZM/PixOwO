@@ -1,15 +1,13 @@
-import { ArrowLeft } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
 import type { OnlineComment, OnlineCommentPage, OnlineSelf } from "../../types/ipc";
 import { Dialog } from "../dialog/Dialog";
-import { Button, IconButton } from "../ui";
+import { Button } from "../ui";
 
 interface OnlineCommentsProps {
   illustId: number;
-  onBack: () => void;
 }
 
 /** 24px 圆头像：图还没到或没有头像时用名字首字占位，整行不至于空一块 */
@@ -239,7 +237,7 @@ function CommentReplies({
  * 回复只做一层：顶层评论可展开回复列表，回复项不再展开。
  * 发布成功后重拉第一页，新评论就在顶部。
  */
-export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
+export function OnlineComments({ illustId }: OnlineCommentsProps) {
   const [items, setItems] = useState<OnlineComment[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -384,15 +382,6 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex items-center gap-2 px-6 pt-4">
-        <IconButton label="返回详情" onClick={onBack}>
-          <ArrowLeft size={16} />
-        </IconButton>
-        <p className="text-body" style={{ color: "var(--viewer-text)" }}>
-          评论
-        </p>
-      </div>
-
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
         {loading && items.length === 0 && (
           <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
@@ -458,6 +447,7 @@ export function OnlineComments({ illustId, onBack }: OnlineCommentsProps) {
         <textarea
           ref={textareaRef}
           className="box-input resize-none"
+          aria-label="评论内容"
           rows={2}
           maxLength={500}
           placeholder={replyTo ? `回复 @${replyTo.user_name}…` : "写下你的评论…"}

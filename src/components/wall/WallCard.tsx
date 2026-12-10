@@ -1,5 +1,5 @@
-import { Check, RotateCw } from "lucide-react";
-import type { MouseEventHandler, ReactNode, Ref } from "react";
+import { Check, Layers, RotateCw } from "lucide-react";
+import { useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 import type { Layout } from "../../stores/ui";
 import { BadgeRow, type BadgeRowProps } from "../viewer/info";
@@ -7,8 +7,9 @@ import { BadgeRow, type BadgeRowProps } from "../viewer/info";
 interface WallCardProps {
   cardRef?: Ref<HTMLDivElement>;
   layout: Layout;
+  rank?: number;
   title: string;
-  author: string;
+  author?: string;
   stats?: ReactNode;
   src: string | null;
   aspectRatio?: number;
@@ -23,34 +24,35 @@ interface WallCardProps {
 }
 
 export function WallCard({
-  cardRef, layout, title, author, stats, src, aspectRatio, onImageError, onRetryImage,
+  cardRef, layout, rank, title, author, stats, src, aspectRatio, onImageError, onRetryImage,
   badges, actions, selected = false, onSelect, onOpen, onContextMenu,
 }: WallCardProps) {
   const grid = layout === "grid";
-  const reserved = grid || aspectRatio !== undefined;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const selectedBadgeOffset = selected && onSelect ? "left-9" : "left-1.5";
   const meta = (
-    <span className="flex items-center gap-2 text-micro">
+    <span className="flex items-center gap-2 text-label">
       <span className="truncate-1 flex-1">{author}</span>
       {stats && <span className="shrink-0">{stats}</span>}
     </span>
   );
   const media = (
     <>
-      {src ? (
+      {src && src !== failedSrc ? (
         <img
           src={src}
           data-r18={badges.r18 || undefined}
           alt=""
           loading="lazy"
           decoding="async"
-          onError={onImageError}
+          onError={onImageError ?? (() => setFailedSrc(src))}
           className={onImageError ? "online-tile-img" : undefined}
-          style={reserved ? { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover" } : undefined}
+          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: grid || aspectRatio !== undefined ? "cover" : "contain" }}
         />
       ) : onRetryImage ? (
         <button
           type="button"
-          className={`wall-tile-placeholder border-0 bg-transparent p-0 ${reserved ? "absolute inset-0 h-full" : ""}`}
+          className="wall-tile-placeholder absolute inset-0 z-[2] h-full border-0 bg-transparent p-0"
           aria-label="图片加载失败，点击重试"
           title="图片加载失败，点击重试"
           onClick={(event) => {
@@ -61,31 +63,24 @@ export function WallCard({
           <RotateCw size={14} />
         </button>
       ) : (
-        <span className={`wall-tile-placeholder ${reserved ? "absolute inset-0 h-full" : ""}`}>
+        <span className="wall-tile-placeholder absolute inset-0 h-full">
           {onImageError ? null : "无缩略图"}
         </span>
       )}
-      <BadgeRow {...badges} className="absolute left-1.5 top-1.5 gap-1" />
-      {(actions || onSelect) && (
-        <div className="absolute right-1.5 top-1.5 z-[2] flex items-center gap-1.5">
-          {actions && <div className="wall-actions flex gap-1.5">{actions}</div>}
-          {onSelect && (
-            <button
-              type="button"
-              className="wall-check"
-              data-checked={selected}
-              role="checkbox"
-              aria-checked={selected}
-              aria-label="选择此作品"
-              onClick={(event) => {
-                event.stopPropagation();
-                onSelect();
-              }}
-            >
-              {selected && <Check size={12} />}
-            </button>
-          )}
+      <div className={`absolute top-1.5 ${selectedBadgeOffset} flex items-start gap-1`}>
+        {rank !== undefined && <span className="badge badge-rank tabular-nums" aria-label={`第 ${rank} 位`}>{String(rank).padStart(2, "0")}</span>}
+        <BadgeRow {...badges} pages={grid ? undefined : badges.pages} className="gap-1" />
+      </div>
+      {actions && (
+        <div className={`wall-actions absolute top-1.5 z-[2] flex gap-1.5 ${onSelect && !selected ? "right-9" : "right-1.5"}`}>
+          {actions}
         </div>
+      )}
+      {onSelect && (
+        <button type="button" className={`wall-check absolute top-1.5 z-[2] ${selected ? "left-1.5" : "right-1.5"}`}
+          data-checked={selected} role="checkbox" aria-checked={selected} aria-label="选择此作品" onClick={onSelect}>
+          {selected && <Check size={14} aria-hidden="true" />}
+        </button>
       )}
     </>
   );
@@ -94,30 +89,38 @@ export function WallCard({
     <div
       ref={cardRef}
       className={grid ? "wall-card" : "wall-tile"}
-      style={!grid && aspectRatio !== undefined ? { aspectRatio } : undefined}
-      role="button"
-      tabIndex={0}
-      title={title}
-      aria-label={title}
+      style={grid ? undefined : { aspectRatio: aspectRatio ?? 0.75 }}
       data-selected={selected}
       onContextMenu={onContextMenu}
-      onClick={(event) => {
-        if (onSelect && (event.ctrlKey || event.metaKey)) onSelect();
-        else onOpen?.();
-      }}
-      onKeyDown={(event) => {
-        if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
-        event.preventDefault();
-        if (event.key === " " && onSelect) onSelect();
-        else onOpen?.();
-      }}
     >
+      <button
+        type="button"
+        className="wall-open"
+        title={title}
+        aria-label={title}
+        onClick={(event) => {
+          if (onSelect && (event.ctrlKey || event.metaKey)) onSelect();
+          else onOpen?.();
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== " " || !onSelect) return;
+          event.preventDefault();
+          if (!event.repeat) onSelect();
+        }}
+      />
       {grid ? (
         <>
           <div className="relative aspect-square overflow-hidden rounded-thumb bg-surface-2">{media}</div>
-          <div className="mt-2.5">
-            <p className="truncate-1 text-label text-text">{title}</p>
-            <div className="text-text-2">{meta}</div>
+          <div className="mt-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate-1 text-control-title">{title}</p>
+              {(badges.pages ?? 0) > 1 && (
+                <span className="flex shrink-0 items-center gap-1 text-label text-text-2 tabular-nums" title={`${badges.pages} 页`}>
+                  <Layers size={12} aria-hidden="true" /> {badges.pages}
+                </span>
+              )}
+            </div>
+            {(author || stats) && <div className="text-text-2">{meta}</div>}
           </div>
         </>
       ) : (
@@ -146,6 +149,7 @@ export function WallAction({ label, active, danger, onClick, children }: {
       className={danger ? "wall-action wall-action-danger" : "wall-action"}
       title={label}
       aria-label={label}
+      aria-pressed={active}
       style={active ? { color: "var(--color-accent-text)", borderColor: "var(--color-accent)" } : undefined}
       onClick={(event) => {
         event.stopPropagation();

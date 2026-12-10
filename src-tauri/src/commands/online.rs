@@ -444,6 +444,7 @@ pub fn online_api_cache_clear(state: tauri::State<'_, OnlineClient>) {
 pub struct OnlineDownloadReport {
     pub pixiv_id: i64,
     pub pages: usize,
+    pub directory: String,
 }
 
 /// 把在线作品存进本地库：下载原图 → 入库 → 缩略图 → 元数据。
@@ -456,7 +457,7 @@ pub async fn online_download(
     illust_id: i64,
 ) -> AppResult<OnlineDownloadReport> {
     let source_root = settings::image_source_dir()?
-        .ok_or_else(|| AppError::invalid("还没设置图片目录（设置 → 基础）"))?;
+        .ok_or_else(|| AppError::invalid("还没设置图片目录（设置 → 通用）"))?;
     let source_root = PathBuf::from(source_root);
     if !source_root.is_dir() {
         return Err(AppError::invalid("图片目录不存在，请先在设置里重新选择"));
@@ -485,9 +486,23 @@ pub async fn online_download(
         return Err(AppError::not_found("作品已删除或非公开，无法下载"));
     }
 
+    let first_file = conn
+        .query_row(
+            "SELECT i.path FROM images i JOIN artworks a ON a.id = i.artwork_id
+             WHERE a.pixiv_id = ?1 ORDER BY i.page LIMIT 1",
+            [illust_id],
+            |row| row.get::<_, String>(0),
+        )
+        .ok();
+    let directory = first_file
+        .as_deref()
+        .and_then(|path| Path::new(path).parent())
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(&source_root);
     Ok(OnlineDownloadReport {
         pixiv_id: illust_id,
         pages,
+        directory: directory.to_string_lossy().into_owned(),
     })
 }
 

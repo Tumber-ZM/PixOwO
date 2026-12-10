@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Heart, Plus, Search } from "lucide-react";
 
+import { CoverImage } from "../components/common/CoverImage";
 import { ContextMenu } from "../components/common/ContextMenu";
 import { EmptyState } from "../components/common/EmptyState";
 import { Dialog } from "../components/dialog/Dialog";
 import { useScrollToTop, useSubpageScroll } from "../components/layout/ViewStack";
+import { PageTopbar } from "../components/topbar/PageTopbar";
+import { ActionMenu } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
@@ -19,34 +22,9 @@ interface CurrentFavorite {
   name: string;
 }
 
-/** 封面拼图：取该收藏夹前 4 张缩略图铺 2×2（`06-界面规格.md` §6）。 */
-function Cover({ covers }: { covers: ArtworkCover[] }) {
-  return (
-    <div className="grid grid-cols-2 gap-px bg-line">
-      {Array.from({ length: 4 }).map((_, index) => {
-        const cover = covers[index];
-        return (
-          <div key={index} className="aspect-square overflow-hidden bg-surface-2">
-            {cover ? (
-              <img
-                src={convertFileSrc(cover.path)}
-                data-r18={cover.is_r18 || undefined}
-                alt=""
-                className="h-full w-full object-cover"
-                loading="lazy"
-                decoding="async"
-              />
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 export function Favorites() {
   const q = useUi((state) => state.pageSearch.favorites);
-  const setNestedView = useUi((state) => state.setNestedView);
+  const setPageSearch = useUi((state) => state.setPageSearch);
   const active = useUi((state) => state.mode === "local" && state.view === "favorites");
   const refreshSignal = useUi((state) => state.viewActivate.favorites);
   // 整库被替换（恢复备份等）后已访问收藏夹必须重取；普通写操作不再影响列表
@@ -72,13 +50,6 @@ export function Favorites() {
     setCurrent(pendingFavorite);
     consumePending();
   }, [pendingFavorite, consumePending]);
-
-  // 打开某个本地收藏时，把顶栏交还给全局筛选（收藏搜索框只在列表态显示）
-  useLayoutEffect(() => {
-    if (!active) return undefined;
-    setNestedView(current !== null);
-    return () => setNestedView(false);
-  }, [active, current, setNestedView]);
 
   const keyword = q.trim().toLowerCase();
   const visibleRows = keyword
@@ -193,53 +164,56 @@ export function Favorites() {
   }
 
   return (
-    <div className="px-6 py-4">
-      <div className="mb-4 flex h-10 items-center">
-        <span className="text-body text-text">本地收藏</span>
-        <Button
-          className="ml-auto"
-          onClick={() => setCreateOpen(true)}
-          icon={<Plus size={14} />}
-        >
-          新建本地收藏
-        </Button>
-      </div>
-
-      {error ? (
-        <EmptyState title="加载失败" hint={error} />
-      ) : loading ? (
-        <p className="py-8 text-center text-micro text-text-2">加载中…</p>
-      ) : rows.length === 0 ? (
-        <EmptyState icon={Heart} title="还没有本地收藏" hint="新建本地收藏后可以把作品归档进去" />
-      ) : visibleRows.length === 0 ? (
-        <EmptyState icon={Search} title="没有匹配的本地收藏" hint="换个关键词试试" />
-      ) : (
-        <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
-          {visibleRows.map((row) => (
-            <div
-              key={row.id}
-              className="overflow-hidden rounded-card border border-line bg-surface"
-              onContextMenu={(event) => {
-                event.preventDefault();
-                setMenu({ x: event.clientX, y: event.clientY, row });
-              }}
-            >
-              <button type="button" className="block w-full" onClick={() => {
-                rememberScroll();
-                setCurrent({ id: row.id, name: row.name });
-              }}>
-                <Cover covers={covers[row.id] ?? []} />
-                <div className="flex items-baseline gap-2 px-3 py-2.5 text-left">
-                  <span className="truncate-1 text-body text-text">{row.name}</span>
-                  <span className="ml-auto shrink-0 text-micro text-text-2">
-                    {row.artwork_count} 件
-                  </span>
+    <div className="flex min-h-full flex-col">
+      <PageTopbar view="favorites" total={!loading && !error ? visibleRows.length : undefined}>
+        <Button variant="primary" onClick={() => setCreateOpen(true)} icon={<Plus size={16} />}>新建收藏夹</Button>
+      </PageTopbar>
+      <div className="page-content flex flex-1 flex-col">
+        {error ? (
+          <EmptyState title="加载失败" hint={error}>
+            <Button onClick={() => setRefreshKey((key) => key + 1)}>重试</Button>
+          </EmptyState>
+        ) : loading ? (
+          <p className="py-8 text-center text-micro text-text-2">加载中…</p>
+        ) : rows.length === 0 ? (
+          <EmptyState icon={Heart} title="还没有本地收藏" hint="新建本地收藏后可以把作品归档进去" />
+        ) : visibleRows.length === 0 ? (
+          <EmptyState icon={Search} title="没有匹配的本地收藏" hint="换个关键词试试。">
+            <Button onClick={() => setPageSearch("favorites", "")}>清除搜索</Button>
+          </EmptyState>
+        ) : (
+          <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
+            {visibleRows.map((row) => (
+              <div
+                key={row.id}
+                className="min-w-0"
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setMenu({ x: event.clientX, y: event.clientY, row });
+                }}
+              >
+                <button type="button" className="favorite-cover-button block w-full text-left" onClick={() => {
+                  rememberScroll();
+                  setCurrent({ id: row.id, name: row.name });
+                }}>
+                  <div className="favorite-cover">
+                    <CoverImage src={covers[row.id]?.[0] ? convertFileSrc(covers[row.id][0].path) : null}
+                      isR18={covers[row.id]?.[0]?.is_r18} />
+                  </div>
+                  <p className="mt-1 truncate-1 text-body text-text">{row.name}</p>
+                </button>
+                <div className="flex items-center justify-between">
+                  <span className="text-label text-text-2 tabular-nums">{row.artwork_count} 件作品</span>
+                  <ActionMenu label={`管理「${row.name}」`} items={[
+                    { label: "删除收藏夹", danger: true, onSelect: () => setDeleteTarget(row) },
+                  ]} />
                 </div>
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+              </div>
+            ))}
+          </div>
+        )}
+
+      </div>
 
       {menu && (
         <ContextMenu

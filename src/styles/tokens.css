@@ -34,7 +34,7 @@
   --color-accent-text: #2b6cb0;
   /* 实心强调面/危险面上的文字色 */
   --color-on-accent: #ffffff;
-  --color-on-danger: #ffffff;
+  --color-on-danger: #141413;
   /* 键盘焦点框 */
   --color-focus: var(--color-accent-text);
 
@@ -46,6 +46,7 @@
   /* design.md 未定义，图库必需的四色（全部降饱和） */
   --color-danger: #c96a6a;
   --color-danger-soft: rgba(201, 106, 106, 0.12);
+  --color-danger-text: color-mix(in srgb, var(--color-danger) 62%, var(--color-text));
   --color-warn: #c9a227;
   --color-ai: #9b8ac4;
   --color-ai-soft: rgba(155, 138, 196, 0.12);
@@ -69,7 +70,7 @@
   --text-subheading: 20px;   --fw-subheading: 300;--lh-subheading: 1.5; --ls-subheading: 0;
   --text-body-lg: 16px;      --fw-body-lg: 300;   --lh-body-lg: 1.9;  --ls-body-lg: 0;
   --text-body: 14px;         --fw-body: 300;      --lh-body: 1.9;     --ls-body: 0;
-  --text-label: 12px;        --fw-label: 300;     --lh-label: 1.6;    --ls-label: 0.1em;
+  --text-label: 12px;        --fw-label: 300;     --lh-label: 1.6;    --ls-label: 0;
   --text-micro: 11px;        --fw-micro: 300;     --lh-micro: 1.5;    --ls-micro: 0.05em;
   --text-badge: 10px;        --fw-badge: 400;     --lh-badge: 1.2;    --ls-badge: 0.04em;
   /* 控件字重：按钮、输入框、开关、分段控件 */
@@ -90,8 +91,8 @@
 
   /* ── 圆角 ──────────────────────────────────────────────── */
   --radius-card: 12px;
-  --radius-btn: 8px;
-  --radius-input: 8px;
+  --radius-btn: 6px;
+  --radius-input: 6px;
   --radius-thumb: 6px;
   --radius-badge: 4px;
   --radius-full: 999px;
@@ -101,9 +102,18 @@
   --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.08);
 
   /* ── 布局尺寸 ──────────────────────────────────────────── */
-  --sidebar-w: 224px;
+  --sidebar-w: 192px;
   --sidebar-w-collapsed: 60px;
-  --topbar-h: 64px;
+  --topbar-h: 80px;
+  --page-gutter: var(--s-6);
+  --control-h: 36px;
+  --nav-h: 38px;
+  --author-card-radius: 7px;
+  --dialog-radius: 10px;
+  --text-page-title: 27px;
+  --text-control: 13px;
+  --text-panel-title: 24px;
+  --font-heading: "Microsoft YaHei UI", "Microsoft YaHei", var(--font-sans);
   --viewer-info-w: 320px;
   --content-max: 960px;
   --grid-gap: 16px;
@@ -149,6 +159,7 @@
 
   --color-danger: #d98a8a;
   --color-danger-soft: rgba(217, 138, 138, 0.14);
+  --color-danger-text: var(--color-danger);
   --color-warn: #d4b545;
   --color-ai: #a89ad0;
   --color-ai-soft: rgba(168, 154, 208, 0.16);

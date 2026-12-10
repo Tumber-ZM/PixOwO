@@ -14,12 +14,11 @@ interface ArtworkWallProps<T> {
   items: T[];
   layout: Layout;
   aspectRatio: (item: T) => number | undefined;
-  estimatedCaptionHeight?: number;
   renderCard: (item: T) => ReactNode;
 }
 
 export function ArtworkWall<T>({
-  items, layout, aspectRatio, estimatedCaptionHeight = 0, renderCard,
+  items, layout, aspectRatio, renderCard,
 }: ArtworkWallProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -55,7 +54,7 @@ export function ArtworkWall<T>({
         if (heights[column] < heights[target]) target = column;
       }
       buckets[target].push(item);
-      heights[target] += columnWidth / (aspectRatio(item) ?? FALLBACK_RATIO) + estimatedCaptionHeight + GAP;
+      heights[target] += columnWidth / (aspectRatio(item) ?? FALLBACK_RATIO) + GAP;
     }
   }
 

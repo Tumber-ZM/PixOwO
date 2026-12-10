@@ -10,13 +10,13 @@ export function OnlineSidebar() {
   const activateOnlineView = useUi((state) => state.activateOnlineView);
   const clearOnlineAuthor = useUi((state) => state.clearOnlineAuthor);
   const onlineAuthor = useUi((state) => state.onlineAuthor);
-  const { hasToken } = useOnlineAuth();
+  const { error, hasToken } = useOnlineAuth();
 
-  const status = hasToken === null ? "正在读取账号…" : hasToken ? "已连接 Pixiv 账号" : "未配置 Pixiv Token";
+  const status = error ? "账号读取失败" : hasToken === null ? "正在读取账号…" : hasToken ? "已连接 Pixiv" : "未连接 Pixiv";
 
   return (
     <SidebarFrame online status={status}>
-      <nav aria-label="在线导航" className="mt-6 flex flex-col gap-1 px-2">
+      <nav aria-label="在线导航" className="rail-items">
         {ONLINE_NAV.map(({ key, label, Icon }) => (
           <SidebarItem
             key={key}

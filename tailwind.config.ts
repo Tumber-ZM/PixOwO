@@ -29,11 +29,12 @@ const config: Config = {
         accent: {
           DEFAULT: "var(--color-accent)",
           soft: "var(--color-accent-soft)",
+          text: "var(--color-accent-text)",
         },
         mint: { DEFAULT: "var(--color-mint)", soft: "var(--color-mint-soft)" },
         sakura: "var(--color-sakura)",
         mist: "var(--color-mist)",
-        danger: { DEFAULT: "var(--color-danger)", soft: "var(--color-danger-soft)" },
+        danger: { DEFAULT: "var(--color-danger)", text: "var(--color-danger-text)", soft: "var(--color-danger-soft)" },
         warn: "var(--color-warn)",
         ai: { DEFAULT: "var(--color-ai)", soft: "var(--color-ai-soft)" },
         overlay: "var(--color-overlay)",

@@ -1,39 +1,45 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Users } from "lucide-react";
 
+import { AuthorCard } from "../../components/common/AuthorCard";
+import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
 import { useScrollToTop } from "../../components/layout/ViewStack";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
+import { Button } from "../../components/ui";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { useUi } from "../../stores/ui";
-import type { OnlineUserBrief, OnlineUserPage } from "../../types/ipc";
+import type { OnlineUserBrief, OnlineUserCover, OnlineUserPage } from "../../types/ipc";
 import { OnlineEmpty } from "./OnlineEmpty";
 
-function UserRow({ user, onOpen }: { user: OnlineUserBrief; onOpen: () => void }) {
-  const { src } = useOnlineImage(user.avatar);
+function OnlineCover({ cover }: { cover: OnlineUserCover }) {
+  const image = useOnlineImage(cover.url);
+  return <CoverImage src={image.src} isR18={cover.is_r18} onError={image.handleImageError} />;
+}
+
+function FollowingCard({ user, active, onOpen }: { user: OnlineUserBrief; active: boolean; onOpen: () => void }) {
+  const element = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (!element.current || seen || !active) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      setSeen(true);
+    }, { rootMargin: "300px 0px" });
+    observer.observe(element.current);
+    return () => observer.disconnect();
+  }, [active, seen]);
+  const avatar = useOnlineImage(seen ? user.avatar : null);
+
   return (
-    <button
-      type="button"
-      className="flex items-center gap-3 rounded-card border border-line px-3 py-2.5 text-left transition-colors hover:bg-surface-2"
-      onClick={onOpen}
-    >
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-micro text-text-2">
-        {src ? (
-          <img src={src} alt="" className="h-full w-full object-cover" />
-        ) : (
-          (user.name.trim().charAt(0) || "?").toUpperCase()
-        )}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="truncate-1 block text-body text-text">{user.name}</span>
-        {user.comment && (
-          <span className="truncate-1 block text-micro text-text-3">{user.comment}</span>
-        )}
-      </span>
-      <span className="shrink-0 text-micro text-text-3">Pixiv {user.user_id}</span>
-    </button>
+    <div ref={element}>
+      <AuthorCard name={user.name} userId={user.user_id} avatar={avatar.src} avatarError={avatar.handleImageError}
+        covers={seen ? (user.covers ?? []).slice(0, 3).map((cover, index) => <OnlineCover key={index} cover={cover} />) : []}
+        onOpen={onOpen} />
+    </div>
   );
 }
 
@@ -84,6 +90,7 @@ export function FollowingUsers() {
       if (inflight.current) return;
       inflight.current = true;
       setLoading(true);
+      setError(null);
       const started = generation.current;
       try {
         const page = await call<OnlineUserPage>(CMD.onlineFollowingUsers, { restrict, cursor });
@@ -97,7 +104,6 @@ export function FollowingUsers() {
       } catch (reason: unknown) {
         if (started !== generation.current) return;
         setError(isAppError(reason) ? reason.message : String(reason));
-        setNext(null);
       } finally {
         if (started === generation.current) {
           inflight.current = false;
@@ -143,7 +149,7 @@ export function FollowingUsers() {
 
   useEffect(() => {
     const element = sentinel.current;
-    if (!element || !active) return undefined;
+    if (!element || !active || error) return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
@@ -154,45 +160,31 @@ export function FollowingUsers() {
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [active, load, next, loading]);
+  }, [active, error, load, next, loading]);
 
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.followingUsers} icon={Users} />;
 
   return (
-    <div className="flex flex-col gap-4 px-6 py-4">
-      {error && <p className="text-micro text-danger">{error}</p>}
-
+    <div className="page-content flex min-h-full flex-col gap-4">
       {items.length > 0 && (
-        <div className="flex flex-col gap-2">
+        <div className="author-grid">
           {items.map((user) => (
-            <UserRow
-              key={user.user_id}
-              user={user}
-              onOpen={() => openAuthor(user.user_id, user.name)}
-            />
+            <FollowingCard key={user.user_id} user={user} active={active} onOpen={() => openAuthor(user.user_id, user.name)} />
           ))}
         </div>
       )}
-
-      {items.length === 0 && loadedOnce && !error && (
-        <EmptyState
-          title={restrict === "public" ? "还没有关注任何人" : "没有私密关注"}
-          hint={
-            restrict === "public"
-              ? "去作者页点「关注」，这里就会出现。"
-              : "私密关注只有自己能看见，在作者页关注时用的是公开关注。"
-          }
-          icon={Users}
-        />
+      {error ? (
+        <EmptyState title={items.length ? "加载更多失败" : "加载关注失败"} hint={error}>
+          <Button onClick={() => void load(next ?? undefined)}>重试</Button>
+        </EmptyState>
+      ) : items.length === 0 && loadedOnce && !loading ? (
+        <EmptyState title={restrict === "public" ? "还没有关注任何人" : "没有私密关注"} icon={Users}
+          hint={restrict === "public" ? "在作者主页关注后，作者会显示在这里。" : "私密关注仅自己可见。"} />
+      ) : (
+        <div ref={sentinel} className="flex min-h-10 items-center justify-center text-label text-text-2" role="status">
+          {loading ? "加载中…" : next && <Button onClick={() => void load(next)}>加载更多</Button>}
+        </div>
       )}
-
-      <div
-        ref={sentinel}
-        className="flex h-10 items-center justify-center text-micro text-text-3"
-      >
-        {loading && "加载中…"}
-        {!loading && items.length > 0 && !next && "没有更多了"}
-      </div>
     </div>
   );
 }

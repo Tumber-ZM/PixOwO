@@ -44,7 +44,7 @@ function parseId(raw: string): number | null {
  * 在线搜索页的 ID 直达：作品 ID → 查看器，作者 ID → 作者页。
  * 后端 `online_illust_detail` / `online_user_detail` 已存在，这里只做入口与错误提示。
  */
-export function IdLookup() {
+export function IdLookup({ onOpened }: { onOpened?: () => void }) {
   const openViewer = useUi((state) => state.openOnlineViewer);
   const openAuthor = useUi((state) => state.openOnlineAuthor);
   const setSourceKey = useUi((state) => state.setOnlineSourceKey);
@@ -69,6 +69,7 @@ export function IdLookup() {
       const detail = await call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: id });
       // 直达没有来源列表：清空来源键，查看器的上一个/下一个按钮自然禁用
       setSourceKey("");
+      onOpened?.();
       openViewer(toIllust(detail));
     } catch (reason: unknown) {
       fail(reason);
@@ -87,6 +88,7 @@ export function IdLookup() {
     setError(null);
     try {
       const user = await call<OnlineUser>(CMD.onlineUserDetail, { userId: id });
+      onOpened?.();
       openAuthor(user.user_id, user.name);
     } catch (reason: unknown) {
       fail(reason);

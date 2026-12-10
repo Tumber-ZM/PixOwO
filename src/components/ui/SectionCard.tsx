@@ -10,11 +10,11 @@ export interface SectionCardProps {
   children: ReactNode;
 }
 
-/** 设置分区卡片：1px 线 + 圆角 + 白底。 */
+/** 带标题的设置分组。 */
 export function SectionCard({ title, description, children }: SectionCardProps) {
   return (
-    <section className="border border-line rounded-card bg-surface p-5">
-      <h3 className="text-label text-text">
+    <section className="settings-section">
+      <h3>
         {description ? (
           <Tooltip text={description} underline={false}>
             <span className="inline-flex items-center gap-1">

@@ -6,7 +6,6 @@ import {
   ExternalLink,
   Eye,
   Heart,
-  MessageSquare,
 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -17,8 +16,8 @@ import { useUi } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
 import { ViewerFrame } from "../viewer/ViewerFrame";
-import { ViewerSafeModeButton } from "../viewer/ViewerSafeModeButton";
-import { IconButton } from "../ui";
+import { CoverImage } from "../common/CoverImage";
+import { Button, IconButton, SegmentedControl } from "../ui";
 import { useOnlineAuth } from "./OnlineAuth";
 import { OnlineComments } from "./OnlineComments";
 import { OnlineRelated } from "./OnlineRelated";
@@ -41,6 +40,11 @@ interface RelatedCacheEntry {
 interface OpenMeta {
   expanded: boolean;
   scroll: RelatedScroll;
+}
+
+function OnlinePageThumbnail({ url, isR18 }: { url: string | undefined; isR18?: boolean }) {
+  const image = useOnlineImage(url);
+  return <CoverImage src={image.src} isR18={isR18} onError={image.handleImageError} />;
 }
 
 /**
@@ -227,7 +231,7 @@ export function OnlineViewer() {
       setOnlineBookmark(item.illust_id, nextBookmarked);
       // 收藏成功且开关打开时，顺带入库一份（下载内部自己去重）
       if (nextBookmarked && useUi.getState().autoDownloadOnBookmark) {
-        downloadOnlineIllust({ ...item, is_bookmarked: true });
+        downloadOnlineIllust(item);
       }
       setError(null);
     } catch (reason: unknown) {
@@ -309,6 +313,7 @@ export function OnlineViewer() {
     <ViewerFrame
       online
       title={title}
+      artworkKey={item.illust_id}
       index={index}
       count={index >= 0 ? (groupList?.length ?? 0) : 0}
       page={page}
@@ -321,6 +326,9 @@ export function OnlineViewer() {
         error: currentImage.error,
         onRetry: currentImage.retry,
       }}
+      thumbnail={(index) => (
+        <OnlinePageThumbnail url={index === 0 && item.url_square ? item.url_square : detail?.image_urls[index]} isR18={isR18} />
+      )}
       error={error ?? undefined}
       pagination={group.kind === "source" ? pagination : undefined}
       onClose={close}
@@ -329,23 +337,29 @@ export function OnlineViewer() {
       onNext={goNext}
       onFavorite={() => void toggleBookmark()}
       info={(<>
-        {/* 评论面板：占用侧栏内容区，自带输入区；底部条仍留在下面 */}
+        <div className="viewer-inspector-tabs">
+          <SegmentedControl ariaLabel="检视内容" value={panel === "comments" ? "comments" : relatedExpanded ? "related" : "detail"}
+            options={[{ value: "detail", label: "信息" }, { value: "comments", label: "评论" }, { value: "related", label: "相关作品" }]}
+            onChange={(value) => {
+              setPanel(value === "comments" ? "comments" : "detail");
+              if (value !== "comments") setRelatedExpanded(value === "related");
+            }} />
+        </div>
         {panel === "comments" && (
           <OnlineComments
             key={`comments-${item.illust_id}`}
             illustId={item.illust_id}
-            onBack={() => setPanel("detail")}
           />
         )}
         <div
           className={
             panel === "comments" || relatedExpanded
               ? "hidden"
-              : "min-h-0 flex-1 overflow-y-auto p-6"
+              : "viewer-inspector-body"
           }
         >
           <div className="flex items-start justify-between gap-3">
-            <h2 className="line-clamp-3 text-subheading leading-snug" title={title} style={{ color: "var(--viewer-text)" }}>
+            <h2 className="viewer-inspector-title truncate-1" title={title} style={{ color: "var(--viewer-text)" }}>
               {title}
             </h2>
             {trail.length > 0 && (
@@ -389,16 +403,7 @@ export function OnlineViewer() {
 
           {/* 标签：可点搜索 */}
           {tags.length > 0 && (
-            <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
-              <SectionTitle
-                extra={
-                  <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-                    共 {tags.length} 个
-                  </span>
-                }
-              >
-                标签
-              </SectionTitle>
+            <section className="mt-3" aria-label="标签">
               <TagList
                 tags={tags.map((tag) => ({
                   key: tag.name,
@@ -424,6 +429,14 @@ export function OnlineViewer() {
             </section>
           )}
 
+          <dl className="viewer-metadata tabular-nums">
+            <div><dt>页数</dt><dd>{pageCount} 页</dd></div>
+            <div><dt>尺寸</dt><dd>{(detail?.width ?? item.width) && (detail?.height ?? item.height)
+              ? `${(detail?.width ?? item.width).toLocaleString()} × ${(detail?.height ?? item.height).toLocaleString()}` : "—"}</dd></div>
+            <div><dt>发布于</dt><dd>{(detail?.create_date ?? item.create_date)?.slice(0, 10) ?? "—"}</dd></div>
+            <div><dt>Pixiv ID</dt><dd>{item.illust_id}</dd></div>
+          </dl>
+
         </div>
 
         {/* 相关推荐：收起时贴在内容区下方，展开时占满内容区；评论面板打开时隐藏但保留数据 */}
@@ -444,66 +457,21 @@ export function OnlineViewer() {
           onOpen={openFromRelated}
         />
 
-        {/* 底部固定条：左侧固定评论，右侧收藏 / 下载 / 浏览器；下载状态贴收藏左侧 */}
-        <div
-          className="flex shrink-0 flex-wrap items-center gap-2 border-t px-6 py-4"
-          style={{ borderColor: "var(--viewer-line)" }}
-        >
-          {/* 左侧组：评论入口，固定在左，与右侧三个操作分开 */}
-          <IconButton className="shrink-0" label="评论" onClick={() => setPanel("comments")}>
-            <MessageSquare size={16} />
+        <div className="viewer-inspector-footer">
+          <Button variant="primary" icon={<Download size={16} />} disabled={downloadTask?.status === "running" || downloadTask?.status === "done"}
+            onClick={() => downloadOnlineIllust(item)}>
+            {downloadTask?.status === "done" ? "已入库" : downloadTask?.status === "running" ? "下载中…" : "下载"}
+          </Button>
+          <IconButton label={isBookmarked ? "取消收藏（F）" : "收藏（F）"} active={isBookmarked} disabled={busy}
+            onClick={() => void toggleBookmark()}>
+            <Bookmark size={16} fill={isBookmarked ? "currentColor" : "none"} />
           </IconButton>
-          {/* 下载状态：可收缩地靠右贴收藏；长失败文案单行截断，title 里看全文 */}
-          <div className="ml-auto min-w-0">
-            {downloadTask?.status === "running" && (
-              <span className="block truncate text-micro" style={{ color: "var(--viewer-text-2)" }}>
-                下载中…
-              </span>
-            )}
-            {downloadTask?.status === "done" && (
-              <span className="block truncate text-micro" style={{ color: "var(--viewer-text-2)" }}>
-                已入库
-              </span>
-            )}
-            {downloadTask?.status === "failed" && (
-              <span
-                className="block truncate text-micro text-danger"
-                title={downloadTask.message}
-              >
-                {downloadTask.message}
-              </span>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <ViewerSafeModeButton />
-            <IconButton
-              label={isBookmarked ? "已收藏（F）" : "收藏（F）"}
-              active={isBookmarked}
-              disabled={busy}
-              style={{
-                color: isBookmarked ? "var(--color-accent)" : "var(--viewer-text-2)",
-              }}
-              onClick={() => void toggleBookmark()}
-            >
-              <Bookmark size={16} fill={isBookmarked ? "currentColor" : "none"} />
-            </IconButton>
-            <IconButton
-              label={
-                downloadTask?.status === "done"
-                  ? "已入库"
-                  : downloadTask?.status === "running"
-                    ? "下载中…"
-                    : "下载到本地"
-              }
-              disabled={downloadTask?.status === "running" || downloadTask?.status === "done"}
-              onClick={() => downloadOnlineIllust(item)}
-            >
-              <Download size={16} />
-            </IconButton>
-            <IconButton label="在浏览器打开" onClick={() => openIllustPage(item.illust_id)}>
-              <ExternalLink size={16} />
-            </IconButton>
-          </div>
+          <IconButton label="在浏览器打开" onClick={() => openIllustPage(item.illust_id)}>
+            <ExternalLink size={16} />
+          </IconButton>
+          {downloadTask?.status === "failed" && (
+            <span role="status" className="min-w-0 truncate-1 text-label text-danger-text" title={downloadTask.message}>下载失败</span>
+          )}
         </div>
       </>)}
     />

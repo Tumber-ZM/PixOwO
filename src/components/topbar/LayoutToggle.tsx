@@ -8,12 +8,13 @@ export function LayoutToggle({ online = false }: { online?: boolean }) {
   const toggleLayout = useUi((state) => online ? state.toggleOnlineLayout : state.toggleLayout);
 
   return (
-    <IconButton
-      className="ml-1"
-      label={layout === "grid" ? "切换为瀑布流布局" : "切换为网格布局"}
-      onClick={toggleLayout}
-    >
-      {layout === "grid" ? <Columns3 size={16} /> : <LayoutGrid size={16} />}
-    </IconButton>
+    <div className="seg toolbar-layout-toggle" role="group" aria-label="作品布局">
+      <IconButton label="网格布局" active={layout === "grid"} onClick={() => layout !== "grid" && toggleLayout()}>
+        <LayoutGrid size={16} aria-hidden="true" />
+      </IconButton>
+      <IconButton label="瀑布流布局" active={layout === "masonry"} onClick={() => layout !== "masonry" && toggleLayout()}>
+        <Columns3 size={16} aria-hidden="true" />
+      </IconButton>
+    </div>
   );
 }

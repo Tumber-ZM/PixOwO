@@ -4,7 +4,9 @@ import { Bookmark, Plus, Search } from "lucide-react";
 import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
 import { PixivAvatar } from "../components/common/PixivAvatar";
-import { Button } from "../components/ui";
+import { PageTopbar } from "../components/topbar/PageTopbar";
+import { ActionMenu } from "../components/ui/ActionMenu";
+import { Button, Switch } from "../components/ui";
 import { useScrollToTop } from "../components/layout/ViewStack";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { taskIpc } from "../lib/ipcTyped";
@@ -22,31 +24,9 @@ function displayName(name: string | null | undefined, id: number): string {
   return trimmed ? trimmed : `未知用户 ${id}`;
 }
 
-/** 自动下载开关（`06-界面规格.md` §7） */
-function Switch({ on, onToggle }: { on: boolean; onToggle: () => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      onClick={onToggle}
-      className="inline-flex items-center gap-2"
-      style={{ color: on ? "var(--color-accent)" : "var(--color-text-3)" }}
-    >
-      <span
-        className="inline-block h-3 w-3 rounded-full border"
-        style={{
-          borderColor: "currentColor",
-          background: on ? "currentColor" : "transparent",
-        }}
-      />
-      <span className="text-micro">自动下载</span>
-    </button>
-  );
-}
-
 export function BookmarkSubs() {
   const q = useUi((state) => state.pageSearch.bookmarkSubs);
+  const setPageSearch = useUi((state) => state.setPageSearch);
   const [rows, setRows] = useState<BookmarkSub[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -200,76 +180,63 @@ export function BookmarkSubs() {
     : rows;
 
   return (
-    <div className="px-6 py-4">
-      <div className="mb-4 flex h-10 items-center">
-        <span className="text-body text-text">订阅列表</span>
-        <Button
-          className="ml-auto"
-          onClick={() => setAddOpen(true)}
-          icon={<Plus size={14} />}
-        >
-          订阅收藏
-        </Button>
+    <div className="flex min-h-full flex-col">
+      <PageTopbar view="bookmarkSubs" total={!loading && !error ? visibleRows.length : undefined}>
+        <Button variant="primary" onClick={() => setAddOpen(true)} icon={<Plus size={16} />}>添加订阅</Button>
+      </PageTopbar>
+      <div className="page-content flex flex-1 flex-col">
+        {error ? (
+          <EmptyState title="加载失败" hint={error}>
+            <Button onClick={() => setRefreshKey((key) => key + 1)}>重试</Button>
+          </EmptyState>
+        ) : loading ? (
+          <p className="py-8 text-center text-label text-text-2" role="status">加载中…</p>
+        ) : rows.length === 0 ? (
+          <EmptyState icon={Bookmark} title="还没有订阅" hint="订阅公开收藏后，可以检查并自动下载新作品。">
+            <Button variant="primary" onClick={() => setAddOpen(true)}>添加订阅</Button>
+          </EmptyState>
+        ) : visibleRows.length === 0 ? (
+          <EmptyState icon={Search} title="没有匹配的订阅" hint="换个关键词试试。">
+            <Button onClick={() => setPageSearch("bookmarkSubs", "")}>清除搜索</Button>
+          </EmptyState>
+        ) : (
+          <table className="library-table">
+            <thead><tr><th scope="col">收藏来源</th><th scope="col">上次检查</th><th scope="col">自动下载</th><th scope="col">操作</th></tr></thead>
+            <tbody>
+              {visibleRows.map((row) => {
+                const name = displayName(row.name, row.pixiv_user_id);
+                return (
+                  <tr key={row.pixiv_user_id}>
+                    <td>
+                      <div className="flex min-w-0 items-center gap-3">
+                        <PixivAvatar path={row.avatar_path} userId={row.pixiv_user_id} active={active} />
+                        <span className="truncate-1" title={name}>{name}</span>
+                        {row.restrict === "private" && <span className="shrink-0 text-label text-text-2">私密</span>}
+                      </div>
+                    </td>
+                    <td className="tabular-nums text-text-2">
+                      {formatTime(row.last_checked)}{row.last_result && ` · ${row.last_result}`}
+                    </td>
+                    <td><Switch label={`自动下载「${name}」的收藏`} checked={row.auto_download}
+                      onChange={() => void toggleAuto(row)} /></td>
+                    <td>
+                      <div className="flex items-center gap-1">
+                        <Button disabled={checking !== null} onClick={() => void checkOne(row, false)}>
+                          {checking === row.pixiv_user_id ? "检查中…" : "检查"}
+                        </Button>
+                        <ActionMenu label={`管理「${name}」的订阅`} items={[
+                          { label: "全量检查", disabled: checking !== null, onSelect: () => setFullTarget(row) },
+                          { label: "退订", danger: true, onSelect: () => setRemoveTarget(row) },
+                        ]} />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
-
-      {error ? (
-        <EmptyState title="加载失败" hint={error} />
-      ) : loading ? (
-        <p className="py-8 text-center text-micro text-text-2">加载中…</p>
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon={Bookmark}
-          title="还没有订阅"
-          hint="订阅他人的公开收藏后，新作品会自动下载归档"
-        />
-      ) : visibleRows.length === 0 ? (
-        <EmptyState icon={Search} title="没有匹配的订阅" hint="换个关键词试试" />
-      ) : (
-        <div className="flex flex-col">
-          {visibleRows.map((row) => (
-            <div
-              key={row.pixiv_user_id}
-              className="flex min-h-[88px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-line py-3"
-            >
-              <PixivAvatar path={row.avatar_path} userId={row.pixiv_user_id} active={active} />
-              <div className="min-w-0 flex-1">
-                <p className="truncate-1 text-body text-text">
-                  {displayName(row.name, row.pixiv_user_id)}
-                  {row.restrict === "private" && (
-                    <span
-                      className="ml-2 inline-block rounded border border-line px-1 align-middle text-micro text-text-3"
-                      title="本账号自己的收藏：检查时会同时翻私密与公开两份列表"
-                    >
-                      私密
-                    </span>
-                  )}
-                </p>
-                <p className="mt-1 text-micro text-text-2">
-                  上次检查：{formatTime(row.last_checked)}
-                  {row.last_result ? ` · ${row.last_result}` : ""}
-                </p>
-              </div>
-
-              <Switch on={row.auto_download} onToggle={() => toggleAuto(row)} />
-
-              <Button
-                disabled={checking !== null}
-                title="左键检查新作品；右键全量检查（翻完所有收藏页，需确认）"
-                onClick={() => checkOne(row, false)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  setFullTarget(row);
-                }}
-              >
-                {checking === row.pixiv_user_id ? "检查中…" : "检查"}
-              </Button>
-              <Button variant="danger" onClick={() => setRemoveTarget(row)}>
-                退订
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
 
       <Dialog
         open={addOpen}

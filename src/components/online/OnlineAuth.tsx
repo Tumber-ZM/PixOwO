@@ -8,7 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { CMD, call } from "../../lib/ipc";
+import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { SettingsView } from "../../types/ipc";
 
@@ -18,6 +18,7 @@ export type DetailQuality = "large" | "original";
 interface OnlineAuthValue {
   /** null = 还在读设置 */
   hasToken: boolean | null;
+  error: string | null;
   /** 列表缩略图质量（设置 → 在线 → 列表画质） */
   previewQuality: PreviewQuality;
   /** 查看器画质（设置 → 在线 → 详情画质） */
@@ -36,6 +37,7 @@ function asDetailQuality(value: string | undefined): DetailQuality {
 
 const OnlineAuthContext = createContext<OnlineAuthValue>({
   hasToken: null,
+  error: null,
   previewQuality: "medium",
   detailQuality: "large",
   refresh: () => undefined,
@@ -55,20 +57,29 @@ export function useOnlineAuth(): OnlineAuthValue {
 export function OnlineAuthProvider({ children }: { children: ReactNode }) {
   const settingsOpen = useUi((state) => state.settingsOpen);
   const [hasToken, setHasToken] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [previewQuality, setPreviewQuality] = useState<PreviewQuality>("medium");
   const [detailQuality, setDetailQuality] = useState<DetailQuality>("large");
   const firstPass = useRef(true);
+  const requestId = useRef(0);
 
   const refresh = useCallback(() => {
+    const request = ++requestId.current;
+    setError(null);
     // 设置里改过 token / 代理 / 画质：让后端丢掉缓存的在线客户端，下次请求重建
     call(CMD.onlineResetClient).catch(() => undefined);
     call<SettingsView>(CMD.getSettings)
       .then((value) => {
+        if (request !== requestId.current) return;
         setHasToken(value.has_token);
         setPreviewQuality(asPreviewQuality(value.online_preview_quality));
         setDetailQuality(asDetailQuality(value.online_detail_quality));
       })
-      .catch(() => setHasToken(null));
+      .catch((reason: unknown) => {
+        if (request !== requestId.current) return;
+        setHasToken(null);
+        setError(isAppError(reason) ? reason.message : String(reason));
+      });
   }, []);
 
   useEffect(() => {
@@ -84,7 +95,7 @@ export function OnlineAuthProvider({ children }: { children: ReactNode }) {
   }, [settingsOpen, refresh]);
 
   return (
-    <OnlineAuthContext.Provider value={{ hasToken, previewQuality, detailQuality, refresh }}>
+    <OnlineAuthContext.Provider value={{ hasToken, error, previewQuality, detailQuality, refresh }}>
       {children}
     </OnlineAuthContext.Provider>
   );

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Search } from "lucide-react";
 
-import { IdLookup } from "../../components/online/IdLookup";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
@@ -70,12 +69,11 @@ export function SearchView() {
 
   if (!query.trim()) {
     return (
-      <div className="flex flex-col gap-4 px-6 py-8">
+      <div className="page-content flex flex-col gap-4">
         <p className="text-subheading text-text">搜索 Pixiv</p>
         <p className="text-micro text-text-2">
           在顶栏输入关键词后回车。右侧可以调搜索范围、排序、收藏量下限和日期区间。
         </p>
-        <IdLookup />
         {history.length > 0 && (
           <div className="flex flex-col gap-2">
             <p className="text-micro text-text-3">最近搜索</p>
@@ -111,6 +109,7 @@ export function SearchView() {
       onOpen={openViewer}
       emptyTitle="没有搜到作品"
       emptyHint="换个关键词、放宽筛选，或用日文原名再试一次。"
+      onClearSearch={() => submitOnlineQuery("")}
     />
   );
 }

@@ -24,7 +24,9 @@ interface OnlineFeedProps {
   onOpen: (item: OnlineIllust) => void;
   emptyTitle: string;
   emptyHint?: string;
+  onClearSearch?: () => void;
   discovery?: boolean;
+  showRanks?: boolean;
   /** 所在分区是否在前台（在线模式 + 当前页）：隐藏时不发请求 */
   active?: boolean;
   /** 侧栏重复点击当前项的计数：变化时重取首屏（保留筛选/搜索词） */
@@ -51,7 +53,9 @@ export function OnlineFeed({
   onOpen,
   emptyTitle,
   emptyHint,
+  onClearSearch,
   discovery = false,
+  showRanks = false,
   active = true,
   refreshSignal,
 }: OnlineFeedProps) {
@@ -198,7 +202,7 @@ export function OnlineFeed({
       setOnlineBookmark(item.illust_id, nextBookmarked);
       // 收藏成功且开关打开时，顺带入库一份（下载内部自己去重）
       if (nextBookmarked && useUi.getState().autoDownloadOnBookmark) {
-        downloadOnlineIllust({ ...item, is_bookmarked: true });
+        downloadOnlineIllust(item);
       }
       setBookmarkError(null);
     } catch (reason: unknown) {
@@ -247,13 +251,16 @@ export function OnlineFeed({
     [feedKey, onOpen, setOnlineSourceKey],
   );
 
+  const ranks = useMemo(() => showRanks
+    ? new Map(feed.items.map((item, index) => [item.illust_id, index + 1]))
+    : undefined, [feed.items, showRanks]);
   const loading = feed.loadingFirst || feed.loadingMore;
   // 首屏请求由 effect 发起：在它真正开始前（loaded=false）也按加载中显示，
   // 避免刚切到该分区时闪一下空状态。
   const firstLoading = feed.loadingFirst || (!feed.loaded && !feed.error);
 
   return (
-    <div className="flex flex-col gap-4 px-6 py-4">
+    <div className="page-content flex min-h-full flex-col gap-4">
       {bookmarkError && <p className="text-micro text-danger">{bookmarkError}</p>}
 
       {visible.length === 0 && firstLoading && <SkeletonGrid count={12} />}
@@ -265,7 +272,9 @@ export function OnlineFeed({
       )}
 
       {visible.length === 0 && !firstLoading && !feed.error && (
-        <EmptyState title={emptyTitle} hint={emptyHint} />
+        <EmptyState title={emptyTitle} hint={emptyHint}>
+          {onClearSearch && <Button onClick={onClearSearch}>清除搜索</Button>}
+        </EmptyState>
       )}
 
       {visible.length > 0 && (
@@ -274,6 +283,7 @@ export function OnlineFeed({
           onOpen={handleOpen}
           onBookmark={toggleBookmark}
           resolveOriginal={discovery}
+          ranks={ranks}
         />
       )}
 

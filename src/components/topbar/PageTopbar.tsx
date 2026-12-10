@@ -1,81 +1,56 @@
-import { useState } from "react";
-import { Search } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
 
 import { isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
-import { useUi, type PageSearchKey, type ViewKey } from "../../stores/ui";
-import { TriButton } from "../ui";
-import { TopbarLayout } from "./TopbarLayout";
+import { useUi, type PageSearchKey } from "../../stores/ui";
+import { IconButton } from "../ui";
+import { ToolbarSearch, TopbarLayout } from "./TopbarLayout";
 
-const PLACEHOLDERS: Record<PageSearchKey, string> = {
-  authors: "搜索作者…",
-  tags: "搜索标签…",
-  favorites: "搜索本地收藏…",
-  bookmarkSubs: "搜索订阅…",
+const PAGES: Record<PageSearchKey, { title: string; search: string; unit: string }> = {
+  authors: { title: "作者", search: "搜索作者", unit: "位作者" },
+  tags: { title: "标签", search: "搜索标签", unit: "个标签" },
+  favorites: { title: "本地收藏", search: "搜索收藏夹", unit: "个收藏夹" },
+  bookmarkSubs: { title: "收藏订阅", search: "搜索订阅", unit: "个订阅" },
 };
 
-/** 该视图的顶栏是否由页面自己的搜索框接管 */
-export function isPageSearchView(view: ViewKey): view is PageSearchKey {
-  return view === "authors" || view === "tags" || view === "favorites" || view === "bookmarkSubs";
-}
-
-/** 作者页顶栏右侧的「更新作者头像」：拉取结果靠 authorsEpoch 让作者列表局部重取。 */
 function RefreshAvatarsButton() {
   const [refreshing, setRefreshing] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const bumpAuthors = useUi((state) => state.bumpAuthors);
+  const pushToast = useUi((state) => state.pushToast);
 
   const refresh = async () => {
     if (refreshing) return;
     setRefreshing(true);
-    setNotice(null);
     try {
       const updated = await taskIpc.refreshAvatars();
       bumpAuthors();
-      setNotice(`已更新 ${updated} 个头像`);
-      setTimeout(() => setNotice(null), 4000);
+      pushToast({ tone: "info", title: `已更新 ${updated} 个头像` });
     } catch (reason: unknown) {
-      setNotice(isAppError(reason) ? reason.message : String(reason));
+      pushToast({ tone: "error", title: "更新头像失败", detail: isAppError(reason) ? reason.message : String(reason) });
     } finally {
       setRefreshing(false);
     }
   };
 
   return (
-    <div className="flex items-center gap-3">
-      <TriButton
-        active={false}
-        className="shrink-0"
-        onClick={refresh}
-        disabled={refreshing}
-        title="用作者 ID 从 Pixiv 重新获取并覆盖本地头像"
-      >
-        {refreshing ? "更新中…" : "更新作者头像"}
-      </TriButton>
-      {notice && <span className="text-micro text-text-2">{notice}</span>}
-    </div>
+    <IconButton label={refreshing ? "正在更新作者头像" : "更新作者头像"} disabled={refreshing} onClick={refresh}>
+      <RefreshCw size={16} aria-hidden="true" />
+    </IconButton>
   );
 }
 
-/** 作者 / 标签 / 本地收藏 / 订阅页的顶栏：放该页自己的搜索框，替代全局筛选条 */
-export function PageTopbar({ view }: { view: PageSearchKey }) {
+export function PageTopbar({ view, total, children }: { view: PageSearchKey; total?: number; children?: ReactNode }) {
   const value = useUi((state) => state.pageSearch[view]);
   const setPageSearch = useUi((state) => state.setPageSearch);
-  const placeholder = PLACEHOLDERS[view];
+  const { title, search, unit } = PAGES[view];
 
   return (
-    <TopbarLayout search={(
-      <div className="flex min-w-0 items-center gap-2">
-        <Search size={16} className="shrink-0 text-text-3" />
-        <input
-          className="box-input !pl-4"
-          placeholder={placeholder}
-          value={value}
-          onChange={(event) => setPageSearch(view, event.currentTarget.value)}
-          aria-label={placeholder}
-        />
-      </div>
+    <TopbarLayout title={title} count={total === undefined ? undefined : `${total} ${unit}`} search={(
+      <ToolbarSearch value={value} placeholder={search}
+        onChange={(next) => setPageSearch(view, next)} onClear={() => setPageSearch(view, "")} />
     )}>
+      {children}
       {view === "authors" && <RefreshAvatarsButton />}
     </TopbarLayout>
   );

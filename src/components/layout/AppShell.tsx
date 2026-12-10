@@ -9,8 +9,6 @@ import { Local } from "../../views/Local";
 import { Tags } from "../../views/Tags";
 import { ViewStack } from "./ViewStack";
 import { Sidebar } from "../sidebar/Sidebar";
-import { PageTopbar, isPageSearchView } from "../topbar/PageTopbar";
-import { Topbar } from "../topbar/Topbar";
 
 const VIEWS: Record<ViewKey, ComponentType> = {
   gallery: Gallery,
@@ -26,25 +24,18 @@ const VIEW_ORDER = Object.keys(VIEWS) as ViewKey[];
 export function AppShell() {
   const view = useUi((state) => state.view);
   const mode = useUi((state) => state.mode);
-  const nestedView = useUi((state) => state.nestedView);
-
   return (
     <div className="flex h-full overflow-hidden bg-paper text-text">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* 列表页用页面自己的搜索框顶替全局筛选条；进入子列表后交还 */}
-        {isPageSearchView(view) && !nestedView ? <PageTopbar view={view} /> : <Topbar />}
-        {/* 访问过的页面只切显示不卸载：切回来保留列表、分页与滚动位置 */}
-        <ViewStack
-          active={view}
-          order={VIEW_ORDER}
-          visible={mode === "local"}
-          render={(key) => {
-            const View = VIEWS[key];
-            return <View />;
-          }}
-        />
-      </div>
+      <ViewStack
+        active={view}
+        order={VIEW_ORDER}
+        visible={mode === "local"}
+        render={(key) => {
+          const View = VIEWS[key];
+          return <View />;
+        }}
+      />
     </div>
   );
 }

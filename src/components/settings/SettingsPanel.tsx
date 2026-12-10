@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
-import { DatabaseBackup, Globe, Images, Info, SlidersHorizontal, X } from "lucide-react";
+import { X } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Dialog } from "../dialog/Dialog";
@@ -10,7 +10,7 @@ import { accountIpc, backupIpc } from "../../lib/ipcTyped";
 import { clearOnlineImageCache } from "../../lib/onlineImage";
 import { changeOnlineSession } from "../../lib/onlineSession";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
-import { useUi } from "../../stores/ui";
+import { useUi, type SettingsSection } from "../../stores/ui";
 import type {
   AccountView,
   AppInfo,
@@ -28,34 +28,12 @@ import { NetworkSection } from "./sections/NetworkSection";
 import { StorageSection } from "./sections/StorageSection";
 
 const TABS = [
-  {
-    key: "general",
-    label: "通用",
-    icon: SlidersHorizontal,
-    description: "图片目录、外观与启动行为",
-  },
-  {
-    key: "network",
-    label: "网络与账号",
-    icon: Globe,
-    description: "Pixiv 凭据、连接与请求参数",
-  },
-  {
-    key: "browse",
-    label: "浏览与内容",
-    icon: Images,
-    description: "画质、安全模式与屏蔽规则",
-  },
-  {
-    key: "storage",
-    label: "存储与备份",
-    icon: DatabaseBackup,
-    description: "占用、缓存与数据包迁移",
-  },
-  { key: "about", label: "关于", icon: Info, description: "版本与更新" },
+  { key: "general", label: "通用" },
+  { key: "network", label: "网络与账号" },
+  { key: "browse", label: "浏览与内容" },
+  { key: "storage", label: "存储与备份" },
+  { key: "about", label: "关于" },
 ] as const;
-
-type TabKey = (typeof TABS)[number]["key"];
 
 /** 已保存的设置快照，用来判断有没有未保存的修改 */
 interface SettingsSnapshot {
@@ -84,11 +62,15 @@ interface SettingsSnapshot {
 export function SettingsPanel() {
   const open = useUi((state) => state.settingsOpen);
   const setOpen = useUi((state) => state.setSettingsOpen);
+  const requestedSection = useUi((state) => state.settingsSection);
   const bumpData = useUi((state) => state.bumpData);
   const bumpLibrary = useUi((state) => state.bumpLibrary);
   const pushToast = useUi((state) => state.pushToast);
 
-  const [tab, setTab] = useState<TabKey>("general");
+  const [tab, setTab] = useState<SettingsSection>("general");
+  useEffect(() => {
+    if (open && requestedSection) setTab(requestedSection);
+  }, [open, requestedSection]);
   const [dir, setDir] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -769,73 +751,44 @@ export function SettingsPanel() {
           aria-modal="true"
           aria-label="设置"
           tabIndex={-1}
-          className="pop-shadow flex h-[min(84vh,860px)] w-[880px] max-w-[92vw] overflow-hidden rounded-card border border-line bg-surface"
+          className="settings-panel pop-shadow"
+          data-section={tab}
           onClick={(event) => event.stopPropagation()}
         >
-          <div className="w-[184px] shrink-0 border-r border-line p-3">
-            <p className="group-label mb-3 px-2">设置</p>
-            {TABS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  className="nav-item w-full"
-                  data-active={tab === item.key}
-                  onClick={() => setTab(item.key)}
-                >
-                  <Icon size={16} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </div>
+          <nav className="settings-nav" aria-label="设置分类">
+            <p>设置</p>
+            {TABS.map((item) => (
+              <button key={item.key} type="button" className="nav-item w-full"
+                data-active={tab === item.key} aria-current={tab === item.key ? "true" : undefined}
+                onClick={() => setTab(item.key)}>
+                {item.label}
+              </button>
+            ))}
+          </nav>
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <div className="flex items-start justify-between gap-4 border-b border-line px-6 py-4">
-              <div className="min-w-0">
-                <p className="text-subheading text-text">{activeTab.label}</p>
-                <p className="mt-0.5 text-micro text-text-2">{activeTab.description}</p>
-              </div>
-              <IconButton
-                className="shrink-0"
-                label="关闭设置"
-                onClick={requestClose}
-              >
-                <X size={16} />
+            <div className="settings-header">
+              <h2>{activeTab.label}</h2>
+              <IconButton className="shrink-0" label="关闭设置" onClick={requestClose}>
+                <X size={16} aria-hidden="true" />
               </IconButton>
             </div>
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{section}</div>
-
-            <div className="sticky bottom-0 flex shrink-0 items-center gap-3 border-t border-line bg-surface px-6 py-3">
-              <div className="mr-auto flex min-w-0 items-center gap-3">
-                {dirty && (
-                  <span className="flex shrink-0 items-center gap-2 text-micro text-text-2">
-                    <span
-                      className="h-2 w-2 rounded-full"
-                      style={{ background: "var(--color-accent-text)" }}
-                    />
-                    有未保存修改
-                  </span>
-                )}
-                {error && <span className="break-all text-micro text-danger">{error}</span>}
+            <div className="settings-body" key={tab}>{section}</div>
+            <div className="settings-footer">
+              <div className="mr-auto min-w-0">
+                {dirty && <span className="settings-dirty" role="status">有未保存修改</span>}
+                {error && <p className="break-all text-label text-danger-text" role="alert">{error}</p>}
               </div>
-              <Button
-                className="shrink-0"
-                disabled={busy || !dirty}
-                onClick={discardChanges}
-              >
-                放弃修改
-              </Button>
-              <Button
-                variant="primary"
-                className="shrink-0"
-                disabled={busy || !dirty}
-                onClick={() => void saveAll()}
-              >
-                {busy ? "保存中…" : "保存"}
-              </Button>
+              {dirty ? (
+                <>
+                  <Button disabled={busy} onClick={discardChanges}>放弃修改</Button>
+                  <Button variant="primary" disabled={busy} onClick={() => void saveAll()}>
+                    {busy ? "保存中…" : "保存"}
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={requestClose} disabled={busy}>关闭</Button>
+              )}
             </div>
           </div>
         </div>

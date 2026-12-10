@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, Search, SlidersHorizontal } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, Hash, ListFilter, SlidersHorizontal } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { Dialog } from "../dialog/Dialog";
 import { LayoutToggle } from "../topbar/LayoutToggle";
-import { TopbarLayout } from "../topbar/TopbarLayout";
-import { Dropdown, IconButton, TriButton } from "../ui";
+import { ToolbarSearch, TopbarLayout } from "../topbar/TopbarLayout";
+import { Button, Dropdown, IconButton, SegmentedControl, TriButton } from "../ui";
+import { IdLookup } from "./IdLookup";
+import { ONLINE_LABELS } from "./nav";
 import { RANK_MODES } from "./rankModes";
 
 const TARGETS = [
@@ -68,28 +70,12 @@ function RankModeMenu() {
 
   return (
     <>
-      <div className="flex items-center gap-1">
-        {visible.map(({ key, label }) => (
-          <TriButton
-            key={key}
-            className="shrink-0"
-            active={mode === key}
-            onClick={() => setMode(key)}
-          >
-            {label}
-          </TriButton>
-        ))}
-        <IconButton
-          className="shrink-0"
-          label="自定义榜单"
-          onClick={() => {
-            setDraft(modes);
-            setCustomOpen(true);
-          }}
-        >
-          <SlidersHorizontal size={14} />
-        </IconButton>
-      </div>
+      <Dropdown label={filterLabel(RANK_MODES.find((item) => item.key === mode)?.label ?? "榜单")}
+        items={visible} value={mode} onChange={setMode} ariaLabel="排行榜类型" />
+      <IconButton label="自定义榜单" onClick={() => {
+        setDraft(modes);
+        setCustomOpen(true);
+      }}><SlidersHorizontal size={16} /></IconButton>
 
       <Dialog
         open={customOpen}
@@ -133,163 +119,142 @@ function RecommendModeToggle() {
   const mode = useUi((state) => state.onlineRecommendedMode);
   const setMode = useUi((state) => state.setOnlineRecommendedMode);
 
-  return (
-    <div className="flex items-center gap-1">
-      <TriButton
-        active={mode === "home"}
-        onClick={() => setMode("home")}
-      >
-        推荐
-      </TriButton>
-      <TriButton
-        active={mode === "r18"}
-        onClick={() => setMode("r18")}
-        title="R18 发现使用「设置 → 网络与账号」中网页登录保存的会话"
-      >
-        R18 发现
-      </TriButton>
-    </div>
-  );
+  return <SegmentedControl ariaLabel="推荐来源" value={mode}
+    options={[{ value: "home", label: "推荐" }, { value: "r18", label: "R18 发现" }]}
+    onChange={(value) => setMode(value === "r18" ? "r18" : "home")} />;
 }
 
-/** 动态 / 关注列表的公开-私密切换 */
 function FollowRestrictToggle() {
   const restrict = useUi((state) => state.onlineFollowRestrict);
   const setRestrict = useUi((state) => state.setOnlineFollowRestrict);
 
-  return (
-    <div className="flex items-center gap-1">
-      <TriButton
-        active={restrict === "public"}
-        onClick={() => setRestrict("public")}
-      >
-        公开关注
-      </TriButton>
-      <TriButton
-        active={restrict === "private"}
-        onClick={() => setRestrict("private")}
-      >
-        私密关注
-      </TriButton>
-    </div>
-  );
+  return <SegmentedControl ariaLabel="关注可见范围" value={restrict}
+    options={[{ value: "public", label: "公开关注" }, { value: "private", label: "私密关注" }]}
+    onChange={(value) => setRestrict(value === "private" ? "private" : "public")} />;
 }
 
 function filterLabel(text: string) {
   return <>{text}<ChevronDown size={12} /></>;
 }
 
-/** 搜索筛选与本地排序共用下拉组件。 */
+type SearchDraft = Required<Parameters<ReturnType<typeof useUi.getState>["patchOnlineSearch"]>[0]>;
+
+const SEARCH_DEFAULTS: SearchDraft = { target: "partial", sort: "date_desc", bookmarkMin: "", start: "", end: "" };
+const DATE_DAYS = { week: 7, month: 30, year: 365 } as const;
+
 function SearchFilters() {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
   const target = useUi((state) => state.onlineSearchTarget);
   const sort = useUi((state) => state.onlineSearchSort);
   const bookmarkMin = useUi((state) => state.onlineSearchBookmarkMin);
   const start = useUi((state) => state.onlineSearchStart);
   const end = useUi((state) => state.onlineSearchEnd);
   const patch = useUi((state) => state.patchOnlineSearch);
-  const [dateOpen, setDateOpen] = useState(false);
-  const [draftStart, setDraftStart] = useState(start);
-  const [draftEnd, setDraftEnd] = useState(end);
+  const [draft, setDraft] = useState<SearchDraft>(SEARCH_DEFAULTS);
+  const [customDate, setCustomDate] = useState(false);
+  const preset = datePresetOf(draft.start, draft.end) ?? "custom";
+  const dateError = Boolean(draft.start && draft.end && draft.start > draft.end);
+  const count = Number(target !== "partial") + Number(sort !== "date_desc") + Number(Boolean(bookmarkMin)) + Number(Boolean(start || end));
 
-  const targetLabel = TARGETS.find((item) => item.key === target)?.label ?? "标签·部分";
-  const sortLabel = SORTS.find((item) => item.key === sort)?.label ?? "最新";
-  const bookmarkLabel = BOOKMARK_STEPS.find((item) => item.key === bookmarkMin)?.label ?? `${bookmarkMin}+`;
-  const preset = datePresetOf(start, end) ?? "custom";
-  const dateLabel = preset === "custom" ? "自定义" : DATE_PRESETS.find((item) => item.key === preset)?.label;
+  const update = (values: Partial<SearchDraft>) => setDraft((previous) => ({ ...previous, ...values }));
 
   return (
     <>
-      <Dropdown label={filterLabel(`范围：${targetLabel}`)} items={TARGETS} value={target}
-        onChange={(key) => patch({ target: key })} />
-      <Dropdown label={filterLabel(`排序：${sortLabel}`)} items={SORTS} value={sort}
-        onChange={(key) => patch({ sort: key })} />
-      <Dropdown label={filterLabel(`收藏：${bookmarkLabel}`)} items={BOOKMARK_STEPS} value={bookmarkMin}
-        onChange={(key) => patch({ bookmarkMin: key })} />
-      <Dropdown label={filterLabel(`日期：${dateLabel}`)} items={DATE_PRESETS} value={preset}
-        active={preset !== "all"}
-        onChange={(key) => {
-          if (key === "custom") {
-            setDraftStart(start);
-            setDraftEnd(end);
-            setDateOpen(true);
-          } else {
-            const days = { week: 7, month: 30, year: 365 } as const;
-            patch({ start: key === "all" ? "" : localDate(days[key]), end: "" });
-          }
-        }}
-      />
-
-      <Dialog
-        open={dateOpen}
-        title="日期范围"
-        confirmLabel="应用"
-        onConfirm={() => {
-          patch({ start: draftStart, end: draftEnd });
-          setDateOpen(false);
-        }}
-        onCancel={() => setDateOpen(false)}
-      >
-        <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-2">
-            <span className="text-micro text-text-2">开始日期</span>
-            <input
-              className="box-input"
-              type="date"
-              value={draftStart}
-              onChange={(event) => setDraftStart(event.currentTarget.value)}
-            />
+      <TriButton className="toolbar-button" active={count > 0} popoverTarget={id} onClick={() => {
+        setDraft({ target, sort, bookmarkMin, start, end });
+        setCustomDate(false);
+      }}>
+        <ListFilter size={16} aria-hidden="true" /> 筛选{count > 0 && ` · ${count}`}
+      </TriButton>
+      <div ref={panel} id={id} popover="auto" className="app-popover artwork-filter" role="dialog" aria-label="在线搜索筛选">
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (dateError) return;
+          patch(draft);
+          panel.current?.hidePopover();
+        }}>
+          <label className="artwork-filter-row">搜索范围
+            <select className="box-input" value={draft.target} onChange={(event) => update({ target: event.currentTarget.value as SearchDraft["target"] })}>
+              {TARGETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
           </label>
-          <label className="flex flex-col gap-2">
-            <span className="text-micro text-text-2">结束日期（留空 = 到今天）</span>
-            <input
-              className="box-input"
-              type="date"
-              value={draftEnd}
-              onChange={(event) => setDraftEnd(event.currentTarget.value)}
-            />
+          <label className="artwork-filter-row">排序
+            <select className="box-input" value={draft.sort} onChange={(event) => update({ sort: event.currentTarget.value as SearchDraft["sort"] })}>
+              {SORTS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
           </label>
-        </div>
-      </Dialog>
+          <label className="artwork-filter-row">收藏下限
+            <select className="box-input" value={draft.bookmarkMin} onChange={(event) => update({ bookmarkMin: event.currentTarget.value })}>
+              {BOOKMARK_STEPS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          <label className="artwork-filter-row">日期范围
+            <select className="box-input" value={customDate ? "custom" : preset} onChange={(event) => {
+              const value = event.currentTarget.value as (typeof DATE_PRESETS)[number]["key"];
+              setCustomDate(value === "custom");
+              if (value !== "custom") update({ start: value === "all" ? "" : localDate(DATE_DAYS[value]), end: "" });
+            }}>
+              {DATE_PRESETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+            </select>
+          </label>
+          {(preset === "custom" || customDate) && (
+            <>
+              <label className="artwork-filter-row">开始日期
+                <input className="box-input" type="date" value={draft.start} onChange={(event) => update({ start: event.currentTarget.value })} />
+              </label>
+              <label className="artwork-filter-row">结束日期
+                <input className="box-input" type="date" value={draft.end} onChange={(event) => update({ end: event.currentTarget.value })} />
+              </label>
+            </>
+          )}
+          {dateError && <p className="mt-2 text-label text-danger-text" role="alert">开始日期需要早于或等于结束日期。</p>}
+          <div className="artwork-filter-footer">
+            <TriButton active={false} onClick={() => {
+              setCustomDate(false);
+              setDraft(SEARCH_DEFAULTS);
+            }}>重置</TriButton>
+            <Button type="submit" variant="primary" disabled={dateError}>应用筛选</Button>
+          </div>
+        </form>
+      </div>
     </>
   );
 }
 
-/**
- * 在线模式顶栏：全局搜索 + 各分区自己的快捷控件。
- *
- * 排行榜模式和搜索筛选都是紧凑下拉，不再用表单输入框撑高顶栏。
- */
 export function OnlineTopbar() {
+  const formId = useId();
   const query = useUi((state) => state.onlineQuery);
   const view = useUi((state) => state.onlineView);
   const submitOnlineQuery = useUi((state) => state.submitOnlineQuery);
   const [draft, setDraft] = useState(query);
+  const [lookup, setLookup] = useState(false);
 
-  // 从搜索历史点回来时 query 会变，输入框跟着走
-  useEffect(() => {
-    setDraft(query);
-  }, [query]);
+  useEffect(() => setDraft(query), [query]);
 
   return (
-    <TopbarLayout search={view === "search" && (
-      <form
-        className="flex min-w-0 items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          submitOnlineQuery(draft.trim());
-        }}
-      >
-        <Search size={16} className="shrink-0 text-text-3" />
-        <input
-          className="box-input"
-          placeholder="搜索 Pixiv 作品 / 标签…"
-          value={draft}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          aria-label="搜索 Pixiv 作品或标签"
-        />
+    <TopbarLayout title={ONLINE_LABELS[view]} search={view === "search" && (
+      <form id={formId} className="toolbar-search-form" onSubmit={(event) => {
+        event.preventDefault();
+        submitOnlineQuery(draft.trim());
+      }}>
+        <ToolbarSearch value={draft} onChange={setDraft} placeholder="搜索 Pixiv 作品或标签" onClear={() => {
+          setDraft("");
+          submitOnlineQuery("");
+        }} />
       </form>
     )}>
-      {view === "search" && <SearchFilters />}
+      {view === "search" && (
+        <>
+          <TriButton className="toolbar-button" active={false} onClick={() => setLookup(true)}><Hash size={16} /> 按 ID 查找</TriButton>
+          <SearchFilters />
+          <Button variant="primary" type="submit" form={formId}>搜索</Button>
+          <Dialog open={lookup} title="按 ID 查找" confirmLabel="关闭"
+            onConfirm={() => setLookup(false)} onCancel={() => setLookup(false)}>
+            {lookup && <IdLookup onOpened={() => setLookup(false)} />}
+          </Dialog>
+        </>
+      )}
       {view === "recommended" && <RecommendModeToggle />}
       {view === "ranking" && <RankModeMenu />}
       {(view === "following" || view === "followingUsers") && <FollowRestrictToggle />}

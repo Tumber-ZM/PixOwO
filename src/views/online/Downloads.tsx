@@ -1,64 +1,72 @@
-import { Download, Loader2 } from "lucide-react";
+import { Check, CircleAlert, Download, FolderOpen, Loader2 } from "lucide-react";
 
+import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
+import { Button } from "../../components/ui";
+import { CMD, call, isAppError } from "../../lib/ipc";
+import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { useUi, type OnlineDownloadTask } from "../../stores/ui";
 
+const STATUS = {
+  running: { label: "下载中", Icon: Loader2, color: "text-text-2 animate-spin" },
+  done: { label: "已入库", Icon: Check, color: "text-accent-text" },
+  failed: { label: "失败", Icon: CircleAlert, color: "text-danger-text" },
+};
+
 function DownloadRow({ task }: { task: OnlineDownloadTask }) {
-  const { src, handleImageError } = useOnlineImage(task.url_square);
+  const image = useOnlineImage(task.url_square);
+  const pushToast = useUi((state) => state.pushToast);
+  const { label, Icon, color } = STATUS[task.status];
+
+  const openFolder = (path: string) => {
+    void call(CMD.openInFolder, { path }).catch((reason: unknown) => {
+      pushToast({ tone: "error", title: "打开下载文件夹失败", detail: isAppError(reason) ? reason.message : String(reason) });
+    });
+  };
 
   return (
-    <div className="flex items-center gap-3 rounded-card border border-line px-3 py-2.5">
-      <span className="h-12 w-12 shrink-0 overflow-hidden rounded-thumb bg-surface-2">
-        {src && (
-          <img
-            src={src}
-            data-r18={task.is_r18 || undefined}
-            alt=""
-            className="h-full w-full object-cover"
-            onError={handleImageError}
-          />
+    <tr>
+      <td>
+        <div className="flex items-center gap-3">
+          <span className="relative h-12 w-12 shrink-0 overflow-hidden rounded-thumb bg-surface-2">
+            <CoverImage src={image.src} isR18={task.is_r18} onError={image.handleImageError} />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate-1 text-body" title={task.title}>{task.title || `Pixiv ${task.illust_id}`}</p>
+            <p className="text-label text-text-2 tabular-nums">{task.status === "done" ? task.message : `Pixiv ${task.illust_id}`}</p>
+          </div>
+        </div>
+      </td>
+      <td>
+        <span className={`inline-flex items-center gap-2 ${task.status === "failed" ? "text-danger-text" : "text-text-2"}`}>
+          <Icon size={16} aria-hidden="true" className={color} /> {label}
+        </span>
+        {task.status === "failed" && task.message && <p className="break-words text-label text-text-2">{task.message}</p>}
+      </td>
+      <td className="text-right">
+        {task.status === "failed" && <Button onClick={() => downloadOnlineIllust(task)}>重试</Button>}
+        {task.status === "done" && task.directory && (
+          <Button icon={<FolderOpen size={16} />} onClick={() => task.directory && openFolder(task.directory)}>打开文件夹</Button>
         )}
-      </span>
-
-      <div className="min-w-0 flex-1">
-        <p className="truncate-1 text-body text-text">{task.title || `Pixiv ${task.illust_id}`}</p>
-        <p className="text-micro text-text-3">
-          Pixiv {task.illust_id}
-          {task.message ? ` · ${task.message}` : ""}
-        </p>
-      </div>
-
-      <span className="shrink-0">
-        {task.status === "running" && (
-          <Loader2 size={14} className="animate-spin text-text-3" aria-label="下载中" />
-        )}
-        {task.status === "done" && <span className="text-micro text-text-2">已入库</span>}
-        {task.status === "failed" && <span className="text-micro text-danger">失败</span>}
-      </span>
-    </div>
+      </td>
+    </tr>
   );
 }
 
-/** 下载队列：本次运行内下过的在线作品及其结果 */
 export function Downloads() {
   const tasks = useUi((state) => state.onlineDownloads);
 
   if (tasks.length === 0) {
-    return (
-      <EmptyState
-        title="还没有下载任务"
-        hint="在作品卡片或查看器里点下载，作品会存进本地资料库，之后在画廊里就能看到。"
-        icon={Download}
-      />
-    );
+    return <EmptyState title="还没有下载任务" hint="从作品卡片或查看器下载作品，成功后可在本地画廊查看。" icon={Download} />;
   }
 
   return (
-    <div className="flex flex-col gap-2 px-6 py-4">
-      {tasks.map((task) => (
-        <DownloadRow key={task.illust_id} task={task} />
-      ))}
+    <div className="page-content">
+      <table className="library-table download-table">
+        <thead><tr><th scope="col">作品</th><th scope="col">状态</th><th scope="col" className="sr-only">操作</th></tr></thead>
+        <tbody>{tasks.map((task) => <DownloadRow key={task.illust_id} task={task} />)}</tbody>
+      </table>
     </div>
   );
 }

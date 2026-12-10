@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Tag as TagIcon } from "lucide-react";
 
+import { CoverImage } from "../components/common/CoverImage";
 import { EmptyState } from "../components/common/EmptyState";
 import { useScrollToTop, useSubpageScroll } from "../components/layout/ViewStack";
+import { PageTopbar } from "../components/topbar/PageTopbar";
+import { Button } from "../components/ui";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { planRepeat } from "../lib/viewNav";
@@ -27,7 +30,7 @@ interface CurrentTag {
  */
 export function Tags() {
   const q = useUi((state) => state.pageSearch.tags);
-  const setNestedView = useUi((state) => state.setNestedView);
+  const setPageSearch = useUi((state) => state.setPageSearch);
   const active = useUi((state) => state.mode === "local" && state.view === "tags");
   const refreshSignal = useUi((state) => state.viewActivate.tags);
   // 搜索词存在 store 里：切回标签页时直接用上次的关键词取数，不必先闪一屏全量
@@ -58,13 +61,6 @@ export function Tags() {
 
   const listKey = `${debouncedQ}|${libraryEpoch}|${reloadKey}`;
   const page = request?.key === listKey ? request.page : 1;
-
-  // 打开某个标签的作品列表时，把顶栏交还给全局筛选（标签搜索框只在列表态显示）
-  useLayoutEffect(() => {
-    if (!active) return undefined;
-    setNestedView(current !== null);
-    return () => setNestedView(false);
-  }, [active, current, setNestedView]);
 
   useEffect(() => {
     if (!pendingTag) return;
@@ -108,6 +104,7 @@ export function Tags() {
 
     let cancelled = false;
     inFlight.current = true;
+    setError(null);
     if (fetchPage === 1) setLoading(true);
     else setLoadingMore(true);
 
@@ -129,11 +126,11 @@ export function Tags() {
       .catch((reason: unknown) => {
         if (cancelled) return;
         setError(isAppError(reason) ? reason.message : String(reason));
-        // 失败后不自动重试：换搜索词或重新点侧栏项才会再取
+        // 保留当前页的请求参数，以便重试。
       })
       .finally(() => {
-        inFlight.current = false;
         if (cancelled) return;
+        inFlight.current = false;
         setLoading(false);
         setLoadingMore(false);
       });
@@ -147,7 +144,7 @@ export function Tags() {
   // 底部哨兵：出现即加载下一批。提前 800px 预取，滚动时才不会卡顿。
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || !active || current !== null) return undefined;
+    if (!sentinel || !active || current !== null || error) return undefined;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -160,7 +157,7 @@ export function Tags() {
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, current, listKey, loading, loadingMore, page, totalPages]);
+  }, [active, current, error, listKey, loading, loadingMore, page, totalPages]);
 
   if (current) {
     return (
@@ -176,17 +173,23 @@ export function Tags() {
   }
 
   return (
-    <div className="px-6 py-4">
-      <div>
-        {error ? (
-          <EmptyState title="加载失败" hint={error} />
+    <div className="flex min-h-full flex-col">
+      <PageTopbar view="tags" total={!loading && (!error || items.length > 0) ? total : undefined} />
+      <div className="page-content flex flex-1 flex-col">
+        {error && items.length === 0 ? (
+          <EmptyState title="加载失败" hint={error}>
+            <Button onClick={() => setRequest({ key: listKey, page })}>重试</Button>
+          </EmptyState>
         ) : loading && items.length === 0 ? (
           <p className="py-8 text-center text-micro text-text-2">加载中…</p>
         ) : items.length === 0 ? (
-          <EmptyState icon={TagIcon} title="没有找到标签" hint="换个关键词，或先同步元数据" />
+          <EmptyState icon={TagIcon} title={q.trim() ? "没有匹配的标签" : "还没有标签"}
+            hint={q.trim() ? "换个关键词试试。" : "同步作品元数据后，标签会显示在这里。"}>
+            {q.trim() && <Button onClick={() => setPageSearch("tags", "")}>清除搜索</Button>}
+          </EmptyState>
         ) : (
           <>
-            <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(170px,1fr))]">
+            <div className="tag-grid">
               {items.map((row) => (
                 <button
                   key={row.id}
@@ -198,15 +201,7 @@ export function Tags() {
                   }}
                   title={`# ${row.translated_name ?? row.name}（${row.count} 件）`}
                 >
-                  {row.cover_path && (
-                    <img
-                      src={convertFileSrc(row.cover_path)}
-                      data-r18={row.cover_is_r18 || undefined}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                    />
-                  )}
+                  <CoverImage src={row.cover_path ? convertFileSrc(row.cover_path) : null} isR18={row.cover_is_r18} />
                   <span className="tag-tile-count">{row.count}</span>
                   <span className="tag-tile-label">
                     <span># {row.translated_name ?? row.name}</span>
@@ -221,8 +216,11 @@ export function Tags() {
             {loadingMore && (
               <p className="pb-4 text-center text-micro text-text-2">加载中…</p>
             )}
-            {!loading && !loadingMore && page >= totalPages && (
-              <p className="pb-4 text-center text-micro text-text-3">共 {total} 个标签</p>
+            {error && (
+              <div className="flex items-center justify-center gap-3 pb-4" role="status">
+                <span>加载更多失败：{error}</span>
+                <Button onClick={() => setRequest({ key: listKey, page })}>重试</Button>
+              </div>
             )}
           </>
         )}

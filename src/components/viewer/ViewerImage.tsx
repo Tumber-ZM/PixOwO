@@ -1,5 +1,5 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { ChevronLeft, ChevronRight, Loader2, Minus, Plus } from "lucide-react";
 
 import { Button, IconButton } from "../ui";
 
@@ -27,6 +27,11 @@ interface ViewerImageProps {
   error?: boolean;
   onRetry?: () => void;
   ref?: Ref<ViewerImageHandle>;
+  stageRef: RefObject<HTMLDivElement | null>;
+  blocked: boolean;
+  previewing: boolean;
+  onStageBlur: () => void;
+  thumbnail?: (page: number) => ReactNode;
 }
 
 const MIN_SCALE = 0.2;
@@ -86,12 +91,16 @@ export function ViewerImage({
   error = false,
   onRetry,
   ref,
+  stageRef,
+  blocked,
+  previewing,
+  onStageBlur,
+  thumbnail,
 }: ViewerImageProps) {
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [settling, setSettling] = useState(false);
 
-  const boxRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const metricsRef = useRef<Metrics | null>(null);
@@ -101,7 +110,7 @@ export function ViewerImage({
 
   const measure = () => {
     const img = imgRef.current;
-    const box = boxRef.current;
+    const box = stageRef.current;
     if (!img || !box) return null;
     const imgRect = img.getBoundingClientRect();
     const boxRect = box.getBoundingClientRect();
@@ -151,17 +160,19 @@ export function ViewerImage({
     return () => cancelAnimationFrame(frame);
   }, [scale]);
 
-  // 窗口尺寸变化后重新测量
+  // 窗口缩放和检视栏切换都会改变画布尺寸。
   useEffect(() => {
-    const onResize = () => {
+    const box = stageRef.current;
+    if (!box) return;
+    const observer = new ResizeObserver(() => {
       const metrics = measure();
       if (!metrics) return;
       metricsRef.current = metrics;
       setOffset((current) => clampOffset(current.x, current.y, metrics, 0));
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [stageRef]);
 
   // 回弹动画结束后关掉过渡，避免影响正常拖动的手感
   useEffect(() => {
@@ -177,7 +188,9 @@ export function ViewerImage({
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     // 1:1 原尺寸时图片正好贴合，没有可拖动的余量；缩放比不等于 1 就能拖
-    if (scale === 1) return;
+    if (event.button !== 0 || (event.target as Element).closest("button")) return;
+    stageRef.current?.focus({ preventScroll: true });
+    if (!src || scale === 1) return;
     metricsRef.current = measure();
     dragOrigin.current = { x: event.clientX - offset.x, y: event.clientY - offset.y };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -208,101 +221,79 @@ export function ViewerImage({
     }
   };
 
+  const thumbnailStart = Math.max(0, Math.min(pageIndex - 2, pageCount - 5));
+  const thumbnailPages = Array.from({ length: Math.min(pageCount, 5) }, (_, index) => thumbnailStart + index);
+
   return (
-    <div
-      ref={boxRef}
-      className="relative flex h-full min-w-0 flex-1 items-center justify-center overflow-hidden"
-      style={{ background: "var(--viewer-bg)" }}
-      onWheel={onWheel}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      onDoubleClick={reset}
-    >
-      {src ? (
-        <img
-          key={src}
-          ref={imgRef}
-          src={src}
-          data-r18={isR18 || undefined}
-          alt=""
-          draggable={false}
-          onError={onError}
-          onLoad={() => {
-            metricsRef.current = measure();
-          }}
-          className="select-none"
-          style={{
-            maxWidth: "calc(100% - min(128px, 25%))",
-            maxHeight: "calc(100% - 128px)",
-            objectFit: "contain",
-            transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
-            transition: settling ? `transform ${SETTLE_MS}ms var(--ease)` : "none",
-            cursor: scale === 1 ? "default" : "grab",
-          }}
-        />
-      ) : error ? (
-        <Button onClick={onRetry}>
-          图片加载失败，重试
-        </Button>
-      ) : loading ? (
-        <Loader2 size={20} className="animate-spin" style={{ color: "var(--viewer-text-2)" }} />
-      ) : (
-        <p className="text-body" style={{ color: "var(--viewer-text-2)" }}>
-          无图片
-        </p>
-      )}
+    <div className="viewer-media">
+      <div ref={stageRef} tabIndex={0} role="region" aria-label="作品预览" className="viewer-stage"
+        onBlur={onStageBlur} onWheel={onWheel} onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={reset}>
+        {src ? (
+          <img key={src} ref={imgRef} src={src} data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
+            alt="" draggable={false} onError={onError} onLoad={() => { metricsRef.current = measure(); }}
+            className="viewer-primary-image select-none"
+            style={{
+              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+              transition: settling ? "transform var(--dur-overlay) var(--ease)" : "none",
+              cursor: scale === 1 ? "default" : "grab",
+            }} />
+        ) : error ? (
+          <Button onClick={onRetry}>图片加载失败，重试</Button>
+        ) : loading ? (
+          <span className="inline-flex items-center gap-2 text-label" role="status"><Loader2 size={18} className="animate-spin" /> 加载中…</span>
+        ) : (
+          <p className="text-body">无图片</p>
+        )}
 
-      <button
-        type="button"
-        className="viewer-nav absolute left-3 top-1/2 -translate-y-1/2 disabled:pointer-events-none"
-        style={{ color: "var(--viewer-text)" }}
-        onClick={onPrevArtwork}
-        disabled={!canPrevArtwork}
-        aria-label="上一个作品"
-        title="上一个作品（←）"
-      >
-        <ChevronLeft size={20} />
-      </button>
-      <button
-        type="button"
-        className="viewer-nav absolute right-3 top-1/2 -translate-y-1/2 disabled:pointer-events-none"
-        style={{ color: "var(--viewer-text)" }}
-        onClick={onNextArtwork}
-        disabled={!canNextArtwork}
-        aria-label="下一个作品"
-        title="下一个作品（→）"
-      >
-        <ChevronRight size={20} />
-      </button>
+        {src && blocked && !previewing && (
+          <div className="viewer-safety-notice" role="status">
+            <strong>安全模式已开启</strong>
+            <span><kbd>空格</kbd> 按住临时预览，松开恢复模糊</span>
+          </div>
+        )}
+        {previewing && <p className="viewer-preview-notice" role="status">松开空格恢复模糊</p>}
 
-      {pageCount > 1 && (
-        <div className="absolute bottom-5 left-1/2 flex -translate-x-1/2 items-center gap-2">
-          <IconButton
-            style={{ color: "var(--viewer-text-2)" }}
-            label="上一页"
-            onClick={() => onPageChange(pageIndex - 1)}
-            disabled={pageIndex <= 0}
-          >
-            <ChevronLeft size={14} />
+        <button type="button" className="viewer-nav absolute left-5 top-1/2 -translate-y-1/2"
+          onClick={onPrevArtwork} disabled={!canPrevArtwork} aria-label="上一个作品" title="上一个作品">
+          <ChevronLeft size={19} />
+        </button>
+        <button type="button" className="viewer-nav absolute right-5 top-1/2 -translate-y-1/2"
+          onClick={onNextArtwork} disabled={!canNextArtwork} aria-label="下一个作品" title="下一个作品">
+          <ChevronRight size={19} />
+        </button>
+      </div>
+      <div className="viewer-bottom">
+        {pageCount > 1 && (
+          <div className="viewer-pagination" aria-label="作品页码">
+            <IconButton label="上一页" onClick={() => onPageChange(pageIndex - 1)} disabled={pageIndex <= 0}>
+              <ChevronLeft size={16} />
+            </IconButton>
+            {thumbnailPages.map((page) => (
+              <button key={page} type="button" className="viewer-thumbnail" aria-label={`第 ${page + 1} 页`}
+                aria-current={page === pageIndex ? "page" : undefined} onClick={() => onPageChange(page)}>
+                <span aria-hidden="true">{page + 1}</span>
+                {thumbnail?.(page)}
+              </button>
+            ))}
+            <IconButton label="下一页" onClick={() => onPageChange(pageIndex + 1)} disabled={pageIndex >= pageCount - 1}>
+              <ChevronRight size={16} />
+            </IconButton>
+            <span className="whitespace-nowrap text-label tabular-nums">{pageIndex + 1} / {pageCount}</span>
+          </div>
+        )}
+        <div className="viewer-zoom" aria-label="图片缩放">
+          <IconButton label="缩小图片" disabled={!src || scale <= MIN_SCALE} onClick={() => zoomBy(1 / ZOOM_STEP)}>
+            <Minus size={16} />
           </IconButton>
-          <span
-            className="text-label"
-            style={{ color: "var(--viewer-text-2)", letterSpacing: "0.1em" }}
-          >
-            {pageIndex + 1} / {pageCount}
-          </span>
-          <IconButton
-            style={{ color: "var(--viewer-text-2)" }}
-            label="下一页"
-            onClick={() => onPageChange(pageIndex + 1)}
-            disabled={pageIndex >= pageCount - 1}
-          >
-            <ChevronRight size={14} />
+          <button type="button" className="quiet-link tabular-nums" aria-label="适应窗口" disabled={!src} onClick={reset}>
+            {scale === 1 ? "适应窗口" : `${Math.round(scale * 100)}%`}
+          </button>
+          <IconButton label="放大图片" disabled={!src || scale >= MAX_SCALE} onClick={() => zoomBy(ZOOM_STEP)}>
+            <Plus size={16} />
           </IconButton>
         </div>
-      )}
+      </div>
     </div>
   );
 }

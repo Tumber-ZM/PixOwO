@@ -30,6 +30,46 @@
     "images": 10,
     "thumbs_copied": 5
   },
+  "OnlineDownloadReport": {
+    "directory": "Pictures",
+    "pages": 3,
+    "pixiv_id": 12345678
+  },
+  "OnlineUserBrief": {
+    "avatar": null,
+    "comment": null,
+    "covers": [
+      {
+        "is_r18": true,
+        "url": "https://example.test/cover.jpg"
+      }
+    ],
+    "is_followed": true,
+    "name": "artist",
+    "user_id": 42
+  },
+  "OnlineUserCover": {
+    "is_r18": true,
+    "url": "https://example.test/cover.jpg"
+  },
+  "OnlineUserPage": {
+    "items": [
+      {
+        "avatar": null,
+        "comment": null,
+        "covers": [
+          {
+            "is_r18": true,
+            "url": "https://example.test/cover.jpg"
+          }
+        ],
+        "is_followed": true,
+        "name": "artist",
+        "user_id": 42
+      }
+    ],
+    "next": null
+  },
   "RelinkReport": {
     "ambiguous": 1,
     "missing": 2,

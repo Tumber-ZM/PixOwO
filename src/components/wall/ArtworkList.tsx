@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Images, Loader2 } from "lucide-react";
+import { Images, Loader2, ScanLine, Search } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
-import { TRI_LABELS, useUi } from "../../stores/ui";
+import { ARTWORK_FILTER_DEFAULTS, useUi } from "../../stores/ui";
 import type { AppError, ArtworkCard, BatchResult, ListQuery, Page } from "../../types/ipc";
 import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
@@ -12,6 +12,7 @@ import { PageBackButton } from "../layout/PageBackButton";
 import { useScrollToTop } from "../layout/ViewStack";
 import { Dialog } from "../dialog/Dialog";
 import { hasKeyboardLayer, isEditingText } from "../dialog/useKeyboardLayer";
+import { Topbar } from "../topbar/Topbar";
 import { Button, Checkbox } from "../ui";
 import { FavoritePicker } from "../viewer/FavoritePicker";
 import { Viewer } from "../viewer/Viewer";
@@ -73,7 +74,9 @@ export function ArtworkList({
   const gif = useUi((state) => state.gif);
   const deletedOnly = useUi((state) => state.deletedOnly);
   const layout = useUi((state) => state.layout);
-  const clearFilters = useUi((state) => state.clearFilters);
+  const setQ = useUi((state) => state.setQ);
+  const setArtworkFilters = useUi((state) => state.setArtworkFilters);
+  const setScanOpen = useUi((state) => state.setScanOpen);
   const cycleTheme = useUi((state) => state.cycleTheme);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
   const bumpData = useUi((state) => state.bumpData);
@@ -141,6 +144,7 @@ export function ArtworkList({
       handledImport.current = importEpoch;
       setRequest({ key: listKey, page: 1, retry: 0 });
       setItems([]);
+      setSelected(new Set());
       setTotal(0);
       setTotalPages(1);
     } else if (!viewer && handledImport.current !== importEpoch) {
@@ -189,6 +193,11 @@ export function ArtworkList({
     void fetchPages()
       .catch((reason: unknown) => {
         if (cancelled) return;
+        if (fetchPage === 1 && !replace && isAppError(reason) && reason.code === "NOT_FOUND") {
+          setLoadedPage(1);
+          setTotalPages(0);
+          return;
+        }
         setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
         // 失败后不自动重试：等用户点「重试」或重新点侧栏项
       })
@@ -242,32 +251,28 @@ export function ArtworkList({
     return () => observer.disconnect();
   }, [active, error, loadMore]);
 
-  // Ctrl+A 全选当前已加载的作品（输入框里不抢键）
+  const selectAll = useCallback(() => setSelected(new Set(items.map((card) => card.id))), [items]);
+
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (useUi.getState().mode !== "local" || hasKeyboardLayer() || isEditingText(event.target)) return;
+      if (event.defaultPrevented || event.isComposing || hasKeyboardLayer() || isEditingText(event.target)) return;
+      if (document.querySelector(":popover-open")) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
         event.preventDefault();
-        setSelected(new Set(items.map((card) => card.id)));
+        selectAll();
+      } else if (event.key === "Escape" && selected.size > 0) {
+        event.preventDefault();
+        setSelected(new Set());
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [items]);
+  }, [active, selectAll, selected.size]);
 
   const keyword = debouncedQ.trim();
-  const filtered =
-    Boolean(keyword) || r18 !== "all" || ai !== "all" || gif !== "all" || deletedOnly;
-
-  const summary = [
-    keyword ? `关键词「${keyword}」` : null,
-    r18 !== "all" ? `R18 ${TRI_LABELS[r18]}` : null,
-    ai !== "all" ? `AI ${TRI_LABELS[ai]}` : null,
-    gif !== "all" ? `GIF ${TRI_LABELS[gif]}` : null,
-    deletedOnly ? "仅已删除" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  const hasFilters = r18 !== "all" || ai !== "all" || gif !== "all" || deletedOnly;
+  const localFiles = extraQuery?.scope === "local";
 
   const toggleSelect = (card: ArtworkCard) => {
     setSelected((current) => {
@@ -344,118 +349,111 @@ export function ArtworkList({
     }
   };
 
-  const showBar = Boolean(onBack || heading || filtered);
   const hasMore = loadedPage < totalPages;
 
   return (
-    <div
-      className="px-6 py-4"
-      onContextMenu={(event) => {
-        const target = event.target as HTMLElement | null;
-        if (target?.closest(".wall-card, .wall-tile")) return;
-        event.preventDefault();
-        setBlankMenu({ x: event.clientX, y: event.clientY });
-      }}
-    >
-      {showBar && (
-        <div className="mb-4 flex h-10 items-center gap-3">
-          {onBack && <PageBackButton onBack={onBack} />}
-          {heading && <span className="text-body text-text">{heading}</span>}
-          {filtered && <span className="text-micro text-text-2">{summary}</span>}
-          {filtered && (
-            <button type="button" className="quiet-link" onClick={clearFilters}>
-              清除筛选
-            </button>
-          )}
-        </div>
-      )}
-
-      {loading && items.length === 0 ? (
-        <SkeletonGrid />
-      ) : items.length === 0 && error ? (
-        <EmptyState title="加载失败" hint={error.message}>
-          <Button onClick={retryPage}>重试</Button>
-        </EmptyState>
-      ) : items.length === 0 ? (
-        filtered ? (
-          <EmptyState title="没有符合条件的作品" hint="换个关键词，或清除筛选条件">
-            <Button className="mt-2" onClick={clearFilters}>
-              清除筛选
-            </Button>
-          </EmptyState>
-        ) : (
-          <EmptyState
-            icon={Images}
-            title="还没有作品"
-            hint="先扫描本地图片目录，或导入旧项目数据"
-          />
-        )
-      ) : (
-        <>
-          <WallGrid
-            items={items}
-            layout={layout}
-            selected={selected}
-            onOpen={openViewer}
-            onToggle={toggleSelect}
-            onFavorite={(card) => {
-              setFavoriteIds([card.id]);
+    <div className="flex min-h-full flex-col">
+      <Topbar
+        title={heading ?? (localFiles ? "本地作品" : "画廊")}
+        count={loadedPage > 0 ? `${total} ${localFiles ? "个文件" : "件作品"}` : undefined}
+        back={onBack && <PageBackButton onBack={onBack} />}
+        localFiles={localFiles}
+        batch={selected.size > 0 && (
+          <BatchBar
+            count={selected.size}
+            onSelectAll={selectAll}
+            onClear={() => setSelected(new Set())}
+            onFavorite={() => {
+              setFavoriteIds([...selected]);
               setBatchFavoriteOpen(true);
             }}
-            onDelete={(card) => {
-              setSelected(new Set([card.id]));
-              setBatchDeleteOpen(true);
-            }}
-            onContextMenu={(card, event) => {
-              event.preventDefault();
-              setMenu({ x: event.clientX, y: event.clientY, card });
-            }}
+            onDelete={() => setBatchDeleteOpen(true)}
+            onRegenerateThumbnails={() => regenerateThumbnailsFor([...selected])}
+            onSyncMetadata={() => syncMetadataFor([...selected])}
           />
-
-          {/* 哨兵：进入视口就取下一批 */}
-          <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />
-
-          <div className="flex min-h-14 flex-wrap items-center justify-center gap-2 text-micro text-text-2">
-            {error ? (
-              <>
-                <span role="status" className="text-danger">加载更多失败：{error.message}</span>
-                <Button onClick={retryPage}>重试</Button>
-              </>
-            ) : loadingMore ? (
-              <>
-                <Loader2 size={13} className="animate-spin" />
-                加载中…
-              </>
-            ) : hasMore ? (
-              /* 哨兵还没触发时的兜底入口，键盘与读屏用户也能继续 */
-              <button type="button" className="quiet-link" onClick={loadMore}>
-                加载更多
-              </button>
-            ) : (
-              <span className="text-text-3">已全部加载 · 共 {total} 件</span>
-            )}
-          </div>
-        </>
-      )}
-
-      <BatchBar
-        count={selected.size}
-        onSelectAll={() =>
-          setSelected((current) => {
-            const next = new Set(current);
-            for (const card of items) next.add(card.id);
-            return next;
-          })
-        }
-        onClear={() => setSelected(new Set())}
-        onFavorite={() => {
-          setFavoriteIds([...selected]);
-          setBatchFavoriteOpen(true);
-        }}
-        onDelete={() => setBatchDeleteOpen(true)}
-        onRegenerateThumbnails={() => regenerateThumbnailsFor([...selected])}
-        onSyncMetadata={() => syncMetadataFor([...selected])}
+        )}
       />
+      <div
+        className="page-content flex flex-1 flex-col"
+        onContextMenu={(event) => {
+          const target = event.target as HTMLElement | null;
+          if (target?.closest(".wall-card, .wall-tile")) return;
+          event.preventDefault();
+          setBlankMenu({ x: event.clientX, y: event.clientY });
+        }}
+      >
+        {loading && items.length === 0 ? (
+          <SkeletonGrid />
+        ) : items.length === 0 && error ? (
+          <EmptyState title="加载失败" hint={error.message}>
+            <Button onClick={retryPage}>重试</Button>
+          </EmptyState>
+        ) : items.length === 0 ? (
+          keyword || hasFilters ? (
+            <EmptyState icon={Search} title={keyword ? `找不到「${keyword}」相关作品` : "没有符合条件的作品"}
+              hint="换个关键词，或调整筛选条件。">
+              <div className="flex gap-2">
+                {keyword && <Button onClick={() => setQ("")}>清除搜索</Button>}
+                {hasFilters && <Button onClick={() => setArtworkFilters(ARTWORK_FILTER_DEFAULTS)}>清除筛选</Button>}
+              </div>
+            </EmptyState>
+          ) : (
+            <EmptyState icon={Images} title="还没有作品" hint="扫描本地图片目录，或导入旧项目数据。">
+              <div className="flex gap-2">
+                <Button variant="primary" icon={<ScanLine size={16} />} onClick={() => setScanOpen(true)}>扫描图片</Button>
+                <Button onClick={() => setSettingsOpen(true, "storage")}>导入旧项目</Button>
+              </div>
+            </EmptyState>
+          )
+        ) : (
+          <>
+            <WallGrid
+              items={items}
+              layout={layout}
+              selected={selected}
+              onOpen={openViewer}
+              onToggle={toggleSelect}
+              onFavorite={(card) => {
+                setFavoriteIds([card.id]);
+                setBatchFavoriteOpen(true);
+              }}
+              onDelete={(card) => {
+                setSelected(new Set([card.id]));
+                setBatchDeleteOpen(true);
+              }}
+              onContextMenu={(card, event) => {
+                event.preventDefault();
+                setMenu({ x: event.clientX, y: event.clientY, card });
+              }}
+            />
+
+            {/* 哨兵：进入视口就取下一批 */}
+            <div ref={sentinelRef} className="h-px w-full" aria-hidden="true" />
+
+            <div className="flex min-h-14 flex-wrap items-center justify-center gap-2 text-micro text-text-2">
+              {error ? (
+                <>
+                  <span role="status" className="text-danger">加载更多失败：{error.message}</span>
+                  <Button onClick={retryPage}>重试</Button>
+                </>
+              ) : loadingMore ? (
+                <>
+                  <Loader2 size={13} className="animate-spin" />
+                  加载中…
+                </>
+              ) : hasMore ? (
+                /* 哨兵还没触发时的兜底入口，键盘与读屏用户也能继续 */
+                <button type="button" className="quiet-link" onClick={loadMore}>
+                  加载更多
+                </button>
+              ) : (
+                <span className="text-text-3">已全部加载 · 共 {total} 件</span>
+              )}
+            </div>
+          </>
+        )}
+
+      </div>
 
       {viewer && (
         <Viewer

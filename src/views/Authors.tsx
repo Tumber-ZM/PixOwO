@@ -1,9 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { Users } from "lucide-react";
 
+import { AuthorCard } from "../components/common/AuthorCard";
+import { CoverImage } from "../components/common/CoverImage";
 import { EmptyState } from "../components/common/EmptyState";
 import { useScrollToTop, useSubpageScroll } from "../components/layout/ViewStack";
+import { PageTopbar } from "../components/topbar/PageTopbar";
+import { Button } from "../components/ui";
 import { ArtworkList } from "../components/wall/ArtworkList";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { planRepeat } from "../lib/viewNav";
@@ -12,84 +16,9 @@ import type { AuthorRow } from "../types/ipc";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
-/** 有本地头像就用图，没有再用首字母占位（`06-界面规格.md` §4） */
-function Avatar({
-  name,
-  path,
-  size = 40,
-}: {
-  name: string;
-  path?: string | null;
-  size?: number;
-}) {
-  // 只处理本地缓存文件；旧库里残留的 pixiv URL 在 WebView 里带不了 Referer，加载会失败
-  const local = path && !path.startsWith("http") ? path : null;
-  if (local) {
-    return (
-      <img
-        src={convertFileSrc(local)}
-        alt=""
-        className="shrink-0 rounded-full object-cover"
-        style={{ width: size, height: size }}
-        loading="lazy"
-        decoding="async"
-      />
-    );
-  }
-  return (
-    <span
-      className="flex shrink-0 items-center justify-center rounded-full bg-surface-2 text-text-2"
-      style={{ width: size, height: size, fontSize: size >= 48 ? 18 : 14 }}
-    >
-      {name.slice(0, 1)}
-    </span>
-  );
-}
-
-/**
- * 作者列表卡片（参考图一）：顶部一条 3 张作品封面，下面头像 + 名字 + 件数。
- * 封面由后端在 `list_authors` 里一并取出，列表不再逐个发请求。
- */
-function AuthorCard({ row, onOpen }: { row: AuthorRow; onOpen: () => void }) {
-  const covers = row.covers.slice(0, 3);
-
-  return (
-    <button type="button" className="author-card" onClick={onOpen} title={row.name}>
-      <div className="grid grid-cols-3 gap-px bg-line">
-        {Array.from({ length: 3 }).map((_, index) => {
-          const cover = covers[index];
-          return (
-            <div key={index} className="aspect-square overflow-hidden bg-surface-2">
-              {cover && (
-                <img
-                  src={convertFileSrc(cover.path)}
-                  data-r18={cover.is_r18 || undefined}
-                  alt=""
-                  className="h-full w-full object-cover"
-                  loading="lazy"
-                  decoding="async"
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="flex items-center gap-3 px-3 py-2.5">
-        <Avatar name={row.name} path={row.avatar_path} size={36} />
-        <div className="min-w-0 flex-1">
-          <p className="truncate-1 text-body text-text">{row.name}</p>
-          <p className="truncate-1 text-micro text-text-3">Pixiv {row.pixiv_user_id}</p>
-        </div>
-        <span className="shrink-0 text-micro text-text-2">{row.artwork_count} 件</span>
-      </div>
-    </button>
-  );
-}
-
 export function Authors() {
   const q = useUi((state) => state.pageSearch.authors);
-  const setNestedView = useUi((state) => state.setNestedView);
+  const setPageSearch = useUi((state) => state.setPageSearch);
   const active = useUi((state) => state.mode === "local" && state.view === "authors");
   // 重复点「作者列表」：在作者作品里就回父页，否则刷新作者列表
   const refreshSignal = useUi((state) => state.viewActivate.authors);
@@ -163,13 +92,6 @@ export function Authors() {
     };
   }, [requestKey, listKey, q]);
 
-  // 打开某个作者的作品列表时，把顶栏交还给全局筛选（作者搜索框只在列表态显示）
-  useLayoutEffect(() => {
-    if (!active) return undefined;
-    setNestedView(current !== null);
-    return () => setNestedView(false);
-  }, [active, current, setNestedView]);
-
   // 从查看器点作者名进来：直接打开该作者的作品列表。这里只用到 id 与 name，
   // 其余 AuthorRow 字段不会出现在作品列表里，给占位值即可。
   useEffect(() => {
@@ -200,20 +122,32 @@ export function Authors() {
   }
 
   return (
-    <div className="px-6 py-4">
-      <div>
+    <div className="flex min-h-full flex-col">
+      <PageTopbar view="authors" total={!loading && !error ? rows.length : undefined} />
+      <div className="page-content flex flex-1 flex-col">
         {error ? (
-          <EmptyState title="加载失败" hint={error} />
+          <EmptyState title="加载失败" hint={error}>
+            <Button onClick={() => setReloadKey((key) => key + 1)}>重试</Button>
+          </EmptyState>
         ) : loading ? (
           <p className="py-8 text-center text-micro text-text-2">加载中…</p>
         ) : rows.length === 0 ? (
-          <EmptyState icon={Users} title="没有找到作者" hint="换个关键词，或先扫描/同步作品" />
+          <EmptyState icon={Users} title={q.trim() ? "没有匹配的作者" : "还没有作者"}
+            hint={q.trim() ? "换个作者名或 Pixiv ID 试试。" : "扫描作品并同步元数据后，作者会显示在这里。"}>
+            {q.trim() && <Button onClick={() => setPageSearch("authors", "")}>清除搜索</Button>}
+          </EmptyState>
         ) : (
-          <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+          <div className="author-grid">
             {rows.map((row) => (
               <AuthorCard
                 key={row.id}
-                row={row}
+                name={row.name}
+                userId={row.pixiv_user_id}
+                avatar={row.avatar_path && !row.avatar_path.startsWith("http") ? convertFileSrc(row.avatar_path) : null}
+                covers={row.covers.slice(0, 3).map((cover) => (
+                  <CoverImage key={cover.path} src={convertFileSrc(cover.path)} isR18={cover.is_r18} />
+                ))}
+                count={row.artwork_count}
                 onOpen={() => {
                   rememberScroll();
                   setCurrent(row);

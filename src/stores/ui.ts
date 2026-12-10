@@ -22,6 +22,18 @@ export type ViewKey = "gallery" | "authors" | "tags" | "favorites" | "bookmarkSu
 export type PageSearchKey = "authors" | "tags" | "favorites" | "bookmarkSubs";
 export type Theme = "light" | "dark" | "system";
 export type TriState = "all" | "hide" | "only";
+export type SettingsSection = "general" | "network" | "browse" | "storage" | "about";
+
+export interface ArtworkFilters {
+  r18: TriState;
+  ai: TriState;
+  gif: TriState;
+  deletedOnly: boolean;
+}
+
+export const ARTWORK_FILTER_DEFAULTS: ArtworkFilters = {
+  r18: "all", ai: "all", gif: "all", deletedOnly: false,
+};
 export type SortKey = "first_seen" | "create_date" | "title" | "pixiv_id" | "random";
 /** 画廊布局：固定网格（1:1 裁切 + 图下信息）/ 瀑布流（原比例 + 悬停浮出标题） */
 export type Layout = "grid" | "masonry";
@@ -44,6 +56,7 @@ export interface OnlineDownloadTask {
   is_r18: boolean;
   status: "running" | "done" | "failed";
   message?: string;
+  directory?: string;
 }
 
 /** 本地 / 在线双模式。两面的状态刻意分开，翻转回来后不串。 */
@@ -75,16 +88,9 @@ function nextRandomSeed() {
 
 export const TRI_LABELS: Record<TriState, string> = {
   all: "全部",
-  hide: "隐藏",
-  only: "仅",
+  hide: "排除",
+  only: "仅显示",
 };
-
-/** 三态循环：全部 → 隐藏 → 仅 → 全部（`06-界面规格.md` §2） */
-export function nextTriState(value: TriState): TriState {
-  if (value === "all") return "hide";
-  if (value === "hide") return "only";
-  return "all";
-}
 
 /**
  * 找出同类的在跑任务，用于按钮的前置检查（后端仍会再判一次）。
@@ -206,6 +212,7 @@ interface UiState {
   autoDownloadOnBookmark: boolean;
   setAutoDownloadOnBookmark: (value: boolean) => void;
   settingsOpen: boolean;
+  settingsSection: SettingsSection | null;
 
   /** 右下角通知堆叠：同步/订阅/校验完成等一次性反馈 */
   toasts: ToastItem[];
@@ -268,10 +275,7 @@ interface UiState {
 
   /** 各列表页自己的搜索词：作者 / 标签 / 本地收藏 / 订阅 */
   pageSearch: Record<PageSearchKey, string>;
-  /** 这些视图里打开了子列表（作者作品列表等）时，顶栏交还给全局筛选 */
-  nestedView: boolean;
   setPageSearch: (key: PageSearchKey, value: string) => void;
-  setNestedView: (nested: boolean) => void;
 
   /**
    * 根侧栏项被重复点击的次数。
@@ -290,14 +294,12 @@ interface UiState {
   setTheme: (theme: Theme) => void;
   cycleTheme: () => void;
   toggleSafeMode: () => void;
-  setSettingsOpen: (open: boolean) => void;
+  setSettingsOpen: (open: boolean, section?: SettingsSection) => void;
 
   setQ: (q: string) => void;
   setSort: (sort: SortKey) => void;
   toggleOrder: () => void;
-  cycleTri: (which: "r18" | "ai" | "gif") => void;
-  toggleDeletedOnly: () => void;
-  clearFilters: () => void;
+  setArtworkFilters: (filters: ArtworkFilters) => void;
 }
 
 export const useUi = create<UiState>()(
@@ -335,6 +337,7 @@ export const useUi = create<UiState>()(
       safeModePolicy: "all",
       autoDownloadOnBookmark: false,
       settingsOpen: false,
+      settingsSection: null,
       toasts: [],
       pendingTag: null,
       pendingFavorite: null,
@@ -352,12 +355,8 @@ export const useUi = create<UiState>()(
       sort: "first_seen",
       order: "desc",
       randomSeed: nextRandomSeed(),
-      r18: "all",
-      ai: "all",
-      gif: "all",
-      deletedOnly: false,
+      ...ARTWORK_FILTER_DEFAULTS,
       pageSearch: { authors: "", tags: "", favorites: "", bookmarkSubs: "" },
-      nestedView: false,
       viewActivate: {
         gallery: 0,
         authors: 0,
@@ -377,14 +376,14 @@ export const useUi = create<UiState>()(
         downloads: 0,
       },
 
-      // 切页只换视图；子列表状态由各页自己保存，顶栏先交还全局筛选
-      setView: (view) => set((state) => (state.view === view ? state : { view, nestedView: false })),
+      // 子列表状态由各页自己保存。
+      setView: (view) => set((state) => (state.view === view ? state : { view })),
       // 侧栏重复点击当前项：递增计数交给该页决定刷新还是回父页
       activateView: (view) =>
         set((state) =>
           state.view === view
             ? { viewActivate: { ...state.viewActivate, [view]: state.viewActivate[view] + 1 } }
-            : { view, nestedView: false },
+            : { view },
         ),
       activateOnlineView: (onlineView) =>
         set((state) =>
@@ -497,7 +496,7 @@ export const useUi = create<UiState>()(
       toggleSafeMode: () => set((s) => ({ safeMode: !s.safeMode })),
       setSafeModePolicy: (safeModePolicy) => set({ safeModePolicy }),
       setAutoDownloadOnBookmark: (autoDownloadOnBookmark) => set({ autoDownloadOnBookmark }),
-      setSettingsOpen: (settingsOpen) => set({ settingsOpen }),
+      setSettingsOpen: (settingsOpen, section) => set({ settingsOpen, settingsSection: section ?? null }),
       pushToast: (toast) => {
         const id = nextToastId++;
         set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
@@ -512,7 +511,6 @@ export const useUi = create<UiState>()(
       openTag: (name) =>
         set({
           view: "tags",
-          nestedView: false,
           pendingTag: name,
           pendingFavorite: null,
           pendingAuthor: null,
@@ -520,7 +518,6 @@ export const useUi = create<UiState>()(
       openFavorite: (id, name) =>
         set({
           view: "favorites",
-          nestedView: false,
           pendingFavorite: { id, name },
           pendingTag: null,
           pendingAuthor: null,
@@ -528,7 +525,6 @@ export const useUi = create<UiState>()(
       openAuthor: (id, name) =>
         set({
           view: "authors",
-          nestedView: false,
           pendingAuthor: { id, name },
           pendingTag: null,
           pendingFavorite: null,
@@ -567,7 +563,6 @@ export const useUi = create<UiState>()(
       setQ: (q) => set({ q }),
       setPageSearch: (key, value) =>
         set((state) => ({ pageSearch: { ...state.pageSearch, [key]: value } })),
-      setNestedView: (nestedView) => set({ nestedView }),
       // 点当前排序项切换升降序，点其他项改字段并重置为降序；
       // 随机每次点都重抽种子，且不参与升降序
       setSort: (sort) =>
@@ -581,9 +576,7 @@ export const useUi = create<UiState>()(
           return { sort, order: "desc" as const };
         }),
       toggleOrder: () => set((s) => ({ order: s.order === "desc" ? "asc" : "desc" })),
-      cycleTri: (which) => set((s) => ({ [which]: nextTriState(s[which]) }) as Pick<UiState, typeof which>),
-      toggleDeletedOnly: () => set((s) => ({ deletedOnly: !s.deletedOnly })),
-      clearFilters: () => set({ q: "", r18: "all", ai: "all", gif: "all", deletedOnly: false }),
+      setArtworkFilters: (filters) => set(filters),
     }),
     {
       name: "pixiv-archive-ui",

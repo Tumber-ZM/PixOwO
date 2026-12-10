@@ -1,4 +1,5 @@
 @import "./tokens.css";
+@import "./desktop.css";
 
 @tailwind base;
 @tailwind components;
@@ -94,8 +95,8 @@ a {
   display: inline-flex;
   align-items: center;
   gap: var(--s-2);
-  min-height: 34px;
-  padding: 6px 16px;
+  min-height: var(--control-h);
+  padding: 5px var(--s-3);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-btn);
   color: var(--color-text);
@@ -131,7 +132,7 @@ a {
 }
 
 .btn-danger {
-  color: var(--color-danger);
+  color: var(--color-danger-text);
   border-color: var(--color-danger-soft);
 }
 
@@ -163,8 +164,8 @@ a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: var(--control-h);
+  height: var(--control-h);
   border: none;
   border-radius: var(--radius-btn);
   color: var(--color-text-2);
@@ -172,9 +173,19 @@ a {
   transition: background var(--dur-hover) var(--ease), color var(--dur-hover) var(--ease);
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--color-surface-2);
   color: var(--color-text);
+}
+
+.icon-btn[data-active="true"] {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+:is(.icon-btn, .tri-btn, .switch, .nav-item):disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* 底线输入：只有下边框，聚焦只变颜色不加外环 */
@@ -206,15 +217,16 @@ a {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-input);
-  padding: 6px 10px;
-  font-size: var(--text-body);
+  min-height: var(--control-h);
+  padding: 5px 10px;
+  font-size: var(--text-control);
   color: var(--color-text);
   transition: border-color var(--dur-hover) var(--ease),
     outline-color var(--dur-hover) var(--ease);
 }
 
 .box-input::placeholder {
-  color: var(--color-text-3);
+  color: var(--color-text-2);
 }
 
 .box-input:focus {
@@ -249,14 +261,14 @@ a {
   border-bottom-color: var(--color-accent);
 }
 
-/* 侧栏项：激活态用左侧 2px 竖线，不填充背景 */
+/* 侧栏项 */
 .nav-item {
   position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
-  padding: 0 14px;
+  height: var(--nav-h);
+  padding: 0 var(--s-3);
   border-radius: var(--radius-btn);
   color: var(--color-text-2);
   font-size: var(--text-body);
@@ -270,23 +282,14 @@ a {
 }
 
 .nav-item[data-active="true"] {
-  color: var(--color-text);
-}
-
-.nav-item[data-active="true"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  width: 2px;
-  height: 18px;
-  margin-top: -9px;
-  background: var(--color-accent);
+  color: var(--color-accent-text);
+  background: var(--color-accent-soft);
 }
 
 /* 三态筛选按钮 */
 .tri-btn {
-  padding: 4px 12px;
+  min-height: var(--control-h);
+  padding: 4px var(--s-2);
   border: 1px solid transparent;
   border-radius: var(--radius-btn);
   color: var(--color-text-2);
@@ -341,6 +344,8 @@ a {
   display: inline-flex;
   gap: 2px;
   padding: 2px;
+  min-height: var(--control-h);
+  border: 1px solid var(--color-border);
   background: var(--color-surface-2);
   border-radius: var(--radius-btn);
 }
@@ -361,7 +366,7 @@ a {
 
 .seg-item[data-active="true"] {
   background: var(--color-surface);
-  color: var(--color-text);
+  color: var(--color-accent-text);
   font-weight: var(--fw-control);
 }
 
@@ -450,13 +455,13 @@ a {
 /* 角标用整块实色 + 高对比文字：半透明底压在任意缩略图上都会糊，
    实色角标在任何图上都能一眼看见 */
 .badge-r18 {
-  color: var(--color-on-scrim);
+  color: var(--color-on-danger);
   background: var(--color-danger);
   border: 1px solid var(--color-danger);
 }
 
 .badge-ai {
-  color: var(--color-on-scrim);
+  color: var(--color-on-danger);
   background: var(--color-ai);
   border: 1px solid var(--color-ai);
 }
@@ -468,7 +473,7 @@ a {
 }
 
 .badge-deleted {
-  color: var(--color-on-scrim);
+  color: var(--color-surface);
   background: var(--color-text-2);
   border: 1px solid var(--color-text-2);
 }
@@ -633,6 +638,7 @@ a {
 }
 
 .wall-tile:hover .wall-tile-title,
+.wall-tile:focus-within .wall-tile-title,
 .wall-tile:focus-visible .wall-tile-title {
   opacity: 1;
 }
@@ -658,14 +664,16 @@ a {
 
 .wall-card:hover .wall-check,
 .wall-tile:hover .wall-check,
-.wall-check:focus-visible,
+.wall-card:focus-within .wall-check,
+.wall-tile:focus-within .wall-check,
 .wall-check[data-checked="true"] {
   opacity: 1;
 }
 
 .wall-check[data-checked="true"] {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
+  background: var(--color-accent-text);
+  color: var(--color-on-accent);
+  border-color: var(--color-accent-text);
 }
 
 /* 指针悬停或键盘聚焦快捷按钮时，显示该组操作。 */
@@ -676,7 +684,8 @@ a {
 
 .wall-card:hover .wall-actions,
 .wall-tile:hover .wall-actions,
-.wall-actions:has(:focus-visible) {
+.wall-card:focus-within .wall-actions,
+.wall-tile:focus-within .wall-actions {
   opacity: 1;
 }
 
@@ -751,7 +760,7 @@ a {
   font-size: var(--text-micro);
 }
 
-.tag-tile-label span {
+.tag-tile-label :is(span, em) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -777,7 +786,7 @@ a {
   padding: 0;
   text-align: left;
   overflow: hidden;
-  border-radius: var(--radius-card);
+  border-radius: var(--author-card-radius);
   background: var(--color-surface);
   outline: 1px solid transparent;
   outline-offset: 2px;
@@ -794,7 +803,8 @@ a {
    放在卡片规则之后，保证覆盖各组件自己的 outline 设定。 */
 :where(.btn, .icon-btn, .nav-item, .tri-btn, .page-btn, .viewer-chip,
        .ctx-item, .wall-card, .wall-tile, .tag-tile, .author-card,
-       .switch, .seg-item, .checkbox):focus-visible {
+       .switch, .seg-item, .checkbox, .wall-check, .wall-action,
+       .wall-open, .favorite-cover-button, .viewer-nav, .viewer-stage):focus-visible {
   outline: 1px solid var(--color-focus);
   outline-offset: 2px;
 }
@@ -830,7 +840,7 @@ a {
 }
 
 .ctx-item[data-danger="true"] {
-  color: var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 .ctx-item:disabled {
@@ -921,8 +931,8 @@ a {
 }
 
 /* 安全模式按浏览偏好模糊全部图片或仅标记为 R18 的作品图。 */
-[data-safe-mode="all"] img,
-[data-safe-mode="r18"] img[data-r18="true"] {
+[data-safe-mode="all"] img:not([data-viewer-preview="true"]),
+[data-safe-mode="r18"] img[data-r18="true"]:not([data-viewer-preview="true"]) {
   filter: blur(24px);
 }
 

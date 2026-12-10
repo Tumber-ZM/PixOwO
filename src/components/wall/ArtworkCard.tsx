@@ -9,6 +9,7 @@ import { WallAction, WallCard } from "./WallCard";
 interface ArtworkCardProps {
   card: Card;
   layout?: Layout;
+  aspectRatio?: number;
   selected?: boolean;
   onOpen?: (card: Card) => void;
   onToggle?: (card: Card) => void;
@@ -33,6 +34,7 @@ function mediaSrc(path: string | null): string | null {
 function ArtworkCardView({
   card,
   layout = "grid",
+  aspectRatio,
   selected = false,
   onOpen,
   onToggle,
@@ -43,11 +45,11 @@ function ArtworkCardView({
   return (
     <WallCard
       layout={layout}
+      aspectRatio={aspectRatio}
       title={card.title ?? `Pixiv ${card.pixiv_id}`}
-      author={card.author_name ?? "未知作者"}
+      author={card.pixiv_id > 0 ? card.author_name ?? "未知作者" : undefined}
       src={mediaSrc(card.cover_path)}
       badges={{
-        local: card.pixiv_id < 0,
         r18: card.is_r18,
         ai: card.ai_type === 2,
         gif: card.is_gif,

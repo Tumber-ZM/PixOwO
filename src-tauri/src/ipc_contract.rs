@@ -17,6 +17,7 @@
 use serde_json::{json, Value};
 
 use crate::commands::migration::{BundleImportReport, DataSizes, RelinkReport};
+use crate::commands::online::OnlineDownloadReport;
 use crate::commands::scanner::ScanReport;
 use crate::commands::subs::{RepairReport, SubResult};
 use crate::commands::sync::SyncReport;
@@ -24,6 +25,7 @@ use crate::commands::task::{TaskKind, TaskProgress, TaskState};
 use crate::commands::web_login::WebLoginResult;
 use crate::migration::ImportReport;
 use crate::models::AccountView;
+use crate::net::pixiv::{parse_following_user, OnlineUserPage};
 
 /// 每个载荷一份代表性实例：可选字段一个取有值、一个取 `null`，
 /// 让 TS 侧既能校验键集，也能看到可空字段确实以 `null` 出现。
@@ -127,6 +129,17 @@ fn payloads() -> Value {
         backed_up_to: None,
     };
 
+    let following = parse_following_user(&json!({
+        "user": { "id": 42, "name": "artist" },
+        "illusts": [{ "image_urls": { "square_medium": "https://example.test/cover.jpg" }, "x_restrict": 1 }]
+    }))
+    .expect("关注预览应包含作者");
+    let cover = &following.covers[0];
+    let follow_page = OnlineUserPage {
+        items: vec![following.clone()],
+        next: None,
+    };
+
     json!({
         "TaskProgress": progress,
         "WebLoginResult": login,
@@ -139,6 +152,14 @@ fn payloads() -> Value {
         "SubResult": sub,
         "RepairReport": repair,
         "LegacyImportReport": legacy,
+        "OnlineUserBrief": following,
+        "OnlineUserCover": cover,
+        "OnlineUserPage": follow_page,
+        "OnlineDownloadReport": OnlineDownloadReport {
+            pixiv_id: 12345678,
+            pages: 3,
+            directory: "Pictures".to_string(),
+        },
     })
 }
 
@@ -163,4 +184,30 @@ fn serialized_payloads_match_typescript_fixture() {
         actual, expected,
         "IPC 载荷夹具与 Rust 序列化结果不一致：运行 pnpm ipc:fixtures 重新生成"
     );
+}
+
+#[test]
+fn following_covers_are_limited_and_flat_users_are_supported() {
+    let preview = parse_following_user(&json!({
+        "user": { "id": 42, "name": "artist" },
+        "illusts": [
+            { "image_urls": {} },
+            { "image_urls": { "square_medium": "", "medium": "medium" }, "x_restrict": 2 },
+            { "image_urls": { "square_medium": "square", "medium": "fallback" } },
+            { "image_urls": { "large": "large" }, "x_restrict": 1 },
+            { "image_urls": { "square_medium": "extra" } }
+        ]
+    }))
+    .unwrap();
+    let covers: Vec<_> = preview
+        .covers
+        .iter()
+        .map(|cover| (cover.url.as_str(), cover.is_r18))
+        .collect();
+    assert_eq!(covers, [("medium", true), ("square", false), ("large", true)]);
+    let flat = parse_following_user(&json!({ "id": 7, "name": "legacy", "is_followed": false }))
+        .unwrap();
+    assert_eq!(flat.user_id, 7);
+    assert!(!flat.is_followed);
+    assert!(flat.covers.is_empty());
 }

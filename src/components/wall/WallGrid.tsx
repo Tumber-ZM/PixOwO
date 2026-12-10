@@ -6,6 +6,10 @@ import type { ArtworkCard as Card } from "../../types/ipc";
 import { ArtworkCard } from "./ArtworkCard";
 import { ArtworkWall } from "./ArtworkWall";
 
+function coverAspectRatio(card: Card) {
+  return card.cover_width && card.cover_height ? card.cover_width / card.cover_height : undefined;
+}
+
 interface WallGridProps {
   items: Card[];
   layout?: Layout;
@@ -49,6 +53,7 @@ export function WallGrid({
       key={card.id}
       card={card}
       layout={layout}
+      aspectRatio={coverAspectRatio(card)}
       selected={selected?.has(card.id) ?? false}
       onOpen={onOpen ? openCard : undefined}
       onToggle={onToggle ? toggleCard : undefined}
@@ -62,8 +67,7 @@ export function WallGrid({
     <ArtworkWall
       items={items}
       layout={layout}
-      aspectRatio={(card) => card.cover_width && card.cover_height ? card.cover_width / card.cover_height : undefined}
-      estimatedCaptionHeight={26}
+      aspectRatio={coverAspectRatio}
       renderCard={render}
     />
   );

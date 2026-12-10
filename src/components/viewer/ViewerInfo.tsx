@@ -5,7 +5,7 @@ import { CMD, call } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { ArtworkDetail, FavoriteRef } from "../../types/ipc";
 import { Button, IconButton } from "../ui";
-import { ViewerSafeModeButton } from "./ViewerSafeModeButton";
+import { ActionMenu } from "../ui/ActionMenu";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, SkeletonInfo, TagList } from "./info";
 
 interface ViewerInfoProps {
@@ -44,7 +44,7 @@ function MetaRow({
         {label}
       </span>
       <span
-        className="truncate-1 text-right text-label"
+        className="truncate-1 text-right text-label tabular-nums"
         style={{ color: "var(--viewer-text)" }}
         title={title}
       >
@@ -71,7 +71,7 @@ function Chip({
   );
 }
 
-/** 查看器左栏：320px，可滚动，底部操作固定（`06-界面规格.md` §8）。 */
+/** 查看器检视栏：320px，可滚动，底部操作固定（`06-界面规格.md` §8）。 */
 export function ViewerInfo({
   detail,
   onFavorite,
@@ -101,10 +101,10 @@ export function ViewerInfo({
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div className="viewer-inspector-body">
         {/* 标题 */}
         <h2
-          className="line-clamp-3 text-subheading leading-snug"
+          className="viewer-inspector-title truncate-1"
           title={title}
           style={{ color: "var(--viewer-text)" }}
         >
@@ -133,33 +133,9 @@ export function ViewerInfo({
           />
         </div>
 
-        {/* 快捷动作：复制链接 / 复制 ID */}
-        <div className="mt-2 flex items-center gap-1">
-          {pixivUrl && (
-            <IconButton label="复制 Pixiv 链接" onClick={() => copyText(pixivUrl, "链接")}>
-              <Link size={14} />
-            </IconButton>
-          )}
-          <IconButton
-            label="复制作品 ID"
-            onClick={() => copyText(String(detail.pixiv_id), "作品 ID")}
-          >
-            <Copy size={14} />
-          </IconButton>
-        </div>
-
         {/* 标签 */}
         {detail.tags.length > 0 && (
-          <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
-            <SectionTitle
-              extra={
-                <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
-                  共 {detail.tags.length} 个
-                </span>
-              }
-            >
-              标签
-            </SectionTitle>
+          <section className="mt-3" aria-label="标签">
             <TagList
               tags={detail.tags.map((tag) => ({
                 key: String(tag.id),
@@ -207,16 +183,17 @@ export function ViewerInfo({
         <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
           <SectionTitle>作品</SectionTitle>
           <div className="flex flex-col gap-1">
-            <MetaRow label="页数" value={String(detail.page_count)} />
+            <MetaRow label="页数" value={`${detail.page_count} 页`} />
             <MetaRow
               label="尺寸"
               value={detail.width && detail.height ? `${detail.width}×${detail.height}` : "—"}
             />
             <MetaRow
-              label="发布"
+              label="发布于"
               value={formatDate(detail.create_date)}
               title={formatDateTime(detail.create_date)}
             />
+            {detail.pixiv_id > 0 && <MetaRow label="Pixiv ID" value={String(detail.pixiv_id)} />}
           </div>
         </section>
 
@@ -265,8 +242,7 @@ export function ViewerInfo({
       </div>
 
       <div
-        className="flex shrink-0 items-center gap-2 border-t px-6 py-4"
-        style={{ borderColor: "var(--viewer-line)" }}
+        className="viewer-inspector-footer"
       >
         <Button
           icon={<Star size={14} fill={isFaved ? "currentColor" : "none"} />}
@@ -284,7 +260,6 @@ export function ViewerInfo({
         >
           {isFaved ? "已收藏" : "收藏"}
         </Button>
-        <ViewerSafeModeButton className="ml-auto" />
         <IconButton
           label={sourcePath ? "在文件夹中定位" : "该作品没有本地文件"}
           style={{ color: "var(--viewer-text-2)" }}
@@ -296,9 +271,11 @@ export function ViewerInfo({
         >
           <FolderOpen size={14} />
         </IconButton>
-        <IconButton label="删除作品" danger onClick={onDelete}>
-          <Trash2 size={14} />
-        </IconButton>
+        <ActionMenu label="更多作品操作" items={[
+          { label: "复制作品 ID", icon: <Copy size={16} />, onSelect: () => copyText(String(detail.pixiv_id), "作品 ID") },
+          ...(pixivUrl ? [{ label: "复制 Pixiv 链接", icon: <Link size={16} />, onSelect: () => copyText(pixivUrl, "链接") }] : []),
+          { label: "删除作品", icon: <Trash2 size={16} />, danger: true, onSelect: onDelete },
+        ]} />
       </div>
     </>
   );

@@ -9,7 +9,7 @@ import { CMD, call, isAppError } from "./ipc";
  * 所以下完之后本地画廊立刻能看到，不需要再扫一次目录。
  * 进度写到 `onlineDownloads`，由「下载队列」视图展示。
  */
-export function downloadOnlineIllust(item: OnlineIllust) {
+export function downloadOnlineIllust(item: Pick<OnlineIllust, "illust_id" | "title" | "url_square" | "is_r18">) {
   const { onlineSession, onlineDownloads, addOnlineDownload, patchOnlineDownload, markArtworkImported } = useUi.getState();
   const existing = onlineDownloads.find((task) => task.illust_id === item.illust_id);
   if (existing?.status === "running" || existing?.status === "done") return;
@@ -28,6 +28,7 @@ export function downloadOnlineIllust(item: OnlineIllust) {
         patchOnlineDownload(item.illust_id, {
           status: "done",
           message: `${report.pages} 页已入库`,
+          directory: report.directory,
         });
       }
       // 入库结果属于本地资料库，即使在线账号已切换也要刷新。

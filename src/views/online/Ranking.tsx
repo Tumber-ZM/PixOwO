@@ -26,6 +26,7 @@ export function Ranking() {
       feedKey={`ranking:${mode}`}
       active={active}
       refreshSignal={refreshSignal}
+      showRanks
       load={(cursor) => call<OnlinePage>(CMD.onlineRanking, { mode, cursor })}
       onOpen={openViewer}
       emptyTitle="榜单是空的"

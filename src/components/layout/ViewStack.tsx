@@ -126,7 +126,7 @@ export function ViewStack<K extends string>({
   return (
     <main
       ref={scrollRef}
-      className="min-h-0 flex-1 overflow-y-auto"
+      className="view-scroll min-h-0 min-w-0 flex-1 overflow-y-auto"
       onScroll={(event) => {
         // 只记当前可见页；被隐藏（含本地/在线切换）时的归零事件一律忽略
         if (!visibleRef.current) return;

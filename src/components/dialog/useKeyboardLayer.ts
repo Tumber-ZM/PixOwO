@@ -40,13 +40,14 @@ export function isEditingText(target: EventTarget | null) {
 interface Options {
   open?: boolean;
   level?: number;
+  initialFocus?: RefObject<HTMLElement | null>;
   onEscape: (event: KeyboardEvent) => void;
   onKeyDown?: (event: KeyboardEvent) => void;
 }
 
 export function useKeyboardLayer<T extends HTMLElement>(
   ref: RefObject<T | null>,
-  { open = true, level = 0, onEscape, onKeyDown }: Options,
+  { open = true, level = 0, initialFocus, onEscape, onKeyDown }: Options,
 ) {
   const handlers = useRef({ onEscape, onKeyDown });
   useLayoutEffect(() => {
@@ -63,13 +64,14 @@ export function useKeyboardLayer<T extends HTMLElement>(
     layers.splice(insertAt < 0 ? layers.length : insertAt, 0, layer);
     queueMicrotask(() => {
       if (topLayer() === layer && !panel.contains(document.activeElement)) {
-        (focusableElements(panel)[0] ?? panel).focus();
+        (initialFocus?.current ?? focusableElements(panel)[0] ?? panel).focus({ preventScroll: true });
       }
     });
 
     const handleKey = (event: KeyboardEvent) => {
       if (topLayer() !== layer || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
+        if (document.querySelector(":popover-open")) return;
         event.preventDefault();
         handlers.current.onEscape(event);
         return;
@@ -97,5 +99,5 @@ export function useKeyboardLayer<T extends HTMLElement>(
         previous.focus();
       }
     };
-  }, [ref, open, level]);
+  }, [ref, open, level, initialFocus]);
 }

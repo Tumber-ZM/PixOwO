@@ -17,13 +17,14 @@ import { useOnlineAuth } from "./OnlineAuth";
 interface OnlineCardProps {
   item: OnlineIllust;
   layout: Layout;
+  rank?: number;
   onOpen: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
   bookmarked: boolean;
   resolveOriginal?: boolean;
 }
 
-function OnlineCardView({ item, layout, onOpen, onBookmark, bookmarked, resolveOriginal }: OnlineCardProps) {
+function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, resolveOriginal }: OnlineCardProps) {
   const { previewQuality } = useOnlineAuth();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [tagPicker, setTagPicker] = useState(false);
@@ -110,6 +111,7 @@ function OnlineCardView({ item, layout, onOpen, onBookmark, bookmarked, resolveO
       <WallCard
         cardRef={cardRef}
         layout={layout}
+        rank={rank}
         title={item.title || `Pixiv ${item.illust_id}`}
         author={item.user_name || "未知作者"}
         stats={String(item.total_bookmarks)}
