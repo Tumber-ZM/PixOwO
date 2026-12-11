@@ -90,6 +90,8 @@ export function BrowseSection({
   const toggleSafeMode = useUi((state) => state.toggleSafeMode);
   const safeModePolicy = useUi((state) => state.safeModePolicy);
   const setSafeModePolicy = useUi((state) => state.setSafeModePolicy);
+  const showPreviewHint = useUi((state) => state.showSpacePreviewHint);
+  const setShowPreviewHint = useUi((state) => state.setShowSpacePreviewHint);
   const muteTags = useUi((state) => state.muteTags);
   const muteUsers = useUi((state) => state.muteUsers);
 
@@ -133,6 +135,13 @@ export function BrowseSection({
             options={SAFE_MODE_OPTIONS}
             onChange={(value) => setSafeModePolicy(value === "r18" ? "r18" : "all")}
             ariaLabel="安全模式策略"
+          />
+        </Field>
+        <Field label="显示 C 键预览提示" description="在模糊图片上提示如何临时预览和恢复模糊。">
+          <Switch
+            checked={showPreviewHint}
+            onChange={setShowPreviewHint}
+            label="显示 C 键预览提示"
           />
         </Field>
         <Field

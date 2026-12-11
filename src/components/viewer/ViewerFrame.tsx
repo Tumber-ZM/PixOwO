@@ -7,6 +7,10 @@ import { Button, IconButton } from "../ui";
 import { ViewerImage, type ViewerImageHandle } from "./ViewerImage";
 import { ViewerSafeModeButton } from "./ViewerSafeModeButton";
 
+function isPreviewKey(event: KeyboardEvent) {
+  return event.key.toLowerCase() === "c";
+}
+
 interface ViewerFrameProps {
   title: string;
   artworkKey: number;
@@ -37,12 +41,12 @@ export function ViewerFrame({
   const panelRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<ViewerImageHandle>(null);
-  const spaceHeld = useRef(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [previewTarget, setPreviewTarget] = useState<string | null>(null);
   const mode = useUi((state) => state.mode);
   const safeMode = useUi((state) => state.safeMode);
   const policy = useUi((state) => state.safeModePolicy);
+  const showPreviewHint = useUi((state) => state.showSpacePreviewHint);
   const visible = mode === (online ? "online" : "local");
   const blocked = safeMode && (policy === "all" || Boolean(image.isR18));
   const target = visible && blocked && image.src && !image.error ? JSON.stringify([artworkKey, page, image.src]) : null;
@@ -51,23 +55,19 @@ export function ViewerFrame({
   const canNext = index >= 0 && index < count - 1;
   const atEnd = index >= 0 && index === count - 1;
 
-  // 换图立即结束当前预览。空格仍需松开后重新按下。
+  // 换图立即结束当前预览。松开 C 键后再次按下即可预览新图。
   useLayoutEffect(() => setPreviewTarget(null), [target]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!visible) return;
-    const release = () => {
-      spaceHeld.current = false;
-      setPreviewTarget(null);
+    const release = () => setPreviewTarget(null);
+    const releasePreviewKey = (event: KeyboardEvent) => {
+      if (isPreviewKey(event)) release();
     };
-    const releaseSpace = (event: KeyboardEvent) => {
-      if (event.code === "Space" || event.key === " ") release();
-    };
-    window.addEventListener("keyup", releaseSpace, true);
+    window.addEventListener("keyup", releasePreviewKey, true);
     window.addEventListener("blur", release);
     return () => {
-      spaceHeld.current = false;
-      window.removeEventListener("keyup", releaseSpace, true);
+      window.removeEventListener("keyup", releasePreviewKey, true);
       window.removeEventListener("blur", release);
     };
   }, [visible]);
@@ -91,16 +91,11 @@ export function ViewerFrame({
     },
     onKeyDown: (event) => {
       if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.code === "Space" || event.key === " ") {
-        if (event.target !== stageRef.current || event.shiftKey) return;
-        if (event.repeat || spaceHeld.current) {
-          if (spaceHeld.current) event.preventDefault();
-          return;
-        }
+      if (isPreviewKey(event)) {
+        if (!target || event.repeat || event.shiftKey) return;
         const mainImage = stageRef.current?.querySelector<HTMLImageElement>(".viewer-primary-image");
-        if (target && mainImage?.complete && mainImage.naturalWidth > 0) {
+        if (mainImage?.complete && mainImage.naturalWidth > 0) {
           event.preventDefault();
-          spaceHeld.current = true;
           setPreviewTarget(target);
         }
         return;
@@ -145,7 +140,7 @@ export function ViewerFrame({
 
   return (
     <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
-      className="pa-viewer fixed inset-0 z-40 flex" onContextMenu={onContextMenu}>
+      className="pa-viewer fixed inset-0 z-40 flex" onBlur={() => setPreviewTarget(null)} onContextMenu={onContextMenu}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="viewer-toolbar">
           <div className="flex min-w-0 items-center gap-2">
@@ -171,7 +166,7 @@ export function ViewerFrame({
           </div>
         </div>
         <ViewerImage ref={imageRef} stageRef={stageRef} {...image} blocked={blocked} previewing={previewing}
-          onStageBlur={() => setPreviewTarget(null)} thumbnail={thumbnail}
+          showPreviewHint={showPreviewHint} thumbnail={thumbnail}
           pageIndex={page} pageCount={pageCount} onPageChange={onPage}
           onPrevArtwork={onPrev} onNextArtwork={onNext} canPrevArtwork={canPrev} canNextArtwork={canNext} />
       </div>

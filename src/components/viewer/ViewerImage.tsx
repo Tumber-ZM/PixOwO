@@ -30,7 +30,7 @@ interface ViewerImageProps {
   stageRef: RefObject<HTMLDivElement | null>;
   blocked: boolean;
   previewing: boolean;
-  onStageBlur: () => void;
+  showPreviewHint: boolean;
   thumbnail?: (page: number) => ReactNode;
 }
 
@@ -94,7 +94,7 @@ export function ViewerImage({
   stageRef,
   blocked,
   previewing,
-  onStageBlur,
+  showPreviewHint,
   thumbnail,
 }: ViewerImageProps) {
   const [scale, setScale] = useState(1);
@@ -223,11 +223,12 @@ export function ViewerImage({
 
   const thumbnailStart = Math.max(0, Math.min(pageIndex - 2, pageCount - 5));
   const thumbnailPages = Array.from({ length: Math.min(pageCount, 5) }, (_, index) => thumbnailStart + index);
+  const showSafetyNotice = showPreviewHint && Boolean(src && blocked && !previewing);
 
   return (
     <div className="viewer-media">
       <div ref={stageRef} tabIndex={0} role="region" aria-label="作品预览" className="viewer-stage"
-        onBlur={onStageBlur} onWheel={onWheel} onPointerDown={onPointerDown}
+        style={{ gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)" }} onWheel={onWheel} onPointerDown={onPointerDown}
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={reset}>
         {src ? (
           <img key={src} ref={imgRef} src={src} data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
@@ -246,13 +247,13 @@ export function ViewerImage({
           <p className="text-body">无图片</p>
         )}
 
-        {src && blocked && !previewing && (
+        {showSafetyNotice && (
           <div className="viewer-safety-notice" role="status">
             <strong>安全模式已开启</strong>
-            <span><kbd>空格</kbd> 按住临时预览，松开恢复模糊</span>
+            <span>按住 <kbd>C</kbd> 临时预览，松开恢复模糊</span>
           </div>
         )}
-        {previewing && <p className="viewer-preview-notice" role="status">松开空格恢复模糊</p>}
+        {showPreviewHint && previewing && <p className="viewer-preview-notice" role="status">松开 C 键恢复模糊</p>}
 
         <button type="button" className="viewer-nav absolute left-5 top-1/2 -translate-y-1/2"
           onClick={onPrevArtwork} disabled={!canPrevArtwork} aria-label="上一个作品" title="上一个作品">

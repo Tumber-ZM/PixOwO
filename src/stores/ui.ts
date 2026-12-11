@@ -208,6 +208,8 @@ interface UiState {
   safeMode: boolean;
   safeModePolicy: SafeModePolicy;
   setSafeModePolicy: (policy: SafeModePolicy) => void;
+  showSpacePreviewHint: boolean;
+  setShowSpacePreviewHint: (visible: boolean) => void;
   /** 在线模式收藏后自动下载到本地库：设置页保存时写入，收藏时读取 */
   autoDownloadOnBookmark: boolean;
   setAutoDownloadOnBookmark: (value: boolean) => void;
@@ -335,6 +337,7 @@ export const useUi = create<UiState>()(
       onlineDownloads: [],
       safeMode: false,
       safeModePolicy: "all",
+      showSpacePreviewHint: true,
       autoDownloadOnBookmark: false,
       settingsOpen: false,
       settingsSection: null,
@@ -495,6 +498,7 @@ export const useUi = create<UiState>()(
         })),
       toggleSafeMode: () => set((s) => ({ safeMode: !s.safeMode })),
       setSafeModePolicy: (safeModePolicy) => set({ safeModePolicy }),
+      setShowSpacePreviewHint: (showSpacePreviewHint) => set({ showSpacePreviewHint }),
       setAutoDownloadOnBookmark: (autoDownloadOnBookmark) => set({ autoDownloadOnBookmark }),
       setSettingsOpen: (settingsOpen, section) => set({ settingsOpen, settingsSection: section ?? null }),
       pushToast: (toast) => {
@@ -588,6 +592,7 @@ export const useUi = create<UiState>()(
         theme: state.theme,
         safeMode: state.safeMode,
         safeModePolicy: state.safeModePolicy,
+        showSpacePreviewHint: state.showSpacePreviewHint,
         layout: state.layout,
         onlineLayout: state.onlineLayout,
         sort: state.sort,
