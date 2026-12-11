@@ -1,6 +1,7 @@
 # PixOwO
 
 PixOwO 是一款致力于留档Pixiv作品的工具，当然你也可以当做单纯的第三方Pixiv客户端使用。使用此工具下载作品时，会同步保存作品的信息数据，让你不再为画师删库导致保存的图片找不到信息而烦恼。
+如果你当前使用的是[Pixiv-Archive](https://github.com/Tumber-ZM/Pixiv-Archive)，可以直接将 *pixowo.exe* 放在 *pixiv-archive-desktop.exe* 同目录中。
 
 | 本地查看器 | 在线查看器 |
 | :---: | :---: |
@@ -20,7 +21,7 @@ PixOwO 是一款致力于留档Pixiv作品的工具，当然你也可以当做�
 下载入口见 [GitHub Releases](https://github.com/Tumber-ZM/PixOwO/releases)。
 如果启动时提示缺少 WebView2，请安装微软提供的 [WebView2 运行时](https://developer.microsoft.com/zh-cn/microsoft-edge/webview2/#download)。
 
-## 从源码构建
+### 从源码构建
 
 ```bash
 git clone https://github.com/Tumber-ZM/PixOwO.git
@@ -71,14 +72,6 @@ pnpm tauri build --no-bundle      # 打包便携版 exe
 使用在线功能时，请在新电脑登录 Pixiv。
 
 从旧版 Pixiv-Archive 迁移时，可在「设置 → 存储与备份」使用「导入旧项目数据」，选择包含 `archive.db` 的旧项目文件夹。
-
-## 从源码构建
-
-```bash
-pnpm install
-pnpm tauri dev                    # 开发运行
-pnpm tauri build --no-bundle      # 打包便携版 exe
-```
 
 ## 常见问题
 
