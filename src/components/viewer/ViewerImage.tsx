@@ -21,6 +21,8 @@ interface ViewerImageProps {
   canNextArtwork: boolean;
   /** 图片还在取（在线模式要先后端落盘）：显示载入态，而不是「无图片」 */
   loading?: boolean;
+  /** 放在图片上方，可与图片一起显示。 */
+  loadingIndicator?: ReactNode;
   /** 浏览器实际解码失败时通知外层，用于清缓存并显示重试入口 */
   onError?: () => void;
   /** 图片已确认失败：显示重试按钮而不是「无图片」 */
@@ -87,6 +89,7 @@ export function ViewerImage({
   canPrevArtwork,
   canNextArtwork,
   loading = false,
+  loadingIndicator,
   onError,
   error = false,
   onRetry,
@@ -241,16 +244,21 @@ export function ViewerImage({
             }} />
         ) : error ? (
           <Button onClick={onRetry}>图片加载失败，重试</Button>
-        ) : loading ? (
+        ) : loadingIndicator ? null : loading ? (
           <span className="inline-flex items-center gap-2 text-label" role="status"><Loader2 size={18} className="animate-spin" /> 加载中…</span>
         ) : (
           <p className="text-body">无图片</p>
         )}
 
-        {showSafetyNotice && (
-          <div className="viewer-safety-notice" role="status">
-            <strong>安全模式已开启</strong>
-            <span>按住 <kbd>C</kbd> 临时预览，松开恢复模糊</span>
+        {(showSafetyNotice || loadingIndicator) && (
+          <div className="viewer-stage-status">
+            {showSafetyNotice && (
+              <div className="viewer-safety-notice" role="status">
+                <strong>安全模式已开启</strong>
+                <span>按住 <kbd>C</kbd> 临时预览，松开恢复模糊</span>
+              </div>
+            )}
+            {loadingIndicator}
           </div>
         )}
         {showPreviewHint && previewing && <p className="viewer-preview-notice" role="status">松开 C 键恢复模糊</p>}

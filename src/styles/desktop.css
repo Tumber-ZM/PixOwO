@@ -636,14 +636,64 @@
   object-fit: contain;
 }
 
-.viewer-safety-notice,
-.viewer-preview-notice {
+.viewer-stage-status {
   position: absolute;
   z-index: 1;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-3);
+  pointer-events: none;
+}
+
+.viewer-safety-notice,
+.viewer-preview-notice,
+.viewer-ugoira-progress {
   border-radius: var(--radius-btn);
   background: var(--color-scrim);
   color: var(--color-on-scrim);
   pointer-events: none;
+}
+
+.viewer-ugoira-progress {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-1);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-ugoira-ring {
+  position: relative;
+  display: grid;
+  width: 48px;
+  aspect-ratio: 1;
+  place-items: center;
+  font-weight: var(--fw-control);
+}
+
+.viewer-ugoira-ring::before {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(currentColor var(--ugoira-fill, 0%), var(--color-scrim-line) 0);
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+  content: "";
+}
+
+.viewer-ugoira-ring[data-indeterminate]::before {
+  --ugoira-fill: 28%;
+  animation: viewer-ugoira-spin 1s linear infinite;
+}
+
+@keyframes viewer-ugoira-spin {
+  to { transform: rotate(1turn); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewer-ugoira-ring[data-indeterminate]::before {
+    animation: none;
+  }
 }
 
 .viewer-safety-notice {
@@ -671,6 +721,8 @@
 }
 
 .viewer-preview-notice {
+  position: absolute;
+  z-index: 1;
   bottom: var(--s-4);
   padding: var(--s-1) var(--s-3);
 }

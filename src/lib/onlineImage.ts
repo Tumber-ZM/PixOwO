@@ -1,133 +1,190 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useState } from "react";
+import { Channel, convertFileSrc } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { CMD, call, isAppError } from "./ipc";
 
-/** 已解析过的图片地址：同一个 URL 只向后端要一次 */
-const cache = new Map<string, string>();
-/** 正在下载的图片：并发的卡片共用同一个 Promise，不会重复请求 */
-const inflight = new Map<string, Promise<string>>();
-/** 清缓存后要通知所有卡片重新取图 */
-const listeners = new Set<() => void>();
+// 静态图按 URL 缓存，动图按作品 ID 缓存。
+type AssetKey = string | number;
 
-/** 清空前端图片缓存（后端缓存被清掉时调用，否则会拿着已删除的文件路径） */
+type UgoiraTransferProgress =
+  | { phase: "downloading"; received: number; total: number | null }
+  | { phase: "encoding"; processed: number; total: number };
+
+type UgoiraProgress = UgoiraTransferProgress | { phase: "displaying" };
+
+interface AssetRequest {
+  task: Promise<string>;
+  progress?: UgoiraProgress;
+}
+
+const cache = new Map<AssetKey, string>();
+const inflight = new Map<AssetKey, AssetRequest>();
+const listeners = new Set<() => void>();
+const progressListeners = new Set<() => void>();
+let cacheGeneration = 0;
+let previewVersion = Date.now();
+
+/** 清除本地路径后通知仍在显示的作品重新加载。 */
 export function clearOnlineImageCache() {
+  cacheGeneration += 1;
   cache.clear();
   inflight.clear();
   listeners.forEach((notify) => notify());
+  progressListeners.forEach((notify) => notify());
 }
 
-/**
- * 在线图片的本地 asset 地址。
- *
- * WebView 直接请求 i.pximg.net 会被 Referer 校验拒绝，所以由后端带
- * Referer 取回、落盘到 data/online_cache，前端只认这个本地路径。
- */
-export function resolveOnlineImage(url: string): Promise<string> {
-  const hit = cache.get(url);
+function resolveOnlineAsset(key: AssetKey, refresh = false): Promise<string> {
+  const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
 
-  const pending = inflight.get(url);
-  if (pending) return pending;
+  const pending = inflight.get(key);
+  if (pending) return pending.task;
 
-  const task = call<string>(CMD.onlineImage, { url })
-    .then((path) => {
-      const src = convertFileSrc(path);
-      cache.set(url, src);
+  const generation = cacheGeneration;
+  const preview = typeof key === "number";
+  const reportProgress = (progress: UgoiraProgress) => {
+    const current = inflight.get(key);
+    if (!current || current.task !== task || current.progress?.phase === "displaying") return;
+    current.progress = progress;
+    progressListeners.forEach((notify) => notify());
+  };
+  const request = preview
+    ? call<string>(CMD.onlineUgoiraPreview, {
+        illustId: key,
+        refresh,
+        onProgress: new Channel<UgoiraTransferProgress>(reportProgress),
+      })
+    : call<string>(CMD.onlineImage, { url: key });
+  const task: Promise<string> = request
+    .then(async (path) => {
+      const asset = convertFileSrc(path);
+      // 同名 GIF 重新生成后，WebView 需要重新读取文件。
+      const src = preview ? `${asset}?v=${++previewVersion}` : asset;
+      if (preview && generation === cacheGeneration) {
+        reportProgress({ phase: "displaying" });
+        const image = new Image();
+        image.src = src;
+        try {
+          await image.decode();
+        } catch {
+          throw { code: "DECODE", message: "动图解码失败" };
+        }
+      }
+      if (generation === cacheGeneration) cache.set(key, src);
       return src;
     })
     .finally(() => {
-      inflight.delete(url);
+      if (inflight.get(key)?.task === task) inflight.delete(key);
     });
 
-  inflight.set(url, task);
+  inflight.set(key, { task });
   return task;
+}
+
+/** Pixiv 图片由后端带 Referer 下载，再通过本地 asset 协议显示。 */
+export function resolveOnlineImage(url: string): Promise<string> {
+  return resolveOnlineAsset(url);
 }
 
 export interface OnlineImageState {
   src: string | null;
-  /** 取图失败：卡片据此显示「点击重试」，而不是一直留个灰块 */
   error: boolean;
-  /** 失败原因（后端消息里带 HTTP 状态和目标地址），头像排查时有用 */
   message: string | null;
   retry: () => void;
-  /** `<img>` 实际解码失败时调用：清掉前端缓存并显示重试入口，避免原生破图 */
   handleImageError: () => void;
 }
 
-/**
- * 组件用的版本。失败不吞掉：pixiv 偶尔会 503 / 断流，
- * 重试一次往往就好了，还不行也至少让人知道是图挂了。
- */
-export function useOnlineImage(url: string | null | undefined): OnlineImageState {
-  const [loaded, setLoaded] = useState<{ url: string; src: string } | null>(() => {
-    const hit = url ? cache.get(url) : undefined;
-    return url && hit ? { url, src: hit } : null;
+interface AssetResult {
+  key: AssetKey;
+  src: string | null;
+  message: string | null;
+}
+
+function useOnlineAsset(key: AssetKey | null | undefined): OnlineImageState {
+  const [result, setResult] = useState<AssetResult | null>(() => {
+    const hit = key ? cache.get(key) : undefined;
+    return key && hit ? { key, src: hit, message: null } : null;
   });
-  const [error, setError] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const [attempt, setAttempt] = useState(0);
+  const [attempt, setAttempt] = useState<{ refreshKey: AssetKey | null }>({ refreshKey: null });
 
   useEffect(() => {
-    if (!url) {
-      setLoaded(null);
-      setError(false);
-      setMessage(null);
+    if (!key) {
+      setResult(null);
       return undefined;
     }
-    const hit = cache.get(url);
+    const hit = cache.get(key);
     if (hit) {
-      setLoaded({ url, src: hit });
-      setError(false);
-      setMessage(null);
+      setResult({ key, src: hit, message: null });
       return undefined;
     }
 
     let cancelled = false;
-    setLoaded(null);
-    setError(false);
-    setMessage(null);
-    resolveOnlineImage(url)
-      .then((value) => {
-        if (!cancelled) setLoaded({ url, src: value });
+    const generation = cacheGeneration;
+    setResult(null);
+    resolveOnlineAsset(key, attempt.refreshKey === key)
+      .then((src) => {
+        if (!cancelled && generation === cacheGeneration) setResult({ key, src, message: null });
       })
       .catch((reason: unknown) => {
-        if (cancelled) return;
-        setError(true);
-        setMessage(isAppError(reason) ? reason.message : String(reason));
+        if (cancelled || generation !== cacheGeneration) return;
+        const message = isAppError(reason) ? reason.message : String(reason);
+        setResult({ key, src: null, message });
       });
     return () => {
       cancelled = true;
     };
-  }, [url, attempt]);
+  }, [key, attempt]);
 
-  // 后端缓存被清空时重新走一遍请求，避免显示已被删除的本地文件
   useEffect(() => {
-    const bump = () => setAttempt((value) => value + 1);
-    listeners.add(bump);
+    const reload = () => {
+      setResult(null);
+      setAttempt({ refreshKey: null });
+    };
+    listeners.add(reload);
     return () => {
-      listeners.delete(bump);
+      listeners.delete(reload);
     };
   }, []);
 
   const retry = useCallback(() => {
-    if (!url) return;
-    // 丢掉前端缓存，下一轮重新走后端（后端失败时不落盘，重试是有效的）
-    cache.delete(url);
-    setError(false);
-    setAttempt((value) => value + 1);
-  }, [url]);
+    if (!key) return;
+    cache.delete(key);
+    setResult(null);
+    setAttempt({ refreshKey: key });
+  }, [key]);
 
   const handleImageError = useCallback(() => {
-    if (!url) return;
-    // 文件可能已被缓存清理删掉，或后端把错误页当成了图片。
-    // 这里不清 attempt，避免坏图无限自动重试；交给用户点重试。
-    cache.delete(url);
-    setLoaded(null);
-    setError(true);
-    setMessage("图片解码失败，请重试");
-  }, [url]);
+    if (!key) return;
+    cache.delete(key);
+    const message = typeof key === "number" ? "动图解码失败" : "图片解码失败，请重试";
+    setResult({ key, src: null, message });
+  }, [key]);
 
-  const src = loaded?.url === url ? (loaded?.src ?? null) : null;
-  return { src, error, message, retry, handleImageError };
+  const current = result?.key === key ? result : null;
+  return {
+    src: current?.src ?? null,
+    error: current !== null && current.message !== null,
+    message: current?.message ?? null,
+    retry,
+    handleImageError,
+  };
+}
+
+export function useOnlineImage(url: string | null | undefined): OnlineImageState {
+  return useOnlineAsset(url);
+}
+
+export function useOnlineUgoira(illustId: number | null): OnlineImageState {
+  return useOnlineAsset(illustId);
+}
+
+function subscribeToUgoiraProgress(notify: () => void) {
+  progressListeners.add(notify);
+  return () => {
+    progressListeners.delete(notify);
+  };
+}
+
+export function useOnlineUgoiraProgress(illustId: number) {
+  return useSyncExternalStore(subscribeToUgoiraProgress, () => inflight.get(illustId)?.progress ?? null);
 }

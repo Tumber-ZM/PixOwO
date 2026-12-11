@@ -776,12 +776,35 @@ impl PixivClient {
         dest: &Path,
         cancel: Option<&AtomicBool>,
     ) -> AppResult<String> {
+        self.fetch_image_to_with(url, dest, cancel, &self.image_permits, None)
+            .await
+    }
+
+    /// 在线动图的 ZIP 也流式落盘，并上报已写入的字节数和完整文件大小。
+    pub async fn fetch_online_archive_to(
+        &self,
+        url: &str,
+        dest: &Path,
+        progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
+    ) -> AppResult<()> {
+        self.fetch_image_to_with(url, dest, None, &self.online_permits, Some(progress))
+            .await?;
+        Ok(())
+    }
+
+    async fn fetch_image_to_with(
+        &self,
+        url: &str,
+        dest: &Path,
+        cancel: Option<&AtomicBool>,
+        permits: &Semaphore,
+        mut progress: Option<&mut (dyn FnMut(u64, Option<u64>) + Send)>,
+    ) -> AppResult<String> {
         let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
         if cancelled() {
             return Err(AppError::cancelled());
         }
-        let _permit = self
-            .image_permits
+        let _permit = permits
             .acquire()
             .await
             .map_err(|_| AppError::internal("下载并发控制已关闭"))?;
@@ -852,6 +875,12 @@ impl PixivClient {
             }
             .map_err(AppError::io)?;
 
+            let offset = if append { have } else { 0 };
+            let total = progress.as_mut().and_then(|report| {
+                let total = archive_total_length(&response);
+                report(offset, total);
+                total
+            });
             let mut failure: Option<String> = None;
             let mut written = 0u64;
             loop {
@@ -867,6 +896,9 @@ impl PixivClient {
                             break;
                         }
                         written += chunk.len() as u64;
+                        if let Some(report) = progress.as_mut() {
+                            report(offset + written, total);
+                        }
                     }
                     Ok(None) => break,
                     Err(error) => {
@@ -900,6 +932,17 @@ impl PixivClient {
             "下载图片失败（{last_error}）：{target}"
         )))
     }
+}
+
+fn archive_total_length(response: &reqwest::Response) -> Option<u64> {
+    let total = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
+        // 续传响应的 Content-Length 只表示这一段的大小。
+        let range = response.headers().get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
+        range.rsplit_once('/')?.1.parse().ok()
+    } else {
+        response.content_length()
+    };
+    total.filter(|size| *size > 0)
 }
 
 /// 读 `.part` 已有内容的长度与哈希；不存在或为空返回 None。
@@ -1015,6 +1058,16 @@ impl PixivClient {
             .json()
             .await
             .map_err(|error| AppError::internal(format!("动图信息无法解析：{error}")))?;
+        Self::parse_ugoira_metadata(&body)
+    }
+
+    pub async fn online_ugoira_metadata(&self, illust_id: i64) -> AppResult<UgoiraMeta> {
+        let url = format!("{API_BASE}/v1/ugoira/metadata?illust_id={illust_id}");
+        let body = self.api_get_with(&url, self.online_interval).await?;
+        Self::parse_ugoira_metadata(&body)
+    }
+
+    fn parse_ugoira_metadata(body: &Value) -> AppResult<UgoiraMeta> {
         let meta = body
             .get("ugoira_metadata")
             .ok_or_else(|| AppError::internal("动图信息为空"))?;
@@ -1780,6 +1833,7 @@ pub struct OnlineCommentPage {
 pub struct OnlineUserCover {
     pub url: String,
     pub is_r18: bool,
+    pub ai_type: i64,
 }
 
 /// 关注列表里的一行（`/v1/user/following`）
@@ -2714,6 +2768,10 @@ pub(crate) fn parse_following_user(value: &Value) -> Option<OnlineUserBrief> {
                 .find(|url| !url.is_empty())?;
             Some(OnlineUserCover {
                 url: url.to_string(),
+                ai_type: illust
+                    .get("illust_ai_type")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1),
                 is_r18: illust
                     .get("x_restrict")
                     .and_then(Value::as_i64)

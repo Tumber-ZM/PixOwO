@@ -22,6 +22,8 @@ export interface FeedState {
   /** 发起请求时的账号代数：换账号后迟到的响应必须丢弃 */
   session: number;
   items: OnlineIllust[];
+  /** 最近一批去重后追加的作品在 items 中的起点。 */
+  lastBatchStart: number;
   /** 出现过的作品 id：翻页去重 */
   seen: number[];
   next: string | null;
@@ -44,6 +46,7 @@ export function createFeed(key: string, session: number): FeedState {
     key,
     session,
     items: [],
+    lastBatchStart: 0,
     seen: [],
     next: null,
     hasMore: true,
@@ -55,6 +58,21 @@ export function createFeed(key: string, session: number): FeedState {
     repeatedBatch: false,
     seq: 0,
   };
+}
+
+export function visibleFeedItems(
+  feed: Pick<FeedState, "items" | "lastBatchStart" | "hasMore" | "loaded" | "repeatedBatch">,
+  matches: (item: OnlineIllust) => boolean,
+  pauseOnEmptyBatch: boolean,
+) {
+  let batchMatches = false;
+  const items = feed.items.filter((item, index) => {
+    if (!matches(item)) return false;
+    if (index >= feed.lastBatchStart) batchMatches = true;
+    return true;
+  });
+  const manual = feed.hasMore && (feed.repeatedBatch || (pauseOnEmptyBatch && feed.loaded && !batchMatches));
+  return { items, manual };
 }
 
 export type FeedAction =
@@ -75,6 +93,7 @@ function startFirst(state: FeedState): FeedState {
     ...state,
     seq: id,
     items: [],
+    lastBatchStart: 0,
     seen: [],
     next: null,
     hasMore: true,
@@ -144,6 +163,7 @@ export function feedReducer(state: FeedState, action: FeedAction): FeedState {
       return {
         ...state,
         items,
+        lastBatchStart: cursor === null ? 0 : state.items.length,
         seen: [...state.seen, ...fresh.map((item) => item.illust_id)],
         next: action.page.next,
         hasMore,

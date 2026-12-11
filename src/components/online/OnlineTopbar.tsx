@@ -1,13 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Hash, ListFilter, SlidersHorizontal } from "lucide-react";
 
-import { useUi } from "../../stores/ui";
+import { ONLINE_CONTENT_FILTER_DEFAULTS } from "../../lib/onlineFilters";
+import { TRI_LABELS, useUi } from "../../stores/ui";
+import type { OnlineContentFilters } from "../../types/ipc";
 import { Dialog } from "../dialog/Dialog";
 import { LayoutToggle } from "../topbar/LayoutToggle";
 import { ToolbarSearch, TopbarLayout } from "../topbar/TopbarLayout";
 import { Button, Dropdown, IconButton, SegmentedControl, TriButton } from "../ui";
 import { IdLookup } from "./IdLookup";
 import { ONLINE_LABELS } from "./nav";
+import { useOnlineContentFilters } from "./OnlineAuth";
 import { RANK_MODES } from "./rankModes";
 
 const TARGETS = [
@@ -141,8 +144,12 @@ type SearchDraft = Required<Parameters<ReturnType<typeof useUi.getState>["patchO
 
 const SEARCH_DEFAULTS: SearchDraft = { target: "partial", sort: "date_desc", bookmarkMin: "", start: "", end: "" };
 const DATE_DAYS = { week: 7, month: 30, year: 365 } as const;
+const CONTENT_FILTER_FIELDS = [
+  { key: "r18", label: "R18（含 R18G）" },
+  { key: "ai", label: "AI 生成" },
+] as const;
 
-function SearchFilters() {
+function OnlineFilters({ includeSearch = false }: { includeSearch?: boolean }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
   const target = useUi((state) => state.onlineSearchTarget);
@@ -151,70 +158,102 @@ function SearchFilters() {
   const start = useUi((state) => state.onlineSearchStart);
   const end = useUi((state) => state.onlineSearchEnd);
   const patch = useUi((state) => state.patchOnlineSearch);
+  const { contentFilters, canFilterContent, savingContentFilters, applyContentFilters } = useOnlineContentFilters();
   const [draft, setDraft] = useState<SearchDraft>(SEARCH_DEFAULTS);
+  const [contentDraft, setContentDraft] = useState(contentFilters);
   const [customDate, setCustomDate] = useState(false);
   const preset = datePresetOf(draft.start, draft.end) ?? "custom";
-  const dateError = Boolean(draft.start && draft.end && draft.start > draft.end);
-  const count = Number(target !== "partial") + Number(sort !== "date_desc") + Number(Boolean(bookmarkMin)) + Number(Boolean(start || end));
+  const dateError = includeSearch && Boolean(draft.start && draft.end && draft.start > draft.end);
+  const searchCount = Number(target !== "partial") + Number(sort !== "date_desc") + Number(Boolean(bookmarkMin)) + Number(Boolean(start || end));
+  const contentCount = Number(contentFilters.r18 !== "all") + Number(contentFilters.ai !== "all");
+  const count = (includeSearch ? searchCount : 0) + (canFilterContent ? contentCount : 0);
 
   const update = (values: Partial<SearchDraft>) => setDraft((previous) => ({ ...previous, ...values }));
+
+  if (!includeSearch && !canFilterContent) return null;
 
   return (
     <>
       <TriButton className="toolbar-button" active={count > 0} popoverTarget={id} onClick={() => {
         setDraft({ target, sort, bookmarkMin, start, end });
+        setContentDraft(contentFilters);
         setCustomDate(false);
       }}>
         <ListFilter size={16} aria-hidden="true" /> 筛选{count > 0 && ` · ${count}`}
       </TriButton>
-      <div ref={panel} id={id} popover="auto" className="app-popover artwork-filter" role="dialog" aria-label="在线搜索筛选">
-        <form onSubmit={(event) => {
+      <div ref={panel} id={id} popover="auto" className="app-popover artwork-filter"
+        role="dialog" aria-label={includeSearch ? "在线搜索筛选" : "在线作品筛选"}>
+        <form onSubmit={async (event) => {
           event.preventDefault();
-          if (dateError) return;
-          patch(draft);
+          if (dateError || savingContentFilters) return;
+          if (canFilterContent && !await applyContentFilters(contentDraft)) return;
+          if (includeSearch) patch(draft);
           panel.current?.hidePopover();
         }}>
-          <label className="artwork-filter-row">搜索范围
-            <select className="box-input" value={draft.target} onChange={(event) => update({ target: event.currentTarget.value as SearchDraft["target"] })}>
-              {TARGETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          <label className="artwork-filter-row">排序
-            <select className="box-input" value={draft.sort} onChange={(event) => update({ sort: event.currentTarget.value as SearchDraft["sort"] })}>
-              {SORTS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          <label className="artwork-filter-row">收藏下限
-            <select className="box-input" value={draft.bookmarkMin} onChange={(event) => update({ bookmarkMin: event.currentTarget.value })}>
-              {BOOKMARK_STEPS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          <label className="artwork-filter-row">日期范围
-            <select className="box-input" value={customDate ? "custom" : preset} onChange={(event) => {
-              const value = event.currentTarget.value as (typeof DATE_PRESETS)[number]["key"];
-              setCustomDate(value === "custom");
-              if (value !== "custom") update({ start: value === "all" ? "" : localDate(DATE_DAYS[value]), end: "" });
-            }}>
-              {DATE_PRESETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
-            </select>
-          </label>
-          {(preset === "custom" || customDate) && (
-            <>
-              <label className="artwork-filter-row">开始日期
-                <input className="box-input" type="date" value={draft.start} onChange={(event) => update({ start: event.currentTarget.value })} />
+          <fieldset disabled={savingContentFilters}>
+            {canFilterContent && CONTENT_FILTER_FIELDS.map(({ key, label }) => (
+              <label className="artwork-filter-row" key={key}>
+                <span>{label}</span>
+                <select className="box-input" value={contentDraft[key]} onChange={(event) => {
+                  const value = event.currentTarget.value as OnlineContentFilters[typeof key];
+                  setContentDraft((previous) => ({ ...previous, [key]: value }));
+                }}>
+                  {Object.entries(TRI_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+                </select>
               </label>
-              <label className="artwork-filter-row">结束日期
-                <input className="box-input" type="date" value={draft.end} onChange={(event) => update({ end: event.currentTarget.value })} />
-              </label>
-            </>
-          )}
-          {dateError && <p className="mt-2 text-label text-danger-text" role="alert">开始日期需要早于或等于结束日期。</p>}
+            ))}
+            {includeSearch && canFilterContent && (
+              <p className="mb-3 mt-1 text-micro text-text-2">R18 和 AI 选项适用于当前账号的在线作品列表。</p>
+            )}
+            {includeSearch && (
+              <>
+                <label className="artwork-filter-row">搜索范围
+                  <select className="box-input" value={draft.target} onChange={(event) => update({ target: event.currentTarget.value as SearchDraft["target"] })}>
+                    {TARGETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="artwork-filter-row">排序
+                  <select className="box-input" value={draft.sort} onChange={(event) => update({ sort: event.currentTarget.value as SearchDraft["sort"] })}>
+                    {SORTS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="artwork-filter-row">收藏下限
+                  <select className="box-input" value={draft.bookmarkMin} onChange={(event) => update({ bookmarkMin: event.currentTarget.value })}>
+                    {BOOKMARK_STEPS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                <label className="artwork-filter-row">日期范围
+                  <select className="box-input" value={customDate ? "custom" : preset} onChange={(event) => {
+                    const value = event.currentTarget.value as (typeof DATE_PRESETS)[number]["key"];
+                    setCustomDate(value === "custom");
+                    if (value !== "custom") update({ start: value === "all" ? "" : localDate(DATE_DAYS[value]), end: "" });
+                  }}>
+                    {DATE_PRESETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                  </select>
+                </label>
+                {(preset === "custom" || customDate) && (
+                  <>
+                    <label className="artwork-filter-row">开始日期
+                      <input className="box-input" type="date" value={draft.start} onChange={(event) => update({ start: event.currentTarget.value })} />
+                    </label>
+                    <label className="artwork-filter-row">结束日期
+                      <input className="box-input" type="date" value={draft.end} onChange={(event) => update({ end: event.currentTarget.value })} />
+                    </label>
+                  </>
+                )}
+                {dateError && <p className="mt-2 text-label text-danger-text" role="alert">开始日期需要早于或等于结束日期。</p>}
+              </>
+            )}
+          </fieldset>
           <div className="artwork-filter-footer">
-            <TriButton active={false} onClick={() => {
+            <TriButton active={false} disabled={savingContentFilters} onClick={() => {
               setCustomDate(false);
               setDraft(SEARCH_DEFAULTS);
+              setContentDraft(ONLINE_CONTENT_FILTER_DEFAULTS);
             }}>重置</TriButton>
-            <Button type="submit" variant="primary" disabled={dateError}>应用筛选</Button>
+            <Button type="submit" variant="primary" disabled={dateError || savingContentFilters}>
+              {savingContentFilters ? "应用中…" : "应用筛选"}
+            </Button>
           </div>
         </form>
       </div>
@@ -247,7 +286,7 @@ export function OnlineTopbar() {
       {view === "search" && (
         <>
           <TriButton className="toolbar-button" active={false} onClick={() => setLookup(true)}><Hash size={16} /> 按 ID 查找</TriButton>
-          <SearchFilters />
+          <OnlineFilters includeSearch />
           <Button variant="primary" type="submit" form={formId}>搜索</Button>
           <Dialog open={lookup} title="按 ID 查找" confirmLabel="关闭"
             onConfirm={() => setLookup(false)} onCancel={() => setLookup(false)}>
@@ -258,6 +297,7 @@ export function OnlineTopbar() {
       {view === "recommended" && <RecommendModeToggle />}
       {view === "ranking" && <RankModeMenu />}
       {(view === "following" || view === "followingUsers") && <FollowRestrictToggle />}
+      {view !== "search" && view !== "downloads" && <OnlineFilters key={view} />}
       {view !== "downloads" && view !== "followingUsers" && <LayoutToggle online />}
     </TopbarLayout>
   );

@@ -16,7 +16,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { createFeed, feedReducer } from "../src/lib/feedSession.ts";
+import { createFeed, feedReducer, visibleFeedItems } from "../src/lib/feedSession.ts";
+import { matchesOnlineContentFilters } from "../src/lib/onlineFilters.ts";
 import {
   emptySession,
   enterView,
@@ -43,6 +44,8 @@ function illust(id) {
     page_count: 1,
     user_id: 1,
     user_name: "artist",
+    is_r18: false,
+    ai_type: 1,
     is_bookmarked: false,
   };
 }
@@ -76,6 +79,33 @@ function loadFirst(state, ids = [1, 2], next = "page-2") {
     requestId,
   ];
 }
+
+test("在线内容筛选组合 R18 和 AI，筛空最新批次时保留游标并暂停自动追加", () => {
+  const rows = [
+    illust(1),
+    { ...illust(2), is_r18: true, ai_type: 2 },
+    { ...illust(3), ai_type: 2 },
+    { ...illust(4), is_r18: true },
+  ];
+  const filters = { r18: "hide", ai: "only" };
+  const matches = (item) => matchesOnlineContentFilters(item, filters);
+  assert.deepEqual(rows.filter(matches).map((item) => item.illust_id), [3]);
+  assert.deepEqual(rows.filter((item) => matchesOnlineContentFilters(item, { r18: "only", ai: "hide" })), [rows[3]]);
+
+  let feed = enter(createFeed("recommended", 1));
+  const receive = (items, next) => {
+    feed = feedReducer(feed, { type: "result", requestId: feed.pending.id, session: 1, page: { items, next }, discovery: false });
+    return visibleFeedItems(feed, matches, true);
+  };
+  assert.deepEqual(receive(rows.slice(0, 3), "page-2"), { items: [rows[2]], manual: false });
+  feed = feedReducer(feed, { type: "loadMore", active: true });
+  assert.deepEqual(receive([rows[0], rows[3]], "page-3"), { items: [rows[2]], manual: true });
+  assert.equal(feed.next, "page-3");
+  assert.equal(visibleFeedItems(feed, () => true, false).manual, false);
+  feed = feedReducer(feed, { type: "loadMore", active: true });
+  const matchingNext = { ...illust(5), ai_type: 2 };
+  assert.deepEqual(receive([matchingNext], "page-4"), { items: [rows[2], matchingNext], manual: false });
+});
 
 test("首次进入只拉首屏，切走再回来不重拉", () => {
   let state = createFeed("recommended", 1);

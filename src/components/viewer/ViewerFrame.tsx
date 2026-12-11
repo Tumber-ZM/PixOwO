@@ -20,7 +20,8 @@ interface ViewerFrameProps {
   count: number;
   page: number;
   pageCount: number;
-  image: Pick<ComponentProps<typeof ViewerImage>, "src" | "isR18" | "loading" | "error" | "onError" | "onRetry">;
+  image: Pick<ComponentProps<typeof ViewerImage>, "src" | "isR18" | "loading" | "loadingIndicator" | "error" | "onError" | "onRetry">;
+  mediaStatus?: ReactNode;
   thumbnail?: (page: number) => ReactNode;
   error?: string;
   pagination?: ListPagination;
@@ -34,7 +35,7 @@ interface ViewerFrameProps {
 }
 
 export function ViewerFrame({
-  title, artworkKey, online = false, info, index, count, page, pageCount, image, thumbnail, error, pagination,
+  title, artworkKey, online = false, info, index, count, page, pageCount, image, mediaStatus, thumbnail, error, pagination,
   onClose, onPage, onPrev, onNext, onFavorite, onContextMenu, children,
 }: ViewerFrameProps) {
   const inspectorId = useId();
@@ -151,6 +152,7 @@ export function ViewerFrame({
           </div>
           {!inspectorOpen && <p className="truncate-1 text-center text-body" title={title}>{title}</p>}
           <div className="viewer-toolbar-buttons">
+            {mediaStatus}
             {atEnd && pagination && (
               pagination.loading ? <span role="status" className="text-label">加载中…</span> :
               pagination.error ? <Button title={pagination.error} onClick={pagination.retry}>重试加载</Button> :

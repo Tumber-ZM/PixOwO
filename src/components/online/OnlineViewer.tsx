@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -10,7 +10,8 @@ import {
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
-import { resolveOnlineImage, useOnlineImage } from "../../lib/onlineImage";
+import { matchesOnlineContentFilters } from "../../lib/onlineFilters";
+import { resolveOnlineImage, useOnlineImage, useOnlineUgoira } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
 import { useUi } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust, OnlinePage } from "../../types/ipc";
@@ -18,9 +19,10 @@ import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer
 import { ViewerFrame } from "../viewer/ViewerFrame";
 import { CoverImage } from "../common/CoverImage";
 import { Button, IconButton, SegmentedControl } from "../ui";
-import { useOnlineAuth } from "./OnlineAuth";
+import { useOnlineAuth, useOnlineContentFilters } from "./OnlineAuth";
 import { OnlineComments } from "./OnlineComments";
 import { OnlineRelated } from "./OnlineRelated";
+import { OnlineUgoiraProgress } from "./OnlineUgoiraProgress";
 import {
   currentGroup,
   groupHas,
@@ -69,6 +71,8 @@ export function OnlineViewer() {
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const session = useUi((state) => state.onlineSession);
+  const { detailQuality } = useOnlineAuth();
+  const { contentFilters } = useOnlineContentFilters();
 
   const illustId = item?.illust_id ?? null;
 
@@ -97,7 +101,16 @@ export function OnlineViewer() {
   // 上一 / 下一作品只在「当前所在的那组」里走：根层是源列表，
   // 点推荐进来后是入组时抓到的那批推荐，组内两端就停住，不跨回来源列表。
   const group = currentGroup(trail);
-  const groupList = group.kind === "related" ? group.items : list;
+  const relatedGroupItems = group.kind === "related" ? group.items : null;
+  const groupList = useMemo(
+    () => relatedGroupItems?.filter((row) => matchesOnlineContentFilters(row, contentFilters)) ?? list,
+    [relatedGroupItems, list, contentFilters],
+  );
+  const related = illustId === null ? undefined : relatedMap[illustId];
+  const relatedItems = useMemo(
+    () => related?.items?.filter((row) => matchesOnlineContentFilters(row, contentFilters)) ?? null,
+    [related?.items, contentFilters],
+  );
   const index =
     item && groupList ? groupList.findIndex((row) => row.illust_id === item.illust_id) : -1;
 
@@ -270,7 +283,6 @@ export function OnlineViewer() {
     if (!item) setRelatedExpanded(false);
   }, [item]);
 
-  const { detailQuality } = useOnlineAuth();
   // 列表接口偶尔缺 user 字段（尤其是网页 discovery），详情里作者信息更完整
   const authorId = detail?.author_id || item?.user_id || 0;
   const authorName = detail?.author_name || item?.user_name || "";
@@ -284,8 +296,11 @@ export function OnlineViewer() {
     : item
       ? [item.url_large]
       : [];
+  const isUgoira = detail?.is_ugoira ?? item?.is_ugoira ?? false;
   const currentUrl = urls[Math.min(page, Math.max(urls.length - 1, 0))] ?? null;
-  const currentImage = useOnlineImage(currentUrl);
+  const coverUrl = isUgoira ? item?.url_medium || item?.url_square || currentUrl : currentUrl;
+  const currentImage = useOnlineImage(coverUrl);
+  const animation = useOnlineUgoira(isUgoira ? illustId : null);
   // 头像同样要走后端缓存：WebView 直接请求 i.pximg.net 会被 Referer 校验拒绝
   const authorAvatarImage = useOnlineImage(authorAvatar);
 
@@ -306,8 +321,13 @@ export function OnlineViewer() {
   const isR18 = item.is_r18 || detail?.is_r18;
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
-  // 当前作品的那份相关推荐；尚未拿到响应时为 null，面板据此显示骨架
-  const related = illustId === null ? null : (relatedMap[illustId] ?? null);
+  const src = animation.src ?? currentImage.src;
+  const animationLoading = isUgoira && !animation.src && !animation.error;
+  const mediaStatus = isUgoira && currentImage.src && animation.error && (
+    <Button onClick={animation.retry} title={animation.message ?? undefined}>
+      动图加载失败，重试
+    </Button>
+  );
 
   return (
     <ViewerFrame
@@ -319,13 +339,15 @@ export function OnlineViewer() {
       page={page}
       pageCount={pageCount}
       image={{
-        src: currentImage.src,
+        src,
         isR18,
-        loading: Boolean(currentUrl) && !currentImage.src && !currentImage.error,
-        onError: currentImage.handleImageError,
-        error: currentImage.error,
-        onRetry: currentImage.retry,
+        loading: !src && (isUgoira ? animationLoading : Boolean(currentUrl) && !currentImage.error),
+        loadingIndicator: animationLoading ? <OnlineUgoiraProgress key={item.illust_id} illustId={item.illust_id} /> : undefined,
+        onError: animation.src ? animation.handleImageError : currentImage.handleImageError,
+        error: isUgoira ? !src && animation.error : currentImage.error,
+        onRetry: isUgoira ? animation.retry : currentImage.retry,
       }}
+      mediaStatus={mediaStatus}
       thumbnail={(index) => (
         <OnlinePageThumbnail url={index === 0 && item.url_square ? item.url_square : detail?.image_urls[index]} isR18={isR18} />
       )}
@@ -381,7 +403,7 @@ export function OnlineViewer() {
             <BadgeRow
               r18={isR18}
               ai={item.ai_type === 2}
-              gif={item.is_ugoira}
+              gif={isUgoira}
               pages={pageCount}
             />
           </div>
@@ -446,7 +468,7 @@ export function OnlineViewer() {
           title={title}
           expanded={relatedExpanded}
           visible={panel === "detail"}
-          items={related?.items ?? null}
+          items={relatedItems}
           failed={related?.failed ?? false}
           restore={restore}
           canGoBack={trail.length > 0}

@@ -189,9 +189,33 @@ pub struct SubPreview {
     pub total_bookmarks: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContentFilter {
+    #[default]
+    All,
+    Hide,
+    Only,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnlineContentFilters {
+    pub r18: ContentFilter,
+    pub ai: ContentFilter,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct OnlineContentFilterUpdate {
+    pub account_id: String,
+    pub filters: OnlineContentFilters,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SettingsView {
     pub has_token: bool,
+    pub active_account_id: Option<String>,
+    pub online_content_filters: OnlineContentFilters,
     /// 是否保存了网页会话（PHPSESSID）
     pub has_web_session: bool,
     pub image_source_dir: Option<String>,
@@ -236,6 +260,7 @@ pub struct AccountView {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SettingsInput {
+    pub online_content_filters: Option<OnlineContentFilterUpdate>,
     pub refresh_token: Option<String>,
     pub web_session: Option<String>,
     pub image_source_dir: Option<String>,

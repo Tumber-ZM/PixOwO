@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::{browse, download};
 use crate::error::{AppError, AppResult};
-use crate::models::{AccountView, SettingsInput, SettingsView};
+use crate::models::{
+    AccountView, OnlineContentFilterUpdate, OnlineContentFilters, SettingsInput, SettingsView,
+};
 use crate::net::pixiv::web_session_user_id;
 use crate::platform::paths;
 
@@ -52,6 +54,7 @@ struct AccountFile {
     name: String,
     refresh_token: String,
     web_session: Option<String>,
+    online_content_filters: OnlineContentFilters,
     /// Pixiv 用户 ID，由网页登录或成功换票补齐。
     #[serde(default)]
     user_id: Option<i64>,
@@ -192,6 +195,7 @@ fn ensure_accounts(file: &mut SettingsFile) -> bool {
                     name: "账号 1".to_string(),
                     refresh_token: token,
                     web_session,
+                    online_content_filters: OnlineContentFilters::default(),
                     user_id: None,
                 });
             changed = true;
@@ -289,6 +293,7 @@ fn push_account(
         name,
         refresh_token,
         web_session,
+        online_content_filters: OnlineContentFilters::default(),
         user_id,
     });
     id
@@ -310,6 +315,10 @@ fn to_view(file: &SettingsFile) -> SettingsView {
         has_token: current_token(file)
             .or_else(|| non_empty(file.refresh_token.clone()))
             .is_some(),
+        active_account_id: file.active_account_id.clone(),
+        online_content_filters: active_account(file)
+            .map(|account| account.online_content_filters)
+            .unwrap_or_default(),
         image_source_dir: file.image_source_dir.clone(),
         mode: file.mode.clone().unwrap_or_else(|| "direct".to_string()),
         proxy: file.proxy.clone(),
@@ -486,6 +495,17 @@ pub fn get_settings() -> AppResult<SettingsView> {
     view()
 }
 
+fn apply_online_content_filters(
+    file: &mut SettingsFile,
+    update: OnlineContentFilterUpdate,
+) -> AppResult<()> {
+    let account = active_account_mut(file)
+        .filter(|account| account.id == update.account_id)
+        .ok_or_else(|| AppError::invalid("当前账号已切换，请重新应用筛选"))?;
+    account.online_content_filters = update.filters;
+    Ok(())
+}
+
 /// 把一次设置提交应用到 settings.json：读、改、写在同一把锁里完成，
 /// 避免和换票轮换 / 网页登录写回互相覆盖。
 fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)> {
@@ -565,6 +585,9 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     }
     if let Some(value) = input.online_auto_download_on_bookmark {
         file.online_auto_download_on_bookmark = Some(value);
+    }
+    if let Some(update) = input.online_content_filters {
+        apply_online_content_filters(&mut file, update)?;
     }
 
     write_file(&file)?;
@@ -700,6 +723,33 @@ mod tests {
     }
 
     #[test]
+    fn content_filters_follow_the_active_account_after_reloading() {
+        use crate::models::ContentFilter::{Hide, Only};
+
+        let mut file = SettingsFile::default();
+        apply_web_login(&mut file, "first", None, Some(11), None).unwrap();
+        let filters = OnlineContentFilters {
+            r18: Hide,
+            ai: Only,
+        };
+        let update = OnlineContentFilterUpdate {
+            account_id: "a1".to_string(),
+            filters,
+        };
+        apply_online_content_filters(&mut file, update.clone()).unwrap();
+        apply_web_login(&mut file, "second", None, Some(22), None).unwrap();
+        assert!(apply_online_content_filters(&mut file, update).is_err());
+
+        let saved = serde_json::to_string(&file).unwrap();
+        let mut reloaded: SettingsFile = serde_json::from_str(&saved).unwrap();
+        let second = to_view(&reloaded);
+        assert_eq!(second.active_account_id.as_deref(), Some("a2"));
+        assert_eq!(second.online_content_filters, OnlineContentFilters::default());
+        reloaded.active_account_id = Some("a1".to_string());
+        assert_eq!(to_view(&reloaded).online_content_filters, filters);
+    }
+
+    #[test]
     fn blank_paths_are_dropped() {
         assert_eq!(non_empty(Some("   ".to_string())), None);
         assert_eq!(
@@ -757,6 +807,7 @@ mod tests {
                 name: "账号 1".to_string(),
                 refresh_token: "t1".to_string(),
                 web_session: None,
+                online_content_filters: OnlineContentFilters::default(),
                 user_id: None,
             }]),
             active_account_id: Some("missing".to_string()),
@@ -971,6 +1022,7 @@ mod tests {
                 name: "账号 2".to_string(),
                 refresh_token: "t".to_string(),
                 web_session: None,
+                online_content_filters: OnlineContentFilters::default(),
                 user_id: None,
             },
             AccountFile {
@@ -978,6 +1030,7 @@ mod tests {
                 name: "账号 7".to_string(),
                 refresh_token: "t".to_string(),
                 web_session: None,
+                online_content_filters: OnlineContentFilters::default(),
                 user_id: None,
             },
         ];

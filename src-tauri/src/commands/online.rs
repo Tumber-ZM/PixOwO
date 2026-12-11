@@ -1,9 +1,11 @@
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
+use tauri::ipc::Channel;
 
 use crate::commands::{download, settings};
 use crate::db;
@@ -26,6 +28,10 @@ pub struct OnlineClient {
     api: Mutex<Option<Arc<PixivClient>>>,
     /// 下载入库串行：SQLite 写 + 磁盘缩略图，同一时间只跑一件
     download: tokio::sync::Mutex<()>,
+    /// 动图合成占用 CPU，一次只生成一件。排队的同一作品可以复用成品。
+    ugoira_preview: tokio::sync::Mutex<()>,
+    /// 清缓存与发布预览共用这把锁，清除前发出的请求不能回填。
+    preview_cache_epoch: Mutex<u64>,
     /// 图片缓存写入计数：每 16 张才扫一次目录，别让清理变成新的热点
     cache_writes: AtomicU64,
 }
@@ -611,6 +617,114 @@ pub async fn online_image(
     Ok(file.to_string_lossy().to_string())
 }
 
+fn cached_preview_is_gif(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 6];
+    let mut trailer = [0u8; 1];
+    file.read_exact(&mut header).is_ok()
+        && matches!(&header, b"GIF87a" | b"GIF89a")
+        && file.seek(SeekFrom::End(-1)).is_ok()
+        && file.read_exact(&mut trailer).is_ok()
+        && trailer == [0x3b]
+}
+
+fn lock_preview_cache(state: &OnlineClient) -> AppResult<MutexGuard<'_, u64>> {
+    state
+        .preview_cache_epoch
+        .lock()
+        .map_err(|_| AppError::internal("动图预览缓存锁已损坏"))
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "phase", rename_all = "snake_case")]
+pub enum OnlineUgoiraProgress {
+    Downloading { received: u64, total: Option<u64> },
+    Encoding { processed: usize, total: usize },
+}
+
+/// 在线查看器按作品 ID 请求循环 GIF，成品和普通在线图片共用缓存目录。
+#[tauri::command]
+pub async fn online_ugoira_preview(
+    state: tauri::State<'_, OnlineClient>,
+    illust_id: i64,
+    refresh: bool,
+    on_progress: Channel<OnlineUgoiraProgress>,
+) -> AppResult<String> {
+    if illust_id <= 0 {
+        return Err(AppError::invalid("作品 ID 必须是正整数"));
+    }
+
+    let epoch = *lock_preview_cache(&state)?;
+    let _guard = state.ugoira_preview.lock().await;
+    let dir = online_cache_dir()?;
+    let file = dir.join(format!("ugoira-{illust_id}.gif"));
+    {
+        let current_epoch = lock_preview_cache(&state)?;
+        if *current_epoch != epoch {
+            return Err(AppError::cancelled());
+        }
+        if !refresh && cached_preview_is_gif(&file) {
+            return Ok(file.to_string_lossy().into_owned());
+        }
+    }
+
+    let client = client(&state)?;
+    let meta = client.online_ugoira_metadata(illust_id).await?;
+    download::validate_ugoira_frame_count(meta.frames.len())?;
+    if !is_pixiv_image(&meta.zip_url) {
+        return Err(AppError::invalid("动图 ZIP 地址不属于 Pixiv"));
+    }
+
+    tokio::fs::create_dir_all(&dir).await?;
+    // 独立临时目录里的 ZIP 和半成品由 TempDir 清理。缓存统计与清理只看顶层文件。
+    let work = tempfile::Builder::new().prefix(".ugoira-").tempdir_in(&dir)?;
+    let archive = work.path().join("frames.zip");
+    let mut last_update: Option<Instant> = None;
+    let mut send_progress = move |progress, immediate| {
+        if immediate || last_update.is_none_or(|last| last.elapsed() >= Duration::from_millis(120)) {
+            let _ = on_progress.send(progress);
+            last_update = Some(Instant::now());
+        }
+    };
+    send_progress(OnlineUgoiraProgress::Downloading { received: 0, total: None }, true);
+    client
+        .fetch_online_archive_to(&meta.zip_url, &archive, &mut |received, total| {
+            send_progress(
+                OnlineUgoiraProgress::Downloading { received, total },
+                received == 0 || total == Some(received),
+            );
+        })
+        .await?;
+
+    let (_work, preview) = tauri::async_runtime::spawn_blocking(move || -> AppResult<_> {
+        let preview = work.path().join("preview.gif");
+        let total = meta.frames.len();
+        send_progress(OnlineUgoiraProgress::Encoding { processed: 0, total }, true);
+        download::build_gif_from_zip(&archive, &meta.frames, &preview, |processed| {
+            send_progress(OnlineUgoiraProgress::Encoding { processed, total }, processed == total);
+        })?;
+        if preview.metadata()?.len() > CACHE_LIMIT_BYTES {
+            return Err(AppError::internal("动图预览超过在线缓存容量"));
+        }
+        Ok((work, preview))
+    })
+    .await
+    .map_err(|error| AppError::internal(format!("动图预览合成任务失败：{error}")))??;
+
+    {
+        let current_epoch = lock_preview_cache(&state)?;
+        if *current_epoch != epoch {
+            return Err(AppError::cancelled());
+        }
+        std::fs::rename(preview, &file)?;
+    }
+    // GIF 可能比静态图大得多，写入后就检查一次缓存容量。
+    tauri::async_runtime::spawn_blocking(move || prune_cache(&dir, CACHE_LIMIT_BYTES));
+    Ok(file.to_string_lossy().into_owned())
+}
+
 /// 按最旧优先删到上限的 80%，给下一轮留出余量。
 fn prune_cache(dir: &Path, limit: u64) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -680,8 +794,10 @@ pub fn online_cache_stats() -> AppResult<OnlineCacheStats> {
 
 /// 清空在线图片缓存。返回清理后的占用（应为 0）。
 #[tauri::command]
-pub fn online_cache_clear() -> AppResult<OnlineCacheStats> {
+pub fn online_cache_clear(state: tauri::State<'_, OnlineClient>) -> AppResult<OnlineCacheStats> {
     let dir = online_cache_dir()?;
+    let mut epoch = lock_preview_cache(&state)?;
+    *epoch = epoch.wrapping_add(1);
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return Ok(OnlineCacheStats { bytes: 0, files: 0 });
     };
@@ -746,6 +862,56 @@ mod tests {
 
         let params = bookmark_query_params(5000);
         assert!(params.contains(&("bookmark_num", "8".to_string())));
+    }
+
+    #[test]
+    fn ugoira_preview_loops_using_metadata_frame_order_and_delays() {
+        use crate::net::pixiv::UgoiraFrame;
+        use std::io::{Cursor, Write};
+
+        let work = tempfile::tempdir().unwrap();
+        let zip = work.path().join("frames.zip");
+        let mut archive = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+        let red = [255u8, 0, 0];
+        let blue = [0u8, 0, 255];
+        for (name, rgb) in [("002.png", blue), ("001.png", red)] {
+            let image = image::RgbImage::from_pixel(2, 2, image::Rgb(rgb));
+            let mut png = Cursor::new(Vec::new());
+            image.write_to(&mut png, image::ImageFormat::Png).unwrap();
+            archive
+                .start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(png.get_ref()).unwrap();
+        }
+        drop(archive.finish().unwrap());
+
+        let gif = work.path().join("ugoira-1.gif");
+        let frames = [
+            UgoiraFrame { file: "001.png".into(), delay: 30 },
+            UgoiraFrame { file: "002.png".into(), delay: 80 },
+        ];
+        let mut processed_frames = Vec::new();
+        download::build_gif_from_zip(&zip, &frames, &gif, |processed| {
+            processed_frames.push(processed);
+        })
+        .unwrap();
+        assert_eq!(processed_frames, [1, 2]);
+        assert!(cached_preview_is_gif(&gif));
+
+        let mut options = gif::DecodeOptions::new();
+        options.set_color_output(gif::ColorOutput::RGBA);
+        let mut decoded = options.read_info(std::fs::File::open(&gif).unwrap()).unwrap();
+        assert_eq!(decoded.repeat(), gif::Repeat::Infinite);
+        for (color, delay) in [(red, 3), (blue, 8)] {
+            let frame = decoded.read_next_frame().unwrap().unwrap();
+            assert_eq!(frame.delay, delay);
+            assert_eq!(&frame.buffer[..3], &color);
+        }
+        assert!(decoded.read_next_frame().unwrap().is_none());
+        drop(decoded);
+
+        std::fs::write(&gif, b"GIF89a").unwrap();
+        assert!(!cached_preview_is_gif(&gif));
     }
 
     #[test]

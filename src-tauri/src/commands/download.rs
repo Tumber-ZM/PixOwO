@@ -195,6 +195,18 @@ pub async fn download_illust(
 /// 动图帧数上限：防止异常文件把内存和 CPU 拖死。
 const MAX_UGOIRA_FRAMES: usize = 500;
 
+pub(super) fn validate_ugoira_frame_count(frame_count: usize) -> AppResult<()> {
+    if frame_count == 0 {
+        return Err(AppError::internal("动图没有帧信息"));
+    }
+    if frame_count > MAX_UGOIRA_FRAMES {
+        return Err(AppError::internal(format!(
+            "动图帧数 {frame_count} 超过上限 {MAX_UGOIRA_FRAMES}"
+        )));
+    }
+    Ok(())
+}
+
 /// 动图：下载 zip → 逐帧合成无限循环 GIF。
 ///
 /// zip 先落到作品目录下的隐藏文件，合成时逐帧解码、逐帧写入，
@@ -223,15 +235,7 @@ async fn download_ugoira(
     }
 
     let meta = client.ugoira_metadata(data.pixiv_id).await?;
-    if meta.frames.is_empty() {
-        return Err(AppError::internal("动图没有帧信息"));
-    }
-    if meta.frames.len() > MAX_UGOIRA_FRAMES {
-        return Err(AppError::internal(format!(
-            "动图帧数 {} 超过上限 {MAX_UGOIRA_FRAMES}",
-            meta.frames.len()
-        )));
-    }
+    validate_ugoira_frame_count(meta.frames.len())?;
 
     std::fs::create_dir_all(&author_root)?;
     let zip_path = author_root.join(format!(".ugoira-{}.zip", data.pixiv_id));
@@ -245,7 +249,7 @@ async fn download_ugoira(
     let gif_path = dest.clone();
     let zip_for_task = zip_path.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        build_gif_from_zip(&zip_for_task, &frames, &gif_path)
+        build_gif_from_zip(&zip_for_task, &frames, &gif_path, |_| {})
     })
     .await
     .map_err(|error| AppError::internal(format!("动图合成任务失败：{error}")))?;
@@ -284,10 +288,11 @@ fn decode_ugoira_frame(
 /// 把 ugoira zip 逐帧写成 GIF（尺寸取第一帧，延时取 frames 元数据）。
 ///
 /// 每帧处理完立刻释放，峰值只有一帧；旧实现会把所有帧 RGBA 都留在内存里。
-fn build_gif_from_zip(
+pub(super) fn build_gif_from_zip(
     zip_path: &Path,
     frames: &[crate::net::pixiv::UgoiraFrame],
     dest: &Path,
+    mut on_frame_processed: impl FnMut(usize),
 ) -> AppResult<()> {
     let file = std::fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)
@@ -311,22 +316,24 @@ fn build_gif_from_zip(
     encoder
         .write_frame(&frame)
         .map_err(|error| AppError::internal(format!("GIF 帧写入失败：{error}")))?;
+    on_frame_processed(1);
 
-    for item in &frames[1..] {
+    for (index, item) in frames.iter().enumerate().skip(1) {
         let (frame_width, frame_height, mut pixels, delay) =
             decode_ugoira_frame(&mut archive, item)?;
-        if frame_width != width || frame_height != height {
+        if frame_width == width && frame_height == height {
+            let mut frame = gif::Frame::from_rgba_speed(width, height, &mut pixels, 10);
+            frame.delay = delay;
+            encoder
+                .write_frame(&frame)
+                .map_err(|error| AppError::internal(format!("GIF 帧写入失败：{error}")))?;
+        } else {
             eprintln!(
                 "动图帧 {} 尺寸 {frame_width}x{frame_height} 与首帧 {width}x{height} 不一致，跳过",
                 item.file
             );
-            continue;
         }
-        let mut frame = gif::Frame::from_rgba_speed(width, height, &mut pixels, 10);
-        frame.delay = delay;
-        encoder
-            .write_frame(&frame)
-            .map_err(|error| AppError::internal(format!("GIF 帧写入失败：{error}")))?;
+        on_frame_processed(index + 1);
     }
 
     drop(encoder);

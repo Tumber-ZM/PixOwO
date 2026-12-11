@@ -131,7 +131,7 @@ fn payloads() -> Value {
 
     let following = parse_following_user(&json!({
         "user": { "id": 42, "name": "artist" },
-        "illusts": [{ "image_urls": { "square_medium": "https://example.test/cover.jpg" }, "x_restrict": 1 }]
+        "illusts": [{ "image_urls": { "square_medium": "https://example.test/cover.jpg" }, "x_restrict": 1, "illust_ai_type": 2 }]
     }))
     .expect("关注预览应包含作者");
     let cover = &following.covers[0];

@@ -5,11 +5,12 @@ import { AuthorCard } from "../../components/common/AuthorCard";
 import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
 import { useScrollToTop } from "../../components/layout/ViewStack";
-import { useOnlineAuth } from "../../components/online/OnlineAuth";
+import { useOnlineAuth, useOnlineContentFilters } from "../../components/online/OnlineAuth";
 import { Button } from "../../components/ui";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
+import { matchesOnlineContentFilters } from "../../lib/onlineFilters";
 import { useUi } from "../../stores/ui";
 import type { OnlineUserBrief, OnlineUserCover, OnlineUserPage } from "../../types/ipc";
 import { OnlineEmpty } from "./OnlineEmpty";
@@ -33,11 +34,13 @@ function FollowingCard({ user, active, onOpen }: { user: OnlineUserBrief; active
     return () => observer.disconnect();
   }, [active, seen]);
   const avatar = useOnlineImage(seen ? user.avatar : null);
+  const { contentFilters } = useOnlineContentFilters();
+  const covers = seen ? user.covers?.filter((cover) => matchesOnlineContentFilters(cover, contentFilters)).slice(0, 3) : undefined;
 
   return (
     <div ref={element}>
       <AuthorCard name={user.name} userId={user.user_id} avatar={avatar.src} avatarError={avatar.handleImageError}
-        covers={seen ? (user.covers ?? []).slice(0, 3).map((cover, index) => <OnlineCover key={index} cover={cover} />) : []}
+        covers={covers?.map((cover, index) => <OnlineCover key={index} cover={cover} />) ?? []}
         onOpen={onOpen} />
     </div>
   );

@@ -78,6 +78,7 @@ export const CMD = {
   // 手动刷新列表前清掉后端短期 API 缓存（TTL 2–5 分钟），确保真的重取
   onlineApiCacheClear: "online_api_cache_clear",
   onlineImage: "online_image",
+  onlineUgoiraPreview: "online_ugoira_preview",
   onlineCacheStats: "online_cache_stats",
   onlineCacheClear: "online_cache_clear",
   onlineIllustComments: "online_illust_comments",

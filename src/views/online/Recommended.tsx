@@ -1,8 +1,10 @@
 import { Sparkles } from "lucide-react";
 
+import { EmptyState } from "../../components/common/EmptyState";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
-import { useOnlineAuth } from "../../components/online/OnlineAuth";
+import { useOnlineAuth, useOnlineContentFilters } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
+import { Button } from "../../components/ui";
 import { CMD, call } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { OnlinePage } from "../../types/ipc";
@@ -16,8 +18,10 @@ import { OnlineEmpty } from "./OnlineEmpty";
  */
 export function Recommended() {
   const { hasToken } = useOnlineAuth();
+  const { contentFilters, savingContentFilters, applyContentFilters } = useOnlineContentFilters();
   const openViewer = useUi((state) => state.openOnlineViewer);
   const mode = useUi((state) => state.onlineRecommendedMode);
+  const setMode = useUi((state) => state.setOnlineRecommendedMode);
   const active = useUi((state) => state.mode === "online" && state.onlineView === "recommended");
   const refreshSignal = useUi((state) => state.onlineViewActivate.recommended);
 
@@ -29,6 +33,15 @@ export function Recommended() {
         feedKey="recommended:r18"
         discovery
         active={active}
+        blockedView={contentFilters.r18 === "hide" && (
+          <EmptyState title="当前筛选排除了 R18 作品" hint="可以返回推荐，或调整 R18 筛选后查看发现页。">
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => setMode("home")}>返回推荐</Button>
+              <Button variant="primary" disabled={savingContentFilters}
+                onClick={() => void applyContentFilters({ ...contentFilters, r18: "all" })}>将 R18 改为全部</Button>
+            </div>
+          </EmptyState>
+        )}
         refreshSignal={refreshSignal}
         load={(cursor) => call<OnlinePage>(CMD.onlineDiscovery, { mode: "r18", cursor })}
         onOpen={openViewer}

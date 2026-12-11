@@ -40,6 +40,7 @@
     "comment": null,
     "covers": [
       {
+        "ai_type": 2,
         "is_r18": true,
         "url": "https://example.test/cover.jpg"
       }
@@ -49,6 +50,7 @@
     "user_id": 42
   },
   "OnlineUserCover": {
+    "ai_type": 2,
     "is_r18": true,
     "url": "https://example.test/cover.jpg"
   },
@@ -59,6 +61,7 @@
         "comment": null,
         "covers": [
           {
+            "ai_type": 2,
             "is_r18": true,
             "url": "https://example.test/cover.jpg"
           }

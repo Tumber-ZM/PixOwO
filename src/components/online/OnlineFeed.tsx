@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import {
   createFeed,
   feedReducer,
+  visibleFeedItems,
   type FeedState,
 } from "../../lib/feedSession";
 import { isOnlineIllustMuted } from "../../lib/mute";
+import { matchesOnlineContentFilters, ONLINE_CONTENT_FILTER_DEFAULTS } from "../../lib/onlineFilters";
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useUi } from "../../stores/ui";
 import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
@@ -15,6 +17,7 @@ import { EmptyState } from "../common/EmptyState";
 import { useScrollToTop } from "../layout/ViewStack";
 import { Button } from "../ui";
 import { SkeletonGrid } from "../wall/SkeletonGrid";
+import { useOnlineContentFilters } from "./OnlineAuth";
 import { OnlineGrid } from "./OnlineGrid";
 
 interface OnlineFeedProps {
@@ -29,6 +32,8 @@ interface OnlineFeedProps {
   showRanks?: boolean;
   /** 所在分区是否在前台（在线模式 + 当前页）：隐藏时不发请求 */
   active?: boolean;
+  /** 筛选与来源冲突时显示提示，保留已加载的列表。 */
+  blockedView?: ReactNode;
   /** 侧栏重复点击当前项的计数：变化时重取首屏（保留筛选/搜索词） */
   refreshSignal?: number;
 }
@@ -56,15 +61,20 @@ export function OnlineFeed({
   onClearSearch,
   discovery = false,
   showRanks = false,
-  active = true,
+  active: viewActive = true,
+  blockedView,
   refreshSignal,
 }: OnlineFeedProps) {
+  const { contentFilters, savingContentFilters, applyContentFilters } = useOnlineContentFilters();
+  const hasContentFilters = contentFilters.r18 !== "all" || contentFilters.ai !== "all";
+  const active = viewActive && !blockedView;
   const session = useUi((state) => state.onlineSession);
   const [feed, dispatch] = useReducer(
     feedReducer,
     undefined,
     (): FeedState => createFeed(feedKey, useUi.getState().onlineSession),
   );
+  const currentFeed = feed.key === feedKey && feed.session === session;
   const [bookmarkError, setBookmarkError] = useState<string | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<number>>(new Set());
 
@@ -116,7 +126,7 @@ export function OnlineFeed({
   const started = useRef(0);
   useEffect(() => {
     const request = feed.pending;
-    if (!request || started.current === request.id) return;
+    if (!active || !currentFeed || !request || started.current === request.id) return;
     started.current = request.id;
     const requestSession = feed.session;
     loadRef.current(request.cursor ?? undefined)
@@ -137,7 +147,7 @@ export function OnlineFeed({
           error: normalizeError(reason),
         }),
       );
-  }, [discovery, feed.pending, feed.session]);
+  }, [active, currentFeed, discovery, feed.pending, feed.session]);
 
   // 显式重试：首屏失败时先重建客户端（启动时网络/代理可能还没就绪），
   // 再按游标重取；不做定时自动重试，避免首屏失败后反复打接口。
@@ -153,23 +163,37 @@ export function OnlineFeed({
     dispatch({ type: "loadMore", active: activeRef.current });
   }, []);
 
+  const muteTags = useUi((state) => state.muteTags);
+  const muteUsers = useUi((state) => state.muteUsers);
+  const onlineBookmarks = useUi((state) => state.onlineBookmarks);
+  const { items, lastBatchStart, hasMore, loaded, repeatedBatch } = feed;
+  const { items: matchingItems, manual } = useMemo(() => visibleFeedItems(
+    { items, lastBatchStart, hasMore, loaded, repeatedBatch },
+    (item) => matchesOnlineContentFilters(item, contentFilters) && !isOnlineIllustMuted(item, muteTags, muteUsers),
+    hasContentFilters,
+  ), [items, lastBatchStart, hasMore, loaded, repeatedBatch, contentFilters, muteTags, muteUsers, hasContentFilters]);
+  const visible = useMemo(() => matchingItems.map((item) => {
+    const bookmarked = onlineBookmarks[item.illust_id];
+    return bookmarked === undefined ? item : { ...item, is_bookmarked: bookmarked };
+  }), [matchingItems, onlineBookmarks]);
+
   const registerPagination = useUi((state) => state.registerOnlineFeedPagination);
   useLayoutEffect(() => {
-    if (!active || feed.key !== feedKey || feed.session !== session || !feed.loaded || !feed.hasMore) return;
+    if (!active || !currentFeed || !feed.loaded || !feed.hasMore) return;
     return registerPagination(feedKey, {
       loading: feed.loadingMore,
       error: feed.error?.message,
-      manual: feed.repeatedBatch,
+      manual,
       loadMore,
       retry: () => void retryPage(),
     });
-  }, [active, feed.error, feed.hasMore, feed.key, feed.loaded, feed.loadingMore,
-    feed.repeatedBatch, feed.session, feedKey, loadMore, registerPagination, retryPage, session]);
+  }, [active, currentFeed, feed.error, feed.hasMore, feed.loaded, feed.loadingMore,
+    feedKey, loadMore, manual, registerPagination, retryPage]);
 
-  // 底部哨兵：进入视口就取下一页（隐藏页面没有交集，不会偷偷发请求）
-  useEffect(() => {
+  // 最新一批没有匹配作品时，下一次加载由用户触发。
+  useLayoutEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || feed.error || feed.repeatedBatch) return undefined;
+    if (!sentinel || !active || !currentFeed || feed.error || feed.pending || !feed.hasMore || !feed.next || manual) return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (!entries[0]?.isIntersecting) return;
@@ -179,10 +203,9 @@ export function OnlineFeed({
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, feed.error, feed.next, feed.pending, feed.repeatedBatch, loadMore]);
+  }, [active, currentFeed, feed.error, feed.hasMore, feed.next, feed.pending, loadMore, manual]);
 
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
-  const onlineBookmarks = useUi((state) => state.onlineBookmarks);
 
   const toggleBookmark = async (item: OnlineIllust) => {
     if (busy.has(item.illust_id) || session !== useUi.getState().onlineSession) return;
@@ -216,30 +239,14 @@ export function OnlineFeed({
     }
   };
 
-  const muteTags = useUi((state) => state.muteTags);
-  const muteUsers = useUi((state) => state.muteUsers);
-
-  // 屏蔽在前端过滤：不改翻页游标，也不影响「还有没有下一页」的判断。
-  // 收藏状态来自 store 覆盖层：在查看器里收藏后，卡片也能立刻跟着变。
-  const visible = useMemo(
-    () =>
-      feed.items
-        .filter((item) => !isOnlineIllustMuted(item, muteTags, muteUsers))
-        .map((item) => {
-          const bookmarked = onlineBookmarks[item.illust_id];
-          return bookmarked === undefined ? item : { ...item, is_bookmarked: bookmarked };
-        }),
-    [feed.items, muteTags, muteUsers, onlineBookmarks],
-  );
-
-  // 把当前列表交给 store：查看器靠它做「上一个 / 下一个作品」。
-  // 存的是过滤后的列表，切作品时不会跳到被 R18 开关挡住的条目。
+  // 查看器使用同一份筛选后的列表切换作品。
+  // 已加载的原始列表继续提供分页游标。
   const setOnlineList = useUi((state) => state.setOnlineList);
-  useEffect(() => {
-    if (feedKey === feed.key && session === feed.session && session === useUi.getState().onlineSession) {
+  useLayoutEffect(() => {
+    if (currentFeed && session === useUi.getState().onlineSession) {
       setOnlineList(feedKey, visible);
     }
-  }, [feed.key, feed.session, feedKey, session, visible, setOnlineList]);
+  }, [currentFeed, feedKey, session, setOnlineList, visible]);
 
   // 打开查看器前记下来源分区，多份列表同时存在时才知道该用哪份
   const setOnlineSourceKey = useUi((state) => state.setOnlineSourceKey);
@@ -258,6 +265,11 @@ export function OnlineFeed({
   // 首屏请求由 effect 发起：在它真正开始前（loaded=false）也按加载中显示，
   // 避免刚切到该分区时闪一下空状态。
   const firstLoading = feed.loadingFirst || (!feed.loaded && !feed.error);
+  const filteredEmpty = hasContentFilters && feed.items.length > 0;
+  const clearContentFilters = () => void applyContentFilters(ONLINE_CONTENT_FILTER_DEFAULTS);
+
+  if (blockedView) return <div className="page-content flex min-h-full flex-col">{blockedView}</div>;
+  if (!currentFeed) return <div className="page-content"><SkeletonGrid count={12} /></div>;
 
   return (
     <div className="page-content flex min-h-full flex-col gap-4">
@@ -272,7 +284,13 @@ export function OnlineFeed({
       )}
 
       {visible.length === 0 && !firstLoading && !feed.error && (
-        <EmptyState title={emptyTitle} hint={emptyHint}>
+        <EmptyState title={filteredEmpty ? "当前没有符合筛选条件的作品" : emptyTitle}
+          hint={filteredEmpty ? undefined : emptyHint}>
+          {hasContentFilters && !manual && (
+            <Button disabled={savingContentFilters} onClick={clearContentFilters}>
+              清除内容筛选
+            </Button>
+          )}
           {onClearSearch && <Button onClick={onClearSearch}>清除搜索</Button>}
         </EmptyState>
       )}
@@ -299,11 +317,18 @@ export function OnlineFeed({
             <Button onClick={() => void retryPage()}>重试</Button>
           </>
         )}
-        {!loading && !feed.error && !feed.repeatedBatch && feed.hasMore && feed.next && (
-          <button type="button" className="quiet-link" onClick={loadMore}>加载更多</button>
-        )}
-        {!loading && !feed.error && feed.repeatedBatch && (
-          <Button onClick={() => void retryPage()}>再加载一批</Button>
+        {!loading && !feed.error && feed.hasMore && feed.next && (
+          manual ? (
+            <>
+              {hasContentFilters && !feed.repeatedBatch && visible.length > 0 && (
+                <span role="status" className="text-micro text-text-2">本批没有新增符合筛选条件的作品</span>
+              )}
+              <Button onClick={loadMore}>{feed.repeatedBatch ? "再加载一批" : "加载更多"}</Button>
+              {hasContentFilters && (
+                <Button disabled={savingContentFilters} onClick={clearContentFilters}>清除内容筛选</Button>
+              )}
+            </>
+          ) : <button type="button" className="quiet-link" onClick={loadMore}>加载更多</button>
         )}
         {!loading && !feed.error && !feed.hasMore && feed.items.length > 0 && (
           <span className="text-micro text-text-3">没有更多了</span>

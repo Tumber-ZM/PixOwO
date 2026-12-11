@@ -241,9 +241,16 @@ export interface SyncReport {
   auth_error: string | null;
 }
 
+export interface OnlineContentFilters {
+  r18: TriState;
+  ai: TriState;
+}
+
 /** 设置面板读回的完整配置。 */
 export interface SettingsView {
   has_token: boolean;
+  active_account_id: string | null;
+  online_content_filters: OnlineContentFilters;
   /** 是否保存了网页会话（PHPSESSID），R18 发现要用 */
   has_web_session: boolean;
   image_source_dir: string | null;
@@ -284,6 +291,7 @@ export interface AccountView {
 
 /** 保存设置时只传改动的字段。 */
 export interface SettingsInput {
+  online_content_filters?: { account_id: string; filters: OnlineContentFilters };
   refresh_token?: string;
   web_session?: string;
   image_source_dir?: string;
@@ -440,6 +448,7 @@ export interface OnlineSelf {
 export interface OnlineUserCover {
   url: string;
   is_r18: boolean;
+  ai_type: number;
 }
 
 /** 关注列表里的一位作者 */

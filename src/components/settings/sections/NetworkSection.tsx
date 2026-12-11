@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { PixivAvatar } from "../../common/PixivAvatar";
 import { Dialog } from "../../dialog/Dialog";
@@ -218,6 +219,14 @@ export function NetworkSection({
           ))}
         </div>
         {accountError && <p className="mt-2 break-all text-micro text-danger">{accountError}</p>}
+
+        <Field label="Pixiv 浏览偏好">
+          <Button onClick={() => {
+            void openUrl("https://www.pixiv.net/settings/viewing").catch((error: unknown) => {
+              pushToast({ title: "打开 Pixiv 设置失败", detail: String(error), tone: "error" });
+            });
+          }}>打开 Pixiv 浏览与显示</Button>
+        </Field>
 
         <Field
           label="添加账号（Refresh Token）"
