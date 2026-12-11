@@ -413,10 +413,6 @@
   background: var(--color-surface);
 }
 
-.settings-panel[data-section="general"] {
-  height: min(690px, 88vh);
-}
-
 .settings-nav {
   width: min(192px, 24%);
   flex: none;
