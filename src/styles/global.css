@@ -515,6 +515,14 @@ a {
   }
 }
 
+/* 网格预留标题和作者两行。卡片由 ArtworkWall 定位，滚动条高度与已挂载数无关。 */
+.virtual-wall {
+  --wall-caption: 44px;
+  position: relative;
+  flex: none;
+  overflow-anchor: none;
+}
+
 /* 卡片 hover 只描边，不位移不缩放 */
 .wall-card {
   position: relative;
@@ -526,10 +534,7 @@ a {
   outline: 1px solid transparent;
   outline-offset: 2px;
   transition: outline-color var(--dur-hover) var(--ease);
-  /* 视口外的卡片跳过布局与绘制，否则一页 60 张滚动时会掉帧、
-     并在快速滚动时出现断层空白 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 268px;
+
 }
 
 .wall-card:hover {
@@ -557,8 +562,7 @@ a {
 }
 
 /* ── 瀑布流布局（延续旧项目 .wall / .tile）─────────────────
-   分列由 JS 完成（WallGrid），这里只负责卡片本身：
-   图片按原始比例铺满，列宽由父容器 flex 平均分配。 */
+   ArtworkWall 按原始比例计算列宽和纵向位置。 */
 .wall-tile {
   position: relative;
   display: block;
@@ -573,10 +577,7 @@ a {
   outline: 1px solid transparent;
   outline-offset: 2px;
   transition: outline-color var(--dur-hover) var(--ease);
-  /* 瀑布流列布局下手写虚拟滚动会错位，用浏览器原生窗口化：
-     auto 记住上次渲染高度，避免滚动条跳动 */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 320px;
+
 }
 
 .wall-tile:hover {

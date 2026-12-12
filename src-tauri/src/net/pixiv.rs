@@ -212,24 +212,41 @@ impl PixivClient {
         let settings = settings::view()?;
         let refresh_token = settings::refresh_token()?.unwrap_or_default();
         let http = build_http(&settings.mode, settings.proxy.as_deref())?;
-        let concurrency = settings.image_concurrency.clamp(1, 8) as usize;
-        Ok(Self {
+        Ok(Self::with_http(
+            http,
+            refresh_token,
+            settings.image_mirror,
+            settings.image_concurrency.clamp(1, 8) as usize,
+            Duration::from_millis(settings.sync_delay_ms as u64),
+            Duration::from_millis(settings.online_api_delay_ms as u64),
+        ))
+    }
+
+    fn with_http(
+        http: reqwest::Client,
+        refresh_token: String,
+        mirror: Option<String>,
+        concurrency: usize,
+        api_interval: Duration,
+        online_interval: Duration,
+    ) -> Self {
+        Self {
             http,
             refresh_token: Mutex::new(refresh_token),
-            mirror: settings.image_mirror.clone(),
+            mirror,
             token: Mutex::new(None),
             token_refresh: tokio::sync::Mutex::new(()),
             auth_shape: Mutex::new(None),
             image_permits: Arc::new(Semaphore::new(concurrency)),
             online_permits: Arc::new(Semaphore::new(ONLINE_IMAGE_CONCURRENCY)),
             api_gate: Mutex::new(Instant::now()),
-            api_interval: Duration::from_millis(settings.sync_delay_ms as u64),
-            online_interval: Duration::from_millis(settings.online_api_delay_ms as u64),
+            api_interval,
+            online_interval,
             cooldown: Mutex::new(None),
             api_cache: Mutex::new(std::collections::HashMap::new()),
             cache_epoch: AtomicU64::new(0),
             rate_penalty: Mutex::new(0),
-        })
+        }
     }
 
     /// 用 PKCE 登录回调里的 `code` 换 refresh token。
@@ -769,7 +786,7 @@ impl PixivClient {
     /// - 先写 `<dest>.part`，成功后才改名，中断不会留下半张图被扫描入库；
     /// - `.part` 已存在时带 `Range` 续传，网络中断不必从头再下；
     /// - 哈希边下边算，入库时直接用，省掉一次整文件重读；
-    /// - `Content-Length` 与实写字节数不符视为失败（防代理返回截断或 HTML 错误页）。
+    /// - 写入前核对响应类型和续传范围，改名前核对实际文件长度。
     pub async fn fetch_image_to(
         &self,
         url: &str,
@@ -811,20 +828,23 @@ impl PixivClient {
         let target = apply_mirror(url, self.mirror.as_deref());
         let part = PathBuf::from(format!("{}.part", dest.display()));
         let mut last_error = String::from("未知错误");
+        let mut restart = false;
 
         for attempt in 0..MAX_IMAGE_ATTEMPTS {
             if cancelled() {
                 return Err(AppError::cancelled());
             }
-            let (have, mut hasher) = match read_part_state(&part).await {
-                Some(state) => state,
-                None => (0u64, Sha256::new()),
+            let (have, mut hasher) = if restart {
+                (0, Sha256::new())
+            } else {
+                read_part_state(&part).await.unwrap_or_default()
             };
 
             let mut request = self
                 .http
                 .get(&target)
                 .header("Referer", "https://app-api.pixiv.net/")
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
                 .timeout(IMAGE_TIMEOUT);
             if have > 0 {
                 request = request.header("Range", format!("bytes={have}-"));
@@ -841,11 +861,6 @@ impl PixivClient {
 
             let status = response.status();
 
-            // 服务端认为 `.part` 已经完整
-            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE && have > 0 {
-                self.note_success();
-                return finish_part(&part, dest, hasher);
-            }
             if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
                 self.note_rate_limited();
                 let wait = retry_after(&response).unwrap_or_else(|| Duration::from_secs(30));
@@ -853,36 +868,45 @@ impl PixivClient {
                 sleep_cancellable(wait, cancel).await?;
                 continue;
             }
-            if !status.is_success() {
-                last_error = format!("HTTP {}", status.as_u16());
-                if status.is_client_error() && status != reqwest::StatusCode::FORBIDDEN {
-                    break;
+            let DownloadPlan { offset, total } = match download_plan(
+                status,
+                response.headers(),
+                response.content_length(),
+                have,
+            ) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    last_error = error;
+                    // 416 即使总长相同，也无法证明本地残片正确。下次请求完整文件。
+                    if have > 0 && matches!(status.as_u16(), 206 | 416) {
+                        restart = true;
+                        continue;
+                    }
+                    if !status.is_server_error() && status != reqwest::StatusCode::FORBIDDEN {
+                        break;
+                    }
+                    sleep_cancellable(backoff_duration(attempt), cancel).await?;
+                    continue;
                 }
-                sleep_cancellable(backoff_duration(attempt), cancel).await?;
-                continue;
-            }
-
-            // 206 才允许追加；200 说明服务端忽略了 Range，必须截断重写
-            let append = status == reqwest::StatusCode::PARTIAL_CONTENT && have > 0;
-            if !append {
+            };
+            restart = false;
+            if offset == 0 {
                 hasher = Sha256::new();
             }
 
-            let mut file = if append {
+            let mut file = if offset > 0 {
                 tokio::fs::OpenOptions::new().append(true).open(&part).await
             } else {
                 tokio::fs::File::create(&part).await
             }
             .map_err(AppError::io)?;
 
-            let offset = if append { have } else { 0 };
-            let total = progress.as_mut().and_then(|report| {
-                let total = archive_total_length(&response);
+            if let Some(report) = progress.as_mut() {
                 report(offset, total);
-                total
-            });
+            }
             let mut failure: Option<String> = None;
-            let mut written = 0u64;
+            let mut written = offset;
+            let mut check_prefix = offset == 0;
             loop {
                 if cancelled() {
                     let _ = file.sync_all().await;
@@ -890,14 +914,23 @@ impl PixivClient {
                 }
                 match response.chunk().await {
                     Ok(Some(chunk)) => {
+                        if check_prefix {
+                            check_prefix = !check_download_prefix(&chunk)?;
+                        }
+                        let next = written.checked_add(chunk.len() as u64);
+                        let Some(next) = next.filter(|n| *n <= total.unwrap_or(u64::MAX)) else {
+                            failure = Some("下载超过声明的文件大小".into());
+                            restart = true;
+                            break;
+                        };
                         hasher.update(&chunk);
                         if let Err(error) = file.write_all(&chunk).await {
                             failure = Some(format!("写入失败：{error}"));
                             break;
                         }
-                        written += chunk.len() as u64;
+                        written = next;
                         if let Some(report) = progress.as_mut() {
-                            report(offset + written, total);
+                            report(written, total);
                         }
                     }
                     Ok(None) => break,
@@ -907,7 +940,9 @@ impl PixivClient {
                     }
                 }
             }
-            let _ = file.sync_all().await;
+            file.flush().await.map_err(AppError::io)?;
+            file.sync_all().await.map_err(AppError::io)?;
+            let actual = file.metadata().await.map_err(AppError::io)?.len();
             drop(file);
 
             if let Some(error) = failure {
@@ -916,16 +951,32 @@ impl PixivClient {
                 continue;
             }
 
-            if let Some(expected) = response.content_length() {
-                if written != expected {
-                    last_error = format!("下载不完整：服务端声明 {expected} 字节，实际 {written}");
-                    sleep_cancellable(backoff_duration(attempt), cancel).await?;
+            if check_prefix || !download_complete(total, written, actual) {
+                let expected = total.map_or_else(|| "未知".to_owned(), |n| n.to_string());
+                last_error = format!("下载不完整：预期 {expected}，累计 {written}，文件 {actual} 字节");
+                restart = check_prefix || actual != written;
+                sleep_cancellable(backoff_duration(attempt), cancel).await?;
+                continue;
+            }
+            let candidate = part.clone();
+            let archive = dest.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
+            let valid = tokio::task::spawn_blocking(move || valid_download(&candidate, archive))
+                .await
+                .map_err(|_| AppError::internal("校验下载文件失败"))??;
+            if !valid {
+                if offset > 0 {
+                    restart = true;
+                    last_error = "续传后的文件格式无效".into();
                     continue;
                 }
+                return Err(AppError::internal("下载内容不是有效的图片或动图压缩包"));
             }
-
+            if cancelled() {
+                return Err(AppError::cancelled());
+            }
+            let hash = finish_part(&part, dest, hasher)?;
             self.note_success();
-            return finish_part(&part, dest, hasher);
+            return Ok(hash);
         }
 
         Err(AppError::internal(format!(
@@ -934,15 +985,98 @@ impl PixivClient {
     }
 }
 
-fn archive_total_length(response: &reqwest::Response) -> Option<u64> {
-    let total = if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
-        // 续传响应的 Content-Length 只表示这一段的大小。
-        let range = response.headers().get(reqwest::header::CONTENT_RANGE)?.to_str().ok()?;
-        range.rsplit_once('/')?.1.parse().ok()
-    } else {
-        response.content_length()
+#[derive(Debug, PartialEq, Eq)]
+struct DownloadPlan {
+    offset: u64,
+    total: Option<u64>,
+}
+
+// 请求的是 bytes=have-，只接受从该位置一直到文件末尾的单段响应。
+fn resume_total(range: &str, have: u64) -> Option<u64> {
+    fn decimal(value: &str) -> Option<u64> {
+        if !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        value.parse().ok()
+    }
+    let (unit, range) = range.trim().split_once(' ')?;
+    let (span, total) = range.split_once('/')?;
+    let (start, end) = span.split_once('-')?;
+    let total = decimal(total)?;
+    (unit.eq_ignore_ascii_case("bytes")
+        && have > 0
+        && decimal(start)? == have
+        && have < total
+        && decimal(end)? == total - 1)
+        .then_some(total)
+}
+
+fn download_plan(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    length: Option<u64>,
+    have: u64,
+) -> Result<DownloadPlan, String> {
+    use reqwest::header::{CONTENT_RANGE, CONTENT_TYPE};
+    use reqwest::StatusCode;
+
+    let plan = match status {
+        StatusCode::OK if !headers.contains_key(CONTENT_RANGE) => DownloadPlan {
+            offset: 0,
+            total: length,
+        },
+        StatusCode::PARTIAL_CONTENT => {
+            let ranges = headers.get_all(CONTENT_RANGE);
+            let mut ranges = ranges.iter();
+            let total = ranges
+                .next()
+                .and_then(|value| value.to_str().ok())
+                .and_then(|range| resume_total(range, have))
+                .ok_or_else(|| format!("无效的续传 Content-Range，期望起点 {have}"))?;
+            if ranges.next().is_some() || length.is_some_and(|len| len != total - have) {
+                return Err("续传范围重复或与响应长度不符".into());
+            }
+            DownloadPlan {
+                offset: have,
+                total: Some(total),
+            }
+        }
+        _ => return Err(format!("HTTP {} 响应无法用于下载", status.as_u16())),
     };
-    total.filter(|size| *size > 0)
+    if length == Some(0) {
+        return Err("下载响应为空".into());
+    }
+    for value in headers.get_all(CONTENT_TYPE).iter() {
+        let mime = value
+            .to_str()
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+        if mime.starts_with("text/")
+            || mime.starts_with("multipart/")
+            || mime.ends_with("json")
+            || mime.ends_with("xml")
+        {
+            return Err(format!("下载响应类型异常：{mime}"));
+        }
+    }
+    Ok(plan)
+}
+
+// 代理可能用 200 和二进制 MIME 返回错误页。只检查文件开头，不检查续传段的首字节。
+fn check_download_prefix(bytes: &[u8]) -> AppResult<bool> {
+    match bytes.iter().copied().find(|b| !b.is_ascii_whitespace()) {
+        Some(b'<' | b'{' | b'[') => Err(AppError::internal("下载响应疑似 HTML/XML 或 JSON 错误页")),
+        Some(_) => Ok(true),
+        None => Ok(false),
+    }
+}
+
+fn download_complete(total: Option<u64>, written: u64, actual: u64) -> bool {
+    written > 0 && actual == written && total.unwrap_or(written) == written
 }
 
 /// 读 `.part` 已有内容的长度与哈希；不存在或为空返回 None。
@@ -958,27 +1092,35 @@ async fn read_part_state(part: &Path) -> Option<(u64, Sha256)> {
         let mut hasher = Sha256::new();
         let mut buffer = [0u8; 64 * 1024];
         let mut total = 0u64;
+        let mut valid_prefix = false;
         loop {
             let read = file.read(&mut buffer).ok()?;
             if read == 0 {
                 break;
             }
+            valid_prefix = valid_prefix || check_download_prefix(&buffer[..read]).ok()?;
             hasher.update(&buffer[..read]);
             total += read as u64;
         }
-        Some((total, hasher))
+        valid_prefix.then_some((total, hasher))
     })
     .await
     .ok()
     .flatten()
 }
 
-/// `.part` 改名成正式文件并返回哈希。
-fn finish_part(part: &Path, dest: &Path, hasher: Sha256) -> AppResult<String> {
-    // Windows 的 rename 不覆盖已存在文件；调用方保证 dest 不存在，这里兜底清掉半成品
-    if dest.exists() {
-        let _ = std::fs::remove_file(dest);
+/// 只解析图片尺寸或 ZIP 中央目录，避免将大图完整解码到内存。
+fn valid_download(path: &Path, archive: bool) -> AppResult<bool> {
+    let file = std::fs::File::open(path)?;
+    if archive {
+        return Ok(zip::ZipArchive::new(file).is_ok_and(|zip| !zip.is_empty()));
     }
+    let reader = image::ImageReader::new(std::io::BufReader::new(file)).with_guessed_format()?;
+    Ok(reader.into_dimensions().is_ok_and(|(w, h)| w > 0 && h > 0))
+}
+
+/// 同目录改名，不提前删除已有成品，避免改名失败时丢失原文件。
+fn finish_part(part: &Path, dest: &Path, hasher: Sha256) -> AppResult<String> {
     std::fs::rename(part, dest).map_err(AppError::io)?;
     Ok(format!("{:x}", hasher.finalize()))
 }
@@ -1499,6 +1641,207 @@ fn parse_illust(illust: &Value) -> IllustData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streams_real_http_ranges_and_restarts_bad_responses() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("cover.png");
+        let part = dest.with_extension("png.part");
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(2, 2)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let bytes = png.into_inner();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let client = PixivClient::with_http(
+            reqwest::Client::builder().no_proxy().build().unwrap(),
+            String::new(),
+            None,
+            1,
+            Duration::ZERO,
+            Duration::ZERO,
+        );
+        // 每组第一条响应对应带 Range 的请求。异常范围和 416 必须再发无 Range 请求。
+        for scenario in [
+            "resume",
+            "wrong-start",
+            "oversized",
+            "ignored",
+            "error-page",
+            "junk",
+        ] {
+            let have = if scenario == "oversized" {
+                bytes.len() + 4
+            } else {
+                12
+            };
+            let mut seed = bytes.clone();
+            seed.resize(have, 1);
+            std::fs::write(&part, seed).unwrap();
+            std::fs::write(&dest, b"previous").unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/cover.png", listener.local_addr().unwrap());
+            let body = bytes.clone();
+            let server = std::thread::spawn(move || {
+                listener.set_nonblocking(true).unwrap();
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let len = body.len();
+                let mut requests = Vec::new();
+                loop {
+                    let Ok((mut stream, _)) = listener.accept() else {
+                        assert!(Instant::now() < deadline, "{scenario}: missing request");
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    };
+                    stream.set_nonblocking(false).unwrap();
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let range = BufReader::new(&stream)
+                        .lines()
+                        .map(Result::unwrap)
+                        .take_while(|line| !line.is_empty())
+                        .filter(|line| line.to_ascii_lowercase().starts_with("range:"))
+                        .last();
+                    requests.push(range.map(|v| v.split_once(':').unwrap().1.trim().to_owned()));
+                    let (status, payload): (String, &[u8]) = match (scenario, requests.len()) {
+                        ("resume", 1) | ("wrong-start", 1) => {
+                            let start = if scenario == "resume" { have } else { have + 1 };
+                            (
+                                format!(
+                                    "206 Partial Content\r\nContent-Range: bytes {start}-{}/{len}",
+                                    len - 1
+                                ),
+                                &body[start..],
+                            )
+                        }
+                        ("oversized", 1) => (
+                            format!("416 Range Not Satisfiable\r\nContent-Range: bytes */{len}"),
+                            b"",
+                        ),
+                        ("error-page", _) => ("200 OK".into(), b"<html>proxy error</html>"),
+                        ("junk", _) => ("200 OK".into(), b"invalid binary reply"),
+                        _ => ("200 OK".into(), &body),
+                    };
+                    write!(
+                        stream,
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    )
+                    .unwrap();
+                    stream.write_all(payload).unwrap();
+                    if requests.len() == 2 || !matches!(scenario, "wrong-start" | "oversized") {
+                        return requests;
+                    }
+                }
+            });
+            let result = runtime.block_on(client.fetch_image_to(&url, &dest, None));
+            let requests = server.join().unwrap();
+            assert_eq!(requests[0], Some(format!("bytes={have}-")));
+            if requests.len() == 2 {
+                assert_eq!(requests[1], None);
+            }
+            if matches!(scenario, "error-page" | "junk") {
+                assert!(result.is_err());
+                assert_eq!(std::fs::read(&dest).unwrap(), b"previous");
+            } else {
+                assert_eq!(result.unwrap(), format!("{:x}", Sha256::digest(&bytes)));
+                assert_eq!(std::fs::read(&dest).unwrap(), bytes);
+                assert!(!part.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn resume_requires_one_matching_range_through_eof() {
+        use reqwest::header::{CONTENT_RANGE, HeaderMap};
+        const PARTIAL_CONTENT: reqwest::StatusCode = reqwest::StatusCode::PARTIAL_CONTENT;
+
+        let mut headers = HeaderMap::new();
+        assert!(download_plan(PARTIAL_CONTENT, &headers, Some(6), 4).is_err());
+        for range in [
+            "bytes 3-9/10",
+            "bytes 5-9/10",
+            "bytes 4-8/10",
+            "bytes 4-10/10",
+            "bytes 4-3/4",
+            "bytes 4-9/*",
+            "bytes 4-9/0",
+            "bytes +4-9/10",
+            "bytes 4-9/18446744073709551616",
+            "bytes 4-9/10, 4-9/10",
+            "items 4-9/10",
+        ] {
+            headers.insert(CONTENT_RANGE, range.parse().unwrap());
+            assert!(
+                download_plan(PARTIAL_CONTENT, &headers, None, 4).is_err(),
+                "{range}"
+            );
+        }
+        headers.insert(CONTENT_RANGE, "bytes 4-9/10".parse().unwrap());
+        for len in [Some(6), None] {
+            let plan = download_plan(PARTIAL_CONTENT, &headers, len, 4).unwrap();
+            assert_eq!((plan.offset, plan.total), (4, Some(10)));
+            assert!(download_complete(plan.total, 10, 10));
+            assert!(!download_complete(plan.total, 9, 9));
+            assert!(!download_complete(plan.total, 11, 11));
+            assert!(!download_complete(plan.total, 10, 9));
+        }
+        assert!(download_plan(PARTIAL_CONTENT, &headers, Some(10), 4).is_err());
+        headers.append(CONTENT_RANGE, "bytes 4-9/10".parse().unwrap());
+        assert!(download_plan(PARTIAL_CONTENT, &headers, Some(6), 4).is_err());
+    }
+
+    #[test]
+    fn unsatisfied_range_never_finalizes_a_part_even_at_equal_length() {
+        use reqwest::header::{CONTENT_RANGE, HeaderMap};
+        let status = reqwest::StatusCode::RANGE_NOT_SATISFIABLE;
+
+        let mut headers = HeaderMap::new();
+        assert!(download_plan(status, &headers, None, 4).is_err());
+        for range in ["bytes */4", "bytes */3", "bytes */5", "invalid"] {
+            headers.insert(CONTENT_RANGE, range.parse().unwrap());
+            assert!(download_plan(status, &headers, Some(1), 4).is_err());
+        }
+    }
+
+    #[test]
+    fn full_download_restarts_images_and_archives_but_rejects_error_bodies() {
+        use reqwest::StatusCode;
+        use reqwest::header::{CONTENT_TYPE, HeaderMap};
+
+        let mut headers = HeaderMap::new();
+        for mime in ["image/jpeg", "application/zip", "application/octet-stream"] {
+            headers.insert(CONTENT_TYPE, mime.parse().unwrap());
+            let plan = download_plan(StatusCode::OK, &headers, Some(10), 4).unwrap();
+            assert_eq!((plan.offset, plan.total), (0, Some(10)));
+            assert!(download_plan(StatusCode::OK, &headers, None, 0).is_ok());
+        }
+        assert!(download_complete(None, 7, 7));
+        assert!(!download_complete(None, 0, 0));
+        assert!(download_plan(StatusCode::OK, &headers, Some(0), 4).is_err());
+        assert!(download_plan(StatusCode::NO_CONTENT, &headers, None, 4).is_err());
+        assert!(download_plan(StatusCode::BAD_GATEWAY, &headers, Some(5), 4).is_err());
+        for mime in [
+            "Text/HTML; charset=utf-8",
+            "application/problem+json",
+            "application/xml",
+        ] {
+            headers.insert(CONTENT_TYPE, mime.parse().unwrap());
+            assert!(download_plan(StatusCode::OK, &headers, Some(10), 4).is_err());
+        }
+        assert!(check_download_prefix(b"PK\x03\x04").unwrap());
+        assert!(check_download_prefix(b"\xff\xd8\xff").unwrap());
+        assert!(!check_download_prefix(b" \n").unwrap());
+        assert!(check_download_prefix(b"  <html>").is_err());
+        assert!(check_download_prefix(b"{\"error\":true}").is_err());
+    }
 
     #[test]
     fn formats_utc_timestamp_like_pixivpy() {

@@ -1,70 +1,99 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
+import { layoutWall, visibleCards, type WallSize } from "../../lib/wallLayout";
 import type { Layout } from "../../stores/ui";
 
-const MIN_COLUMN_WIDTH = 210;
-const GAP = 16;
-const FALLBACK_RATIO = 3 / 4;
-
-function columnsOf(width: number) {
-  return width > 0 ? Math.max(1, Math.floor((width + GAP) / (MIN_COLUMN_WIDTH + GAP))) : 0;
-}
+const SCROLL_STEP = 240;
+const OVERSCAN = 480;
 
 interface ArtworkWallProps<T> {
   items: T[];
   layout: Layout;
   aspectRatio: (item: T) => number | undefined;
-  renderCard: (item: T) => ReactNode;
+  renderCard: (item: T) => ReactElement;
 }
 
-export function ArtworkWall<T>({
-  items, layout, aspectRatio, renderCard,
-}: ArtworkWallProps<T>) {
+export function ArtworkWall<T>({ items, layout, aspectRatio, renderCard }: ArtworkWallProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const [size, setSize] = useState<WallSize | null>(null);
+  const [range, setRange] = useState({ start: 0, end: 0 });
+  const [focused, setFocused] = useState(-1);
+  const previous = useRef<{ items: T[]; wall: ReturnType<typeof layoutWall> } | null>(null);
+  const scrollOffset = useRef(0);
 
   useLayoutEffect(() => {
-    if (layout !== "masonry") return;
     const element = containerRef.current;
-    if (!element) return;
+    const root = element?.closest<HTMLElement>(".view-scroll");
+    if (!element || !root) return;
 
+    const updateRange = (event?: Event) => {
+      // 多个分页共享滚动容器，隐藏期间保留上一次测量，供切回时恢复滚动位置。
+      if (!element.clientWidth) return;
+      const offset = root.getBoundingClientRect().top - element.getBoundingClientRect().top;
+      if (event) scrollOffset.current = offset;
+      const start = Math.floor(offset / SCROLL_STEP) * SCROLL_STEP - OVERSCAN;
+      const end = Math.ceil((offset + root.clientHeight) / SCROLL_STEP) * SCROLL_STEP + OVERSCAN;
+      setRange((old) => old.start === start && old.end === end ? old : { start, end });
+    };
     const measure = () => {
-      const next = element.clientWidth;
-      // 列宽由 flex 均分，只在列数变化时重新分列。
-      if (next > 0) setWidth((current) => columnsOf(current) === columnsOf(next) ? current : next);
+      const width = element.getBoundingClientRect().width;
+      if (!width) return;
+      const style = getComputedStyle(element);
+      const gap = parseFloat(style.columnGap);
+      // 网格和骨架屏共用 CSS 断点。瀑布流沿用最小列宽 210px。
+      const columns = layout === "grid" ? style.gridTemplateColumns.split(" ").length
+        : Math.max(1, Math.floor((width + gap) / (210 + gap)));
+      const caption = parseFloat(style.getPropertyValue("--wall-caption"));
+      setSize((old) => old && old.width === width && old.columns === columns && old.gap === gap && old.caption === caption
+        ? old : { width, columns, gap, caption });
+      updateRange();
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
-    return () => observer.disconnect();
+    observer.observe(root);
+    root.addEventListener("scroll", updateRange, { passive: true });
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("scroll", updateRange);
+      window.removeEventListener("resize", measure);
+    };
   }, [layout]);
 
-  if (layout === "grid") return <div className="grid-wall">{items.map(renderCard)}</div>;
-
-  const columns = columnsOf(width);
-  const columnWidth = columns > 0 ? (width - GAP * (columns - 1)) / columns : 0;
-  const buckets: T[][] = Array.from({ length: columns }, () => []);
-  const heights = Array.from({ length: columns }, () => 0);
-
-  // 按列表顺序，将下一张卡片放进当前最矮的一列。
-  if (columns > 0) {
-    for (const item of items) {
-      let target = 0;
-      for (let column = 1; column < columns; column += 1) {
-        if (heights[column] < heights[target]) target = column;
-      }
-      buckets[target].push(item);
-      heights[target] += columnWidth / (aspectRatio(item) ?? FALLBACK_RATIO) + GAP;
-    }
-  }
+  const wall = useMemo(() => size && layoutWall(items, layout, size, aspectRatio), [items, layout, size, aspectRatio]);
+  useLayoutEffect(() => {
+    const prior = previous.current;
+    previous.current = wall && { items, wall };
+    const element = containerRef.current;
+    const root = element?.closest<HTMLElement>(".view-scroll");
+    if (!element?.clientWidth || !root || !wall) return;
+    // 列表缩短时浏览器会先限制 scrollTop，定位必须使用上次滚动的偏移量。
+    const offset = scrollOffset.current;
+    const current = root.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    scrollOffset.current = current;
+    if (prior?.items !== items || prior.wall === wall || offset <= 0) return;
+    const anchor = visibleCards(prior.wall, offset, offset + root.clientHeight)
+      .find((card) => card.top >= offset);
+    if (!anchor) return;
+    const delta = wall.positions[anchor.index].top - anchor.top;
+    root.scrollTop += offset + delta - current;
+    const next = root.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    scrollOffset.current = next;
+    setRange({ start: next - OVERSCAN, end: next + root.clientHeight + OVERSCAN });
+  }, [wall, items]);
 
   return (
-    <div ref={containerRef} className="flex items-start" style={{ gap: GAP }}>
-      {buckets.map((bucket, column) => (
-        <div key={column} className="flex min-w-0 flex-1 flex-col" style={{ gap: GAP }}>
-          {bucket.map(renderCard)}
-        </div>
-      ))}
+    <div ref={containerRef} className="grid-wall virtual-wall" style={{ height: wall?.height }}>
+      {wall && visibleCards(wall, range.start, range.end, focused).map(({ index, top, left }) => {
+        const card = renderCard(items[index]);
+        return (
+          <div key={card.key ?? index} className="absolute" style={{ top, left, width: wall.cardWidth }}
+            onFocusCapture={() => setFocused(index)} onBlurCapture={() => setFocused(-1)}>
+            {card}
+          </div>
+        );
+      })}
     </div>
   );
 }

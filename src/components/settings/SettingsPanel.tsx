@@ -830,7 +830,7 @@ export function SettingsPanel() {
           {legacySource}
         </p>
         <p className="mt-2 text-micro text-text-2">
-          导入前会自动备份现有库；旧项目目录只读，不会被修改。
+          请先关闭旧版应用，避免复制时数据变化。程序会校验旧库副本，备份当前库后再替换。旧项目文件保持不变。
         </p>
         {migrationError && (
           <p className="mt-2 break-all text-micro text-danger">{migrationError}</p>

@@ -833,6 +833,9 @@ mod tests {
 
         std::fs::write(dir.join("thumbnails").join("500.jpg"), b"thumb").unwrap();
         std::fs::write(dir.join("metadata").join("500.json"), b"{}").unwrap();
+        std::fs::create_dir_all(dir.join("raw")).unwrap();
+        std::fs::write(dir.join("raw/500.json"), b"{}").unwrap();
+        std::fs::write(dir.join("raw/501.json"), b"{}").unwrap();
 
         (conn, dir, artwork_id)
     }
@@ -869,6 +872,8 @@ mod tests {
         // 派生物永远清：作品记录没了，它们不再被引用
         assert!(!dir.join("thumbnails").join("500.jpg").exists());
         assert!(!dir.join("metadata").join("500.json").exists());
+        assert!(!dir.join("raw/500.json").exists());
+        assert!(dir.join("raw/501.json").exists());
     }
 
     #[test]

@@ -102,13 +102,13 @@ pub fn has_legacy_db(dir: &Path) -> bool {
 
 /// 删除某作品的派生物：缩略图与元数据 JSON。
 ///
-/// 作品记录移除后这两个文件即失去引用，必须一并清理，否则会残留孤儿文件。
-/// 与旧项目 `paths.remove_side_files` 一致。
+/// 作品记录移除后，旧版元数据和同步时保存的原始详情都不再参与备份。
 pub fn remove_side_files(data_dir: &Path, pixiv_id: i64) -> Vec<PathBuf> {
     let mut removed = Vec::new();
     for path in [
         data_dir.join("thumbnails").join(format!("{pixiv_id}.jpg")),
         data_dir.join("metadata").join(format!("{pixiv_id}.json")),
+        data_dir.join("raw").join(format!("{pixiv_id}.json")),
     ] {
         if path.is_file() && std::fs::remove_file(&path).is_ok() {
             removed.push(path);

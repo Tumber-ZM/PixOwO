@@ -47,6 +47,7 @@ jobs:
         run: |
           pnpm run test:refresh
           pnpm run test:preview
+          pnpm run test:wall
 
       # tsc + vite build；dist 也是 tauri::generate_context! 编译期需要的产物。
       - name: Frontend build
