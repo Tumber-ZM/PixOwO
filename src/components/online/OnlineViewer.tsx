@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { downloadOnlineIllust } from "../../lib/onlineDownload";
+import { downloadOnlineIllust, isOnlineIllustDownloaded } from "../../lib/onlineDownload";
 import { matchesOnlineContentFilters } from "../../lib/onlineFilters";
 import { resolveOnlineImage, useOnlineImage, useOnlineUgoira } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
@@ -314,6 +314,24 @@ export function OnlineViewer() {
   const downloadTask = useUi((state) =>
     state.onlineDownloads.find((task) => task.illust_id === illustId),
   );
+  const downloadLibraryKey = useUi((state) => `${state.libraryEpoch}:${state.artworkImportEpoch}:${state.statsEpoch}`);
+  const downloadStatusKey = `${illustId}:${downloadLibraryKey}`;
+  const [localDownload, setLocalDownload] = useState<{ key: string; downloaded: boolean }>();
+  useEffect(() => {
+    if (illustId === null) return;
+    let disposed = false;
+    void isOnlineIllustDownloaded(illustId).then(
+      (downloaded) => {
+        if (!disposed) setLocalDownload({ key: downloadStatusKey, downloaded });
+      },
+      () => {
+        if (!disposed) setLocalDownload({ key: downloadStatusKey, downloaded: false });
+      },
+    );
+    return () => { disposed = true; };
+  }, [illustId, downloadStatusKey]);
+  const checkingDownload = localDownload?.key !== downloadStatusKey;
+  const downloaded = !checkingDownload && localDownload.downloaded;
 
   if (!item) return null;
 
@@ -480,9 +498,9 @@ export function OnlineViewer() {
         />
 
         <div className="viewer-inspector-footer">
-          <Button variant="primary" icon={<Download size={16} />} disabled={downloadTask?.status === "running" || downloadTask?.status === "done"}
+          <Button variant="primary" icon={<Download size={16} />} disabled={checkingDownload || downloaded || downloadTask?.status === "running"}
             onClick={() => downloadOnlineIllust(item)}>
-            {downloadTask?.status === "done" ? "已入库" : downloadTask?.status === "running" ? "下载中…" : "下载"}
+            {downloadTask?.status === "running" ? "下载中…" : checkingDownload ? "检查中…" : downloaded ? "已下载" : "下载"}
           </Button>
           <IconButton label={isBookmarked ? "取消收藏（F）" : "收藏（F）"} active={isBookmarked} disabled={busy}
             onClick={() => void toggleBookmark()}>
@@ -491,7 +509,7 @@ export function OnlineViewer() {
           <IconButton label="在浏览器打开" onClick={() => openIllustPage(item.illust_id)}>
             <ExternalLink size={16} />
           </IconButton>
-          {downloadTask?.status === "failed" && (
+          {!downloaded && downloadTask?.status === "failed" && (
             <span role="status" className="min-w-0 truncate-1 text-label text-danger-text" title={downloadTask.message}>下载失败</span>
           )}
         </div>

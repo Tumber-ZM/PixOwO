@@ -303,14 +303,18 @@ pub fn delete_artwork_with(
     artwork_id: i64,
     delete_files: bool,
 ) -> AppResult<DeletedResult> {
-    let images: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT path FROM images WHERE artwork_id = ?1")?;
-        let rows = stmt.query_map([artwork_id], |row| row.get::<_, String>(0))?;
-        let mut collected = Vec::new();
-        for row in rows {
-            collected.push(row?);
-        }
-        collected
+    let tx = conn.unchecked_transaction()?;
+    // 旧库可能让多件作品共用同一路径。仅最后一个引用移除时才允许删除原图。
+    let images = if delete_files {
+        let mut stmt = tx.prepare(
+            "SELECT DISTINCT i.path FROM images i WHERE i.artwork_id = ?1
+             AND NOT EXISTS (SELECT 1 FROM images other
+                             WHERE other.path = i.path AND other.artwork_id <> ?1)",
+        )?;
+        stmt.query_map([artwork_id], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
     };
 
     let pixiv_id: Option<i64> = conn
@@ -325,7 +329,6 @@ pub fn delete_artwork_with(
         return Err(AppError::not_found(format!("作品 {artwork_id} 不存在")));
     };
 
-    let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM artwork_tags WHERE artwork_id = ?1", [artwork_id])?;
     tx.execute("DELETE FROM images WHERE artwork_id = ?1", [artwork_id])?;
     tx.execute("DELETE FROM artworks WHERE id = ?1", [artwork_id])?;
@@ -411,8 +414,7 @@ fn apply_thumbnail_paths(page: &mut Page<ArtworkCard>) {
         return;
     };
     for card in &mut page.items {
-        let candidate = dir.join(format!("{}.jpg", card.pixiv_id));
-        if candidate.is_file() {
+        if let Some(candidate) = super::thumbnails::existing_cover(&dir, card.pixiv_id) {
             card.cover_path = Some(candidate.to_string_lossy().to_string());
         }
     }
@@ -860,6 +862,22 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM images", [], |r| r.get(0))
             .unwrap();
         assert_eq!(images, 0);
+    }
+
+    #[test]
+    fn deleting_shared_source_waits_for_last_reference() {
+        let (conn, dir, first) = delete_fixture("del-shared");
+        conn.execute("INSERT INTO artworks (pixiv_id) VALUES (501)", []).unwrap();
+        let second = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO images (artwork_id, page, path)
+             SELECT ?1, page, path FROM images WHERE artwork_id = ?2",
+            [second, first],
+        ).unwrap();
+        delete_artwork_with(&conn, &dir, first, true).unwrap();
+        assert_eq!(std::fs::read(dir.join("500_p0.jpg")).unwrap(), b"image-bytes");
+        delete_artwork_with(&conn, &dir, second, true).unwrap();
+        assert!(!dir.join("500_p0.jpg").exists());
     }
 
     #[test]

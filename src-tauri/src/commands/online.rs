@@ -453,6 +453,23 @@ pub struct OnlineDownloadReport {
     pub directory: String,
 }
 
+/// 本地作品的全部已知页都入库后，在线查看器才显示已下载。
+#[tauri::command]
+pub fn online_is_downloaded(illust_id: i64) -> AppResult<bool> {
+    let conn = open_library()?;
+    let complete = conn.query_row(
+        "SELECT EXISTS (
+            SELECT 1 FROM artworks a WHERE a.pixiv_id = ?1
+            AND (SELECT COUNT(DISTINCT i.page) FROM images i
+                WHERE i.artwork_id = a.id AND i.page >= 0
+                AND i.page < MAX(1, COALESCE(a.page_count, 1))) >= MAX(1, COALESCE(a.page_count, 1))
+        )",
+        [illust_id],
+        |row| row.get(0),
+    )?;
+    Ok(complete)
+}
+
 /// 把在线作品存进本地库：下载原图 → 入库 → 缩略图 → 元数据。
 ///
 /// 复用「收藏订阅」同一条链路，所以下载目录、命名规则、去重、

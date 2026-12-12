@@ -6,6 +6,7 @@ import { planSnapshotReconcile } from "../../lib/taskTimeline";
 import { isTaskTerminal, useUi } from "../../stores/ui";
 import type { TaskKind, TaskProgress } from "../../types/ipc";
 import { IconButton } from "../ui";
+import { NotificationCard } from "../ui/NotificationStack";
 
 const TITLES: Record<TaskKind, string> = {
   scan: "扫描",
@@ -126,7 +127,7 @@ export function TaskProgress() {
   };
 
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex w-[320px] flex-col gap-2">
+    <>
       {list.map((task) => {
         const terminal = isTaskTerminal(task);
         const percent = task.total > 0 ? Math.round((task.current / task.total) * 100) : 0;
@@ -138,10 +139,8 @@ export function TaskProgress() {
         const countText = task.total > 0 ? `${task.current} / ${task.total}` : "处理中";
 
         return (
-          <div
-            key={task.id}
-            className="rounded-card border border-line bg-surface p-4"
-          >
+          <NotificationCard key={task.id}>
+          <div className="rounded-card border border-line bg-surface p-4">
             <div className="flex items-center gap-2">
               <span className="text-body text-text">{title}</span>
               {!terminal && (
@@ -174,8 +173,9 @@ export function TaskProgress() {
               </p>
             ) : null}
           </div>
+          </NotificationCard>
         );
       })}
-    </div>
+    </>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, Plus, Search } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 
 import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
@@ -53,6 +54,18 @@ export function BookmarkSubs() {
   const [checkError, setCheckError] = useState<string | null>(null);
   /** 右键「检查」时的目标：用户确认后才走全量检查 */
   const [fullTarget, setFullTarget] = useState<BookmarkSub | null>(null);
+
+  useEffect(() => {
+    let disposed = false;
+    const listener = listen("bookmark-subs-changed", () => {
+      if (!disposed) setRefreshKey((key) => key + 1);
+    });
+    void listener.catch(() => undefined);
+    return () => {
+      disposed = true;
+      void listener.then((stop) => stop(), () => undefined);
+    };
+  }, []);
 
   // 重复点击当前侧栏项：刷新订阅列表（筛选/搜索词不动）
   useEffect(() => {
@@ -321,20 +334,29 @@ export function BookmarkSubs() {
 
       <Dialog
         open={checkResult !== null}
-        title={checkResult?.cancelled ? "检查已取消" : "检查完成"}
+        title={checkResult?.cancelled ? "检查已取消" : checkResult?.error ? "检查未完整" : "检查完成"}
         confirmLabel="知道了"
         onCancel={() => setCheckResult(null)}
         onConfirm={() => setCheckResult(null)}
       >
         <p className="text-body text-text">
-          {displayName(checkResult?.name, checkResult?.pixiv_user_id ?? 0)}
+          {checkResult && `${displayName(checkResult.name, checkResult.pixiv_user_id)} · UID ${checkResult.pixiv_user_id}`}
         </p>
+        {checkResult && (
+          <p className="mt-2 text-micro text-text-2">
+            {checkResult.scope.length > 0 && `${checkResult.scope.join("、")}收藏 · `}
+            读到 {checkResult.works_read} 件 · 本地已齐全 {checkResult.already_complete} 件
+          </p>
+        )}
         <p className="mt-2 text-micro text-text-2">
-          新增 {checkResult?.new_found ?? 0} · 下载 {checkResult?.downloaded ?? 0} · 失败{" "}
+          新增 {checkResult?.new_found ?? 0} · 下载 {checkResult?.downloaded ?? 0} · 下载失败{" "}
           {checkResult?.failed ?? 0} · 翻页 {checkResult?.pages_scanned ?? 0}
           {checkResult?.caught_up ? " · 已追平" : ""}
           {checkResult?.cancelled ? " · 已取消（剩余作品未处理）" : ""}
         </p>
+        {checkResult?.stop_reasons.map((reason) => (
+          <p key={reason} className="mt-1 text-micro text-text-2">{reason}</p>
+        ))}
         {checkResult?.error && (
           <p className="mt-2 text-micro text-danger">{checkResult.error}</p>
         )}

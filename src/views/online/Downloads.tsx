@@ -12,6 +12,7 @@ const STATUS = {
   running: { label: "下载中", Icon: Loader2, color: "text-text-2 animate-spin" },
   done: { label: "已入库", Icon: Check, color: "text-accent-text" },
   failed: { label: "失败", Icon: CircleAlert, color: "text-danger-text" },
+  interrupted: { label: "已中断", Icon: CircleAlert, color: "text-text-2" },
 };
 
 function DownloadRow({ task }: { task: OnlineDownloadTask }) {
@@ -45,7 +46,9 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
         {task.status === "failed" && task.message && <p className="break-words text-label text-text-2">{task.message}</p>}
       </td>
       <td className="text-right">
-        {task.status === "failed" && <Button onClick={() => downloadOnlineIllust(task)}>重试</Button>}
+        {(task.status === "failed" || task.status === "interrupted") && (
+          <Button onClick={() => downloadOnlineIllust(task)}>重试</Button>
+        )}
         {task.status === "done" && task.directory && (
           <Button icon={<FolderOpen size={16} />} onClick={() => task.directory && openFolder(task.directory)}>打开文件夹</Button>
         )}
@@ -56,6 +59,7 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
 
 export function Downloads() {
   const tasks = useUi((state) => state.onlineDownloads);
+  const clearHistory = useUi((state) => state.clearOnlineDownloadHistory);
 
   if (tasks.length === 0) {
     return <EmptyState title="还没有下载任务" hint="从作品卡片或查看器下载作品，成功后可在本地画廊查看。" icon={Download} />;
@@ -63,6 +67,11 @@ export function Downloads() {
 
   return (
     <div className="page-content">
+      <div className="mb-3 flex justify-end">
+        <Button onClick={clearHistory} disabled={tasks.every((task) => task.status === "running")}>
+          清空记录
+        </Button>
+      </div>
       <table className="library-table download-table">
         <thead><tr><th scope="col">作品</th><th scope="col">状态</th><th scope="col" className="sr-only">操作</th></tr></thead>
         <tbody>{tasks.map((task) => <DownloadRow key={task.illust_id} task={task} />)}</tbody>

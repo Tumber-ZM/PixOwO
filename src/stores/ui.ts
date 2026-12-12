@@ -48,13 +48,13 @@ export interface ListPagination {
   retry: () => void;
 }
 
-/** 在线下载任务：只保留本次运行内的进度。 */
+/** 在线下载记录，重启后未完成的任务显示为已中断。 */
 export interface OnlineDownloadTask {
   illust_id: number;
   title: string;
   url_square: string;
   is_r18: boolean;
-  status: "running" | "done" | "failed";
+  status: "running" | "done" | "failed" | "interrupted";
   message?: string;
   directory?: string;
 }
@@ -200,6 +200,7 @@ interface UiState {
   resetOnlineSession: () => void;
   setOnlineSessionChanging: (changing: boolean) => void;
   addOnlineDownload: (task: OnlineDownloadTask) => void;
+  clearOnlineDownloadHistory: () => void;
   patchOnlineDownload: (
     illustId: number,
     patch: Partial<Omit<OnlineDownloadTask, "illust_id">>,
@@ -415,7 +416,6 @@ export const useUi = create<UiState>()(
           onlineViewer: null,
           onlineAuthor: null,
           onlineBookmarks: {},
-          onlineDownloads: [],
         })),
       setOnlineSessionChanging: (onlineSessionChanging) => set({ onlineSessionChanging }),
       registerOnlineFeedPagination: (key, pagination) => {
@@ -478,6 +478,9 @@ export const useUi = create<UiState>()(
             task,
           ],
         })),
+      clearOnlineDownloadHistory: () => set((state) => ({
+        onlineDownloads: state.onlineDownloads.filter((task) => task.status === "running"),
+      })),
       patchOnlineDownload: (illustId, patch) =>
         set((state) => ({
           onlineDownloads: state.onlineDownloads.map((row) =>
@@ -601,6 +604,9 @@ export const useUi = create<UiState>()(
         onlineView: state.onlineView,
         onlineRankMode: state.onlineRankMode,
         onlineRankModes: state.onlineRankModes,
+        onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => task.status === "running"
+          ? { ...task, status: "interrupted" }
+          : task),
       }),
     },
   ),

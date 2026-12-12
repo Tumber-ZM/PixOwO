@@ -219,6 +219,11 @@ export interface SubResult {
   downloaded: number;
   failed: number;
   pages_scanned: number;
+  works_read: number;
+  already_complete: number;
+  scope: string[];
+  stop_reasons: string[];
+  unchecked_subscriptions: number;
   caught_up: boolean;
   /** 用户点了取消，检查提前结束 */
   cancelled: boolean;

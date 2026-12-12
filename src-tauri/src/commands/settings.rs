@@ -675,7 +675,7 @@ pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppRe
     if token_saved {
         let _ = tokio::time::timeout(
             std::time::Duration::from_secs(8),
-            browse::ensure_self_subscription(),
+            browse::ensure_self_subscription(&app, None),
         )
         .await;
     }

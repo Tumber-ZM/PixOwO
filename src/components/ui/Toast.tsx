@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { IconButton } from "./IconButton";
+import { NotificationCard } from "./NotificationStack";
 
 /** 右下角通知堆叠：挂在应用根节点内，数据来自 ui store。 */
 export function ToastHost() {
@@ -11,11 +12,12 @@ export function ToastHost() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[70] flex flex-col gap-2" role="status">
+    <>
       {toasts.map((toast) => (
+        <NotificationCard key={toast.id}>
         <div
-          key={toast.id}
-          className="pop-shadow relative w-[320px] max-w-[80vw] rounded-card border border-line bg-surface p-4 pr-10"
+          role="status"
+          className="pop-shadow relative rounded-card border border-line bg-surface p-4 pr-10"
         >
           <p
             className="text-body text-text"
@@ -34,7 +36,8 @@ export function ToastHost() {
             <X size={14} />
           </IconButton>
         </div>
+        </NotificationCard>
       ))}
-    </div>
+    </>
   );
 }

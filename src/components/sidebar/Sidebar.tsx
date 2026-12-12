@@ -115,12 +115,18 @@ export function Sidebar() {
       const results = await taskIpc.checkAllSubs(false);
       const newFound = results.reduce((sum, row) => sum + row.new_found, 0);
       const downloaded = results.reduce((sum, row) => sum + row.downloaded, 0);
-      // 逐订阅明细只留在控制台，不再弹模态
-      console.info("[订阅更新] 明细", results);
+      const failed = results.filter((row) => row.error);
+      const checked = results.filter((row) => !row.error && !row.cancelled).length;
+      const unchecked = results[results.length - 1]?.unchecked_subscriptions ?? 0;
+      const cancelled = results.some((row) => row.cancelled);
       pushToast({
-        tone: "info",
-        title: "订阅更新完成",
-        detail: `新增 ${newFound} 件 · 下载 ${downloaded} 件`,
+        tone: failed.length > 0 ? "error" : "info",
+        title: cancelled ? "订阅更新已取消" : failed.length > 0 ? "订阅更新未完整" : "订阅更新完成",
+        detail: [
+          `检查成功 ${checked} 条 · 异常 ${failed.length} 条 · 未检查 ${unchecked} 条`,
+          `新增 ${newFound} 件 · 下载 ${downloaded} 件`,
+          failed[0]?.error,
+        ].filter(Boolean).join("\n"),
       });
       bumpData();
     } catch (reason: unknown) {

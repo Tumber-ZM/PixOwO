@@ -9,6 +9,26 @@ use rusqlite::{params, Connection};
 /// 缩略图长边像素（T07 验收项）
 pub const THUMBNAIL_LONG_EDGE: u32 = 400;
 
+pub(super) fn thumbnail_name(pixiv_id: i64) -> String {
+    if pixiv_id < 0 {
+        format!("local-{}.jpg", pixiv_id.unsigned_abs())
+    } else {
+        format!("{pixiv_id}.jpg")
+    }
+}
+
+pub(super) fn existing_cover(dir: &Path, pixiv_id: i64) -> Option<PathBuf> {
+    let path = dir.join(thumbnail_name(pixiv_id));
+    if path.is_file() {
+        return Some(path);
+    }
+    if pixiv_id < 0 {
+        let legacy = dir.join(format!("{pixiv_id}.jpg"));
+        return legacy.is_file().then_some(legacy);
+    }
+    None
+}
+
 /// 读取图片尺寸，不解码整幅像素。
 pub fn probe_size(path: &Path) -> Option<(u32, u32)> {
     ImageReader::open(path)
@@ -215,6 +235,20 @@ pub fn queue(source: PathBuf, thumb_target: Option<PathBuf>, image_id: i64) {
 mod tests {
     use super::*;
     use crate::db::schema;
+
+    #[test]
+    fn local_cover_prefers_scanner_name_and_accepts_legacy_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert_eq!(existing_cover(dir, -42), None);
+        for name in ["-42.jpg", "local-42.jpg"] {
+            let path = dir.join(name);
+            std::fs::write(&path, []).unwrap();
+            assert_eq!(existing_cover(dir, -42), Some(path));
+            assert_eq!(existing_cover(dir, 42), None);
+        }
+        assert_eq!(thumbnail_name(42), "42.jpg");
+    }
 
     fn fixture_dir(name: &str) -> PathBuf {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

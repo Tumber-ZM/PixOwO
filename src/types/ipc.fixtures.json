@@ -93,6 +93,7 @@
     "unsupported": 1
   },
   "SubResult": {
+    "already_complete": 12,
     "cancelled": false,
     "caught_up": true,
     "downloaded": 2,
@@ -102,7 +103,15 @@
     "new_found": 2,
     "pages_scanned": 3,
     "pixiv_user_id": 42,
-    "repaired": 1
+    "repaired": 1,
+    "scope": [
+      "公开"
+    ],
+    "stop_reasons": [
+      "公开收藏已到最后一页"
+    ],
+    "unchecked_subscriptions": 0,
+    "works_read": 16
   },
   "SyncReport": {
     "auth_error": null,

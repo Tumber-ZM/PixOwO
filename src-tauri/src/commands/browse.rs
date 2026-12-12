@@ -37,10 +37,9 @@ fn artwork_cover(
     data_dir: &Path,
     pixiv_id: i64,
 ) -> AppResult<Option<ArtworkCover>> {
-    let path = data_dir.join("thumbnails").join(format!("{pixiv_id}.jpg"));
-    if !path.is_file() {
+    let Some(path) = super::thumbnails::existing_cover(&data_dir.join("thumbnails"), pixiv_id) else {
         return Ok(None);
-    }
+    };
     let is_r18 = rating.query_row([pixiv_id], |row| row.get(0))?;
     Ok(Some(ArtworkCover {
         path: path.to_string_lossy().into_owned(),
@@ -328,17 +327,21 @@ pub fn ensure_self_sub(conn: &Connection, pixiv_user_id: i64, name: Option<&str>
 /// 保存 token 后调用：识别当前账号，确保「收藏订阅」里有它的一条私密订阅。
 ///
 /// 识别失败（token 无效 / 网络不通 / 库还没初始化）返回 false，调用方静默吞掉。
-pub async fn ensure_self_subscription() -> bool {
-    let Ok(client) = PixivClient::from_settings() else {
-        return false;
+pub async fn ensure_self_subscription(
+    app: &tauri::AppHandle,
+    identity: Option<(i64, Option<String>)>,
+) -> AppResult<()> {
+    use tauri::Emitter;
+
+    let (user_id, name) = match identity {
+        Some(identity) => identity,
+        None => PixivClient::from_settings()?.self_user().await?,
     };
-    let Ok((user_id, name)) = client.self_user().await else {
-        return false;
-    };
-    let Ok(conn) = open_library() else {
-        return false;
-    };
-    ensure_self_sub(&conn, user_id, name.as_deref()).unwrap_or(false)
+    let conn = open_library()?;
+    if ensure_self_sub(&conn, user_id, name.as_deref())? {
+        let _ = app.emit("bookmark-subs-changed", ());
+    }
+    Ok(())
 }
 
 /// 「检查私密收藏」的诊断结果：一次看清是认不出账号，还是接口不给数据。

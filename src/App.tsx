@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { TaskProgress } from "./components/scan/TaskProgress";
 import { ToastHost } from "./components/ui";
+import { NotificationStack } from "./components/ui/NotificationStack";
 import { UpdateToast } from "./components/update/UpdateToast";
 import { ScanDialog } from "./components/scan/ScanDialog";
 import { ScanResultDialog } from "./components/scan/ScanResultDialog";
@@ -97,9 +98,11 @@ export default function App() {
       <SettingsPanel />
       <ScanDialog />
       <ScanResultDialog />
-      <TaskProgress />
-      <UpdateToast />
-      <ToastHost />
+      <NotificationStack>
+        <TaskProgress />
+        <UpdateToast />
+        <ToastHost />
+      </NotificationStack>
       <Dialog
         open={startupNotice !== null}
         title="数据库已升级"

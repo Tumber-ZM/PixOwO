@@ -512,7 +512,7 @@ pub fn import_downloaded(
 
         // 只有封面需要缩略图；其它页只算感知哈希
         let thumb_target = if file.page == 0 {
-            Some(thumbnails_dir.join(format!("{}.jpg", data.pixiv_id)))
+            Some(thumbnails_dir.join(thumbnails::thumbnail_name(data.pixiv_id)))
         } else {
             None
         };
@@ -675,14 +675,8 @@ pub fn regenerate_thumbnails(artwork_ids: Vec<i64>) -> AppResult<usize> {
             continue;
         };
 
-        let name = if pixiv_id < 0 {
-            format!("local-{}.jpg", -pixiv_id)
-        } else {
-            format!("{pixiv_id}.jpg")
-        };
-        let target = thumbnails_dir.join(name);
-        let _ = std::fs::remove_file(&target);
-        if thumbnails::ensure_thumbnail(std::path::Path::new(&source), &target).is_ok() {
+        let target = thumbnails_dir.join(thumbnails::thumbnail_name(pixiv_id));
+        if thumbnails::replace_thumbnail(std::path::Path::new(&source), &target).is_ok() {
             regenerated += 1;
         }
     }

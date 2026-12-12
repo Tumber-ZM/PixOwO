@@ -4,6 +4,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { CMD, call } from "../../lib/ipc";
 import type { SettingsView, UpdateInfo } from "../../types/ipc";
 import { Button, IconButton } from "../ui";
+import { NotificationCard } from "../ui/NotificationStack";
 
 /** 启动后延迟多久检查：错开首屏加载，晚一点再联网。 */
 const START_DELAY_MS = 4000;
@@ -53,7 +54,8 @@ export function UpdateToast() {
   };
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 w-[320px] rounded-card border border-line bg-surface p-4 shadow-lg">
+    <NotificationCard>
+    <div className="rounded-card border border-line bg-surface p-4 shadow-lg">
       <p className="text-label text-text">发现新版本 {info.latest}</p>
       <p className="mt-1 text-micro text-text-2">当前版本 v{info.current}</p>
       <div className="mt-3 flex items-center gap-2">
@@ -70,5 +72,6 @@ export function UpdateToast() {
         </IconButton>
       </div>
     </div>
+    </NotificationCard>
   );
 }

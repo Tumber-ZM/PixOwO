@@ -218,15 +218,6 @@ struct InsertedImage {
     source: PathBuf,
 }
 
-/// 缩略图文件名：真实 Pixiv ID 直接用；本地图片是负数 ID，换成 `local-<数字>`。
-fn thumbnail_name(pixiv_id: i64) -> String {
-    if pixiv_id < 0 {
-        format!("local-{}.jpg", -pixiv_id)
-    } else {
-        format!("{pixiv_id}.jpg")
-    }
-}
-
 /// 把攒着的一批写进库；整批失败就回滚，只记错误，不污染统计。
 fn flush_pending(
     conn: &Connection,
@@ -364,7 +355,7 @@ fn flush_batch(
             continue;
         }
 
-        let target = thumbnails_dir.join(thumbnail_name(cover.pixiv_id));
+        let target = thumbnails_dir.join(thumbnails::thumbnail_name(cover.pixiv_id));
         // 先扫到第 2 页、后补第 1 页时旧封面来自后面的页，必须重画。
         // replace_thumbnail 先写同目录唯一临时文件再原子替换：新图损坏或改名失败
         // 都保留旧封面，不会出现「旧图删了、新图没写成」的空窗。

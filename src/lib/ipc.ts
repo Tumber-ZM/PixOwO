@@ -66,6 +66,7 @@ export const CMD = {
   onlineFollowing: "online_following",
   onlineBookmarks: "online_bookmarks",
   onlineDownload: "online_download",
+  onlineIsDownloaded: "online_is_downloaded",
   onlineSelf: "online_self",
   onlineIllustDetail: "online_illust_detail",
   onlineUserIllusts: "online_user_illusts",

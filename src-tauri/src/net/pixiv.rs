@@ -88,6 +88,50 @@ fn cache_ttl(url: &str) -> Duration {
     }
 }
 
+fn parse_bookmark_page(body: &Value) -> AppResult<(Vec<BookmarkIllust>, Option<String>)> {
+    if body.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(AppError::internal("Pixiv 收藏接口返回了错误响应"));
+    }
+    let items = body.get("illusts").and_then(Value::as_array)
+        .ok_or_else(|| AppError::internal("Pixiv 收藏响应缺少有效的作品列表（illusts）"))?;
+    let illusts = items.iter().map(|item| {
+        let pixiv_id = item.get("id").and_then(Value::as_i64).filter(|id| *id > 0)
+            .ok_or_else(|| AppError::internal("Pixiv 收藏响应包含无效的作品 ID"))?;
+        Ok(BookmarkIllust {
+            pixiv_id,
+            title: item.get("title").and_then(Value::as_str).unwrap_or_default().to_string(),
+            author_name: item.pointer("/user/name").and_then(Value::as_str).unwrap_or_default().to_string(),
+            page_count: item.get("page_count").and_then(Value::as_i64).filter(|count| *count > 0).unwrap_or(1),
+        })
+    }).collect::<AppResult<Vec<_>>>()?;
+    let next = match body.get("next_url") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(url)) if url.is_empty() => None,
+        Some(Value::String(url)) => Some(url.clone()),
+        _ => return Err(AppError::internal("Pixiv 收藏响应包含无效的分页游标")),
+    };
+    Ok((illusts, next))
+}
+
+#[cfg(test)]
+#[test]
+fn bookmark_response_distinguishes_empty_pages_from_invalid_data() {
+    let (items, cursor) = parse_bookmark_page(&serde_json::json!({
+        "illusts": [], "next_url": "https://app-api.pixiv.net/v1/user/bookmarks/illust?offset=30"
+    })).unwrap();
+    assert!(items.is_empty());
+    assert!(cursor.is_some());
+    for response in [
+        serde_json::json!({}),
+        serde_json::json!({"illusts": {}}),
+        serde_json::json!({"illusts": [{"title": "missing ID"}]}),
+        serde_json::json!({"illusts": [], "next_url": 1}),
+        serde_json::json!({"illusts": [], "error": {"message": "unavailable"}}),
+    ] {
+        assert!(parse_bookmark_page(&response).is_err());
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IllustTag {
     pub name: String,
@@ -655,42 +699,7 @@ impl PixivClient {
             .await
             .map_err(|error| AppError::internal(format!("收藏列表响应无法解析：{error}")))?;
 
-        let illusts = body
-            .get("illusts")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| {
-                        let pixiv_id = item.get("id").and_then(Value::as_i64)?;
-                        Some(BookmarkIllust {
-                            pixiv_id,
-                            title: item
-                                .get("title")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                            author_name: item
-                                .pointer("/user/name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_string(),
-                            page_count: item
-                                .get("page_count")
-                                .and_then(Value::as_i64)
-                                .unwrap_or(1),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let next = body
-            .get("next_url")
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
-        Ok((illusts, next))
+        parse_bookmark_page(&body)
     }
 
     /// 下载一张图片到内存（头像等小文件用）。走镜像替换 + 必须的 Referer。

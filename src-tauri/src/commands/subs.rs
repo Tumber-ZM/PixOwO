@@ -25,6 +25,11 @@ pub struct SubResult {
     pub downloaded: usize,
     pub failed: usize,
     pub pages_scanned: usize,
+    pub works_read: usize,
+    pub already_complete: usize,
+    pub scope: Vec<String>,
+    pub stop_reasons: Vec<String>,
+    pub unchecked_subscriptions: usize,
     /// 快速模式下「整页都已入库」提前停止
     pub caught_up: bool,
     /// 用户点取消后提前结束（前端据此显示「已取消」而不是「检查完成」）
@@ -41,16 +46,6 @@ fn open_library() -> AppResult<db::LibraryConnection> {
         return db::open(&path);
     }
     db::open(&path)
-}
-
-fn known_pixiv_ids(conn: &Connection) -> AppResult<HashSet<i64>> {
-    let mut stmt = conn.prepare("SELECT pixiv_id FROM artworks WHERE pixiv_id > 0")?;
-    let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
-    let mut known = HashSet::new();
-    for row in rows {
-        known.insert(row?);
-    }
-    Ok(known)
 }
 
 /// 订阅会拿到最新的远端总页数。只统计从第 0 页起连续入库的页数，避免漏掉中间的缺页。
@@ -100,12 +95,17 @@ fn finish_subs(task: &TaskSlot<'_>, outcome: &AppResult<Vec<SubResult>>) {
             let new_found: usize = results.iter().map(|row| row.new_found).sum();
             let downloaded: usize = results.iter().map(|row| row.downloaded).sum();
             let failed: usize = results.iter().map(|row| row.failed).sum();
-            let summary = format!("新增 {new_found} · 下载 {downloaded} · 失败 {failed}");
+            let check_failed = results.iter().filter(|row| row.error.is_some()).count();
+            let checked = results.iter().filter(|row| row.error.is_none() && !row.cancelled).count();
+            let unchecked = results.last().map_or(0, |row| row.unchecked_subscriptions);
+            let summary = format!("检查成功 {checked} · 检查异常 {check_failed} · 未检查 {unchecked} · 新增 {new_found} · 下载 {downloaded} · 下载失败 {failed}");
             // 取消可能发生在最后一件之后（循环没来得及再判一次），两处来源都看
             let cancelled = task.is_cancelled()
                 || results.last().map(|row| row.cancelled).unwrap_or(false);
             if cancelled {
                 task.cancelled(format!("订阅检查已取消：{summary}"));
+            } else if let Some(error) = results.iter().find_map(|row| row.error.as_deref()) {
+                task.fail(format!("订阅检查未完整：{summary} · {error}"));
             } else {
                 task.succeed(format!("订阅检查完成：{summary}"));
             }
@@ -176,8 +176,7 @@ async fn run_checks(
     let data_dir = paths::data_dir()?;
 
     let mut conn = open_library()?;
-    let mut known = known_pixiv_ids(&conn)?;
-    let local_pages = local_page_counts(&conn)?;
+    let mut local_pages = local_page_counts(&conn)?;
     let total = user_ids.len();
     let mut results = Vec::with_capacity(total);
     let mut cancelled = false;
@@ -224,8 +223,7 @@ async fn run_checks(
         let outcome = check_one(
             &client,
             &mut conn,
-            &mut known,
-            &local_pages,
+            &mut local_pages,
             &data_dir,
             &source_root,
             user_id,
@@ -238,7 +236,13 @@ async fn run_checks(
 
         let auth_failed = matches!(&outcome, Err(error) if error.code == "AUTH");
         if let Err(error) = outcome {
-            result.error = Some(error.message);
+            match &mut result.error {
+                Some(existing) => {
+                    existing.push_str("；");
+                    existing.push_str(&error.message);
+                }
+                None => result.error = Some(error.message),
+            }
         }
 
         let summary = format!(
@@ -248,7 +252,7 @@ async fn run_checks(
         let _ = conn.execute(
             "UPDATE bookmark_subs SET last_checked = datetime('now'), last_result = ?1 \
              WHERE pixiv_user_id = ?2",
-            rusqlite::params![summary, user_id],
+            rusqlite::params![sub_summary(&result, &summary), user_id],
         );
 
         results.push(result);
@@ -266,27 +270,39 @@ async fn run_checks(
     // check_one 内部发现取消时也会标 result；最终提示统一看这两个来源
     let cancelled = cancelled || results.last().map(|row| row.cancelled).unwrap_or(false);
 
+    let checked = results.len();
+    let failures = results.iter().filter(|row| row.error.is_some()).count();
+    if let Some(last) = results.last_mut() {
+        last.unchecked_subscriptions = total - checked;
+    }
     emit(
         task,
-        total,
+        checked,
         total,
         0,
         0,
-        if cancelled {
-            "订阅检查已取消"
-        } else {
-            "订阅检查完成"
-        },
+        &format!("已检查 {checked}/{total} 条 · 检查异常 {failures} 条 · 未检查 {} 条", total - checked),
     );
     Ok(results)
+}
+
+fn sub_summary(result: &SubResult, counts: &str) -> String {
+    if let Some(error) = &result.error {
+        format!("检查异常 · {error} · {counts}")
+    } else if result.cancelled {
+        format!("已取消 · {counts}")
+    } else if result.works_read == 0 {
+        format!("未读到收藏作品 · {counts}")
+    } else {
+        format!("读到 {} 件 · 已齐全 {} 件 · {counts}", result.works_read, result.already_complete)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn check_one(
     client: &PixivClient,
     conn: &mut Connection,
-    known: &mut HashSet<i64>,
-    local_pages: &HashMap<i64, i64>,
+    local_pages: &mut HashMap<i64, i64>,
     data_dir: &Path,
     source_root: &Path,
     user_id: &i64,
@@ -298,54 +314,71 @@ async fn check_one(
     let cancel = task.cancel();
     // 1. 翻收藏列表，收集库里没有的。
     //    自己的订阅（private）先翻私密、再翻公开：两份收藏都要覆盖。
-    let restricts: &[&str] = if restrict == "private" {
-        &["private", "public"]
-    } else {
-        &["public"]
-    };
+    let mut restricts = vec!["public"];
+    let mut scan_errors = Vec::new();
+    if restrict == "private" {
+        match client.self_user().await {
+            Ok((id, _)) if id == *user_id => restricts.insert(0, "private"),
+            Ok(_) => result.stop_reasons.push("私密收藏不属于当前登录账号，已跳过".into()),
+            Err(error) => scan_errors.push(format!("无法确认私密收藏归属：{}", error.message)),
+        }
+    }
     let mut collected: Vec<BookmarkIllust> = Vec::new();
-    let mut pages = 0usize;
+    let mut seen_works = HashSet::new();
+    let mut auth_error = None;
     // 每一份列表都没有因为「整页齐全」提前退出，才算真正追平
     let mut caught_up = true;
 
     for kind in restricts {
+        let label = if kind == "private" { "私密" } else { "公开" };
+        result.scope.push(label.into());
         let mut next_url: Option<String> = None;
+        let mut seen_cursors = HashSet::new();
         let mut layer_pages = 0usize;
         let mut layer_caught_up = false;
+        let mut layer_works = 0usize;
 
         while layer_pages < MAX_PAGES {
             if cancel.load(Ordering::Relaxed) {
                 result.cancelled = true;
                 break;
             }
-            let (illusts, next) = client
-                .user_bookmarks(*user_id, *kind, next_url.as_deref())
-                .await?;
+            let (illusts, next) = match client.user_bookmarks(*user_id, kind, next_url.as_deref()).await {
+                Ok(page) => page,
+                Err(error) => {
+                    if error.code == "AUTH" && kind == "public" {
+                        auth_error = Some(error);
+                    } else {
+                        scan_errors.push(format!("{label}收藏：{}", error.message));
+                    }
+                    break;
+                }
+            };
             layer_pages += 1;
-            pages += 1;
-            if illusts.is_empty() {
-                break;
-            }
+            result.pages_scanned += 1;
+            layer_works += illusts.len();
 
-            let mut page_all_complete = true;
+            let mut page_all_complete = !illusts.is_empty();
             for item in &illusts {
                 // 本地页数和远端 page_count 对得上才算齐全；缺页的已知作品也要重新入队
                 let complete = local_pages
                     .get(&item.pixiv_id)
                     .map(|pages| *pages >= item.page_count)
                     .unwrap_or(false);
-                if complete {
-                    continue;
+                page_all_complete &= complete;
+                if seen_works.insert(item.pixiv_id) {
+                    result.works_read += 1;
+                    if complete {
+                        result.already_complete += 1;
+                    } else {
+                        collected.push(item.clone());
+                    }
                 }
-                page_all_complete = false;
-                known.insert(item.pixiv_id);
-                collected.push(item.clone());
             }
 
-            let label = if *kind == "private" { "私密" } else { "公开" };
             emit(
                 task,
-                pages,
+                result.pages_scanned,
                 0,
                 result.downloaded,
                 0,
@@ -353,19 +386,29 @@ async fn check_one(
                     "收藏订阅「{}」：{}收藏第 {} 页，已发现 {} 件待处理",
                     result.name,
                     label,
-                    pages,
+                    layer_pages,
                     collected.len()
                 ),
             );
 
             let Some(next) = next else {
+                let reason = if layer_works == 0 { "未返回作品" } else { "已到最后一页" };
+                result.stop_reasons.push(format!("{label}收藏{reason}"));
                 break;
             };
+            if !seen_cursors.insert(next.clone()) {
+                scan_errors.push(format!("{label}收藏返回了重复分页游标"));
+                break;
+            }
             // 快速模式：整页都已齐全 → 这一份列表已追平
             // （收藏按时间倒序，新收藏在最前）
             if !full && page_all_complete {
                 layer_caught_up = true;
+                result.stop_reasons.push(format!("{label}收藏整页已入库，已完成快速检查"));
                 break;
+            }
+            if layer_pages == MAX_PAGES {
+                scan_errors.push(format!("{label}收藏达到 {MAX_PAGES} 页检查上限，仍有后续页面"));
             }
             next_url = Some(next);
         }
@@ -377,9 +420,11 @@ async fn check_one(
             caught_up = false;
         }
     }
-    result.caught_up = caught_up && pages > 0;
+    if !scan_errors.is_empty() {
+        result.error = Some(scan_errors.join("；"));
+    }
+    result.caught_up = caught_up && result.pages_scanned > 0;
 
-    result.pages_scanned = pages;
     // 已知但缺页的作品算「补缺」，不算新增
     result.repaired = collected
         .iter()
@@ -391,6 +436,12 @@ async fn check_one(
     // 2. 入队：本次发现的与上次失败的都在队列里，一起消费
     for item in &collected {
         download::enqueue(conn, item.pixiv_id)?;
+    }
+    if let Some(error) = auth_error {
+        return Err(error);
+    }
+    if result.pages_scanned == 0 && result.error.is_some() {
+        return Ok(());
     }
 
     // 3. 循环消费队列：每批 QUEUE_CHUNK 件。分批只决定进度刷新粒度，不是
@@ -488,6 +539,7 @@ async fn check_one(
                             download::complete_queue_item(conn, *pixiv_id)?;
                             // 非公开 / 已删除作品返回 0（已标记隐藏），不算下载成功
                             if imported > 0 {
+                                local_pages.insert(*pixiv_id, data.page_count.max(1));
                                 result.downloaded += 1;
                             }
                         }

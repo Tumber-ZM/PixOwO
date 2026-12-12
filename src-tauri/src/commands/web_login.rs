@@ -5,7 +5,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use crate::commands::{online, settings};
+use crate::commands::{browse, online, settings};
 use crate::error::{AppError, AppResult};
 use crate::net::pixiv;
 
@@ -221,9 +221,17 @@ async fn finish_login(app: &AppHandle, code: &str, verifier: &str) -> AppResult<
     } else {
         "已保存 Token。要使用 R18 发现，请重新登录并完成 Pixiv 网页登录。"
     };
+    let identity = tokens.user_id.filter(|id| *id > 0).map(|id| (id, tokens.name));
+    let subscription_status = match tokio::time::timeout(
+        Duration::from_secs(8),
+        browse::ensure_self_subscription(app, identity),
+    ).await {
+        Ok(Ok(())) => "已加入收藏订阅。",
+        _ => "自动添加收藏订阅失败，可在收藏订阅中按 Pixiv UID 添加。",
+    };
     Ok(WebLoginResult {
         ok: true,
-        message: format!("Pixiv 登录成功{name}{id}。{status}"),
+        message: format!("Pixiv 登录成功{name}{id}。{status}{subscription_status}"),
         has_web_session,
     })
 }
