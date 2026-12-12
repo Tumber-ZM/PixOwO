@@ -45,6 +45,7 @@ export function BookmarkSubs() {
   const [userId, setUserId] = useState("");
   const [preview, setPreview] = useState<SubPreview | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const previewRequestId = useRef(0);
   const [removeTarget, setRemoveTarget] = useState<BookmarkSub | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState<number | null>(null);
@@ -94,20 +95,30 @@ export function BookmarkSubs() {
     };
   }, [requestKey, listKey]);
 
+  const closeAddDialog = () => {
+    previewRequestId.current += 1;
+    setAddOpen(false);
+    setUserId("");
+    setPreview(null);
+    setPreviewError(null);
+  };
+
   const doPreview = async () => {
+    const requestId = ++previewRequestId.current;
     const id = Number(userId.trim());
+    setPreview(null);
     if (!Number.isInteger(id) || id <= 0) {
       setPreviewError("请输入正的 Pixiv 用户 ID");
-      setPreview(null);
       return;
     }
     setPreviewError(null);
     try {
       // T08 之前后端返回本地占位（用户名未知、收藏数未知）
       const data = await call<SubPreview>(CMD.previewBookmarkSub, { pixivUserId: id });
+      if (requestId !== previewRequestId.current) return;
       setPreview(data);
     } catch (reason: unknown) {
-      setPreview(null);
+      if (requestId !== previewRequestId.current) return;
       setPreviewError(isAppError(reason) ? reason.message : String(reason));
     }
   };
@@ -117,9 +128,7 @@ export function BookmarkSubs() {
     setBusy(true);
     try {
       await call<BookmarkSub>(CMD.addBookmarkSub, { pixivUserId: id, checkNow: false });
-      setAddOpen(false);
-      setUserId("");
-      setPreview(null);
+      closeAddDialog();
       setRefreshKey((key) => key + 1);
     } catch (reason: unknown) {
       setPreviewError(isAppError(reason) ? reason.message : String(reason));
@@ -242,13 +251,9 @@ export function BookmarkSubs() {
         open={addOpen}
         title="订阅收藏"
         confirmLabel="订阅"
-        busy={busy || !preview}
-        onCancel={() => {
-          setAddOpen(false);
-          setUserId("");
-          setPreview(null);
-          setPreviewError(null);
-        }}
+        busy={busy}
+        confirmDisabled={!preview}
+        onCancel={closeAddDialog}
         onConfirm={subscribe}
       >
         <div className="flex items-end gap-2">
@@ -257,6 +262,7 @@ export function BookmarkSubs() {
             placeholder="对方 Pixiv 用户 ID"
             value={userId}
             onChange={(event) => {
+              previewRequestId.current += 1;
               setUserId(event.currentTarget.value);
               setPreview(null);
               setPreviewError(null);

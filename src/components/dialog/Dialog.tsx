@@ -14,6 +14,7 @@ interface DialogProps {
   onSecondary?: () => void;
   danger?: boolean;
   busy?: boolean;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -28,6 +29,7 @@ export function Dialog({
   onSecondary,
   danger = false,
   busy = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: DialogProps) {
@@ -69,7 +71,7 @@ export function Dialog({
           <Button
             variant={danger ? "danger-solid" : "primary"}
             onClick={onConfirm}
-            disabled={busy}
+            disabled={busy || confirmDisabled}
           >
             {confirmLabel}
           </Button>
