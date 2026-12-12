@@ -267,8 +267,6 @@ async fn run_checks(
             last.cancelled = true;
         }
     }
-    // check_one 内部发现取消时也会标 result；最终提示统一看这两个来源
-    let cancelled = cancelled || results.last().map(|row| row.cancelled).unwrap_or(false);
 
     let checked = results.len();
     let failures = results.iter().filter(|row| row.error.is_some()).count();
