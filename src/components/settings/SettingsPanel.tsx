@@ -90,7 +90,7 @@ export function SettingsPanel() {
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
 
   // 网络
-  const [mode, setMode] = useState("direct");
+  const [mode, setMode] = useState("system");
   const [proxy, setProxy] = useState("");
   const [mirror, setMirror] = useState("");
   const [token, setToken] = useState("");
@@ -212,7 +212,7 @@ export function SettingsPanel() {
         const dirValue = view.image_source_dir ?? "";
         const modeValue = ["direct", "proxy", "system"].includes(view.mode)
           ? view.mode
-          : "direct";
+          : "system";
         const proxyValue = view.proxy ?? "";
         const mirrorValue = view.image_mirror ?? "";
         const delayValue = String(view.sync_delay_ms);
@@ -452,6 +452,14 @@ export function SettingsPanel() {
   }, []);
 
   const startWebLogin = async () => {
+    if (!snapshot) {
+      setWebLoginMessage("网络设置尚未加载，请稍后重试。");
+      return;
+    }
+    if (mode !== snapshot.mode || (mode === "proxy" && proxy.trim() !== snapshot.proxy)) {
+      setWebLoginMessage("连接方式或代理地址已更改，请先保存设置，再登录 Pixiv。");
+      return;
+    }
     setWebLoginBusy(true);
     setWebLoginMessage(null);
     try {

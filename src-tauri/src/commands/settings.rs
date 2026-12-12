@@ -373,7 +373,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
             .map(|account| account.online_content_filters)
             .unwrap_or_default(),
         image_source_dir: file.image_source_dir.clone(),
-        mode: file.mode.clone().unwrap_or_else(|| "direct".to_string()),
+        mode: file.mode.clone().unwrap_or_else(|| "system".to_string()),
         proxy: file.proxy.clone(),
         sync_delay_ms: file.sync_delay_ms.unwrap_or(DEFAULT_SYNC_DELAY_MS),
         image_concurrency: file
@@ -772,11 +772,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explicit_network_mode_is_preserved() {
+        for mode in ["direct", "proxy"] {
+            let file = SettingsFile { mode: Some(mode.to_string()), ..Default::default() };
+            assert_eq!(to_view(&file).mode, mode);
+        }
+    }
+
+    #[test]
     fn view_falls_back_to_defaults() {
         let view = to_view(&SettingsFile::default());
         assert!(!view.has_token);
         assert!(view.image_source_dir.is_none());
-        assert_eq!(view.mode, "direct");
+        assert_eq!(view.mode, "system");
         assert_eq!(view.sync_delay_ms, DEFAULT_SYNC_DELAY_MS);
         assert_eq!(view.image_concurrency, DEFAULT_IMAGE_CONCURRENCY);
         assert_eq!(view.thumbnail_size, DEFAULT_THUMBNAIL_SIZE);

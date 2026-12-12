@@ -260,8 +260,9 @@ impl PixivClient {
     ) -> AppResult<WebLoginTokens> {
         let settings = settings::view()?;
         let http = build_http(&settings.mode, settings.proxy.as_deref())?;
-        let response = stamp(http.post(OAUTH_URL))
-            .form(&[
+        let response = send_oauth(
+            &http,
+            &[
                 ("client_id", CLIENT_ID),
                 ("client_secret", CLIENT_SECRET),
                 ("code", code),
@@ -269,10 +270,10 @@ impl PixivClient {
                 ("grant_type", "authorization_code"),
                 ("include_policy", "true"),
                 ("redirect_uri", AUTH_CALLBACK_URL),
-            ])
-            .send()
-            .await
-            .map_err(|error| AppError::internal(format!("连接 Pixiv 认证服务失败：{error}")))?;
+            ],
+            true,
+        )
+        .await?;
 
         let status = response.status();
         let body: Value = response.json().await.unwrap_or(Value::Null);
@@ -440,34 +441,18 @@ impl PixivClient {
             ));
         }
 
-        // Pixiv 会校验 App 端签名：x-client-time + md5(time + hash_secret)，
-        // 连同 App-OS / App-Version 一并在 stamp() 里补齐。
-        // 启动时系统代理/网络可能还没就绪，瞬时错误多给几次退避重试。
-        let mut attempt = 0usize;
-        let response = loop {
-            match stamp(self.http.post(OAUTH_URL))
-                .form(&[
-                    ("get_secure_url", "1"),
-                    ("client_id", CLIENT_ID),
-                    ("client_secret", CLIENT_SECRET),
-                    ("grant_type", "refresh_token"),
-                    ("refresh_token", refresh_token.as_str()),
-                ])
-                .send()
-                .await
-            {
-                Ok(response) => break response,
-                Err(error) if attempt + 1 < MAX_AUTH_ATTEMPTS && is_transient(&error) => {
-                    sleep_backoff(attempt).await;
-                    attempt += 1;
-                }
-                Err(error) => {
-                    return Err(AppError::internal(format!(
-                        "连接 Pixiv 认证服务失败：{error}"
-                    )));
-                }
-            }
-        };
+        let response = send_oauth(
+            &self.http,
+            &[
+                ("get_secure_url", "1"),
+                ("client_id", CLIENT_ID),
+                ("client_secret", CLIENT_SECRET),
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token.as_str()),
+            ],
+            false,
+        )
+        .await?;
 
         let status = response.status();
         let body: Value = response.json().await.unwrap_or(Value::Null);
@@ -1125,9 +1110,40 @@ fn finish_part(part: &Path, dest: &Path, hasher: Sha256) -> AppResult<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// 指数退避 + 抖动。
-/// reqwest 的「瞬时」错误：超时、连接中断。解码失败与证书错误不算，
-/// 那类问题重试也不会自己好，只会把失败时间拖长。
+async fn send_oauth(
+    http: &reqwest::Client,
+    form: &[(&str, &str)],
+    single_use: bool,
+) -> AppResult<reqwest::Response> {
+    let mut attempt = 0;
+    loop {
+        let error = match stamp(http.post(OAUTH_URL)).form(form).send().await {
+            Ok(response) => return Ok(response),
+            Err(error) => error,
+        };
+        // 授权码只能用一次。只有连接尚未建立时，才能确定请求没送达。
+        let retry = if single_use {
+            error.is_connect()
+        } else {
+            is_transient(&error)
+        };
+        if !retry || attempt + 1 >= MAX_AUTH_ATTEMPTS {
+            let reason = if error.is_timeout() {
+                "请求超时"
+            } else if error.is_connect() {
+                "无法建立安全连接"
+            } else {
+                "发送请求失败"
+            };
+            return Err(AppError::internal(format!(
+                "Pixiv 认证服务（oauth.secure.pixiv.net）{reason}。请检查「设置 → 网络」中的连接方式和代理，保存后重试。"
+            )));
+        }
+        sleep_backoff(attempt).await;
+        attempt += 1;
+    }
+}
+
 fn is_transient(error: &reqwest::Error) -> bool {
     error.is_timeout() || error.is_connect() || error.is_request()
 }
@@ -1504,7 +1520,9 @@ fn registry_proxy() -> Option<String> {
         }
         let text = String::from_utf8_lossy(&output.stdout);
         let line = text.lines().find(|line| line.contains(name))?;
-        line.split_whitespace().last().map(str::to_string)
+        let value = line.trim_start().strip_prefix(name)?.trim_start();
+        let (_, data) = value.split_once(char::is_whitespace)?;
+        Some(data.trim().to_string())
     }
 
     let enabled = read("ProxyEnable")?;
@@ -1513,29 +1531,31 @@ fn registry_proxy() -> Option<String> {
         return None;
     }
 
-    let server = read("ProxyServer")?.trim().to_string();
-    if server.is_empty() {
-        return None;
-    }
+    proxy_for_https(&read("ProxyServer")?)
+}
 
-    // ProxyServer 可能是 "http=127.0.0.1:7890;https=..." 的复合形式
-    let address = server
-        .split(';')
-        .find_map(|part| {
-            let (scheme, value) = part.trim().split_once('=')?;
-            matches!(
-                scheme.trim().to_ascii_lowercase().as_str(),
-                "http" | "https"
-            )
-            .then(|| value.trim().to_string())
-        })
-        .unwrap_or_else(|| server.clone());
-
+#[cfg(any(target_os = "windows", test))]
+fn proxy_for_https(server: &str) -> Option<String> {
+    let server = server.trim();
+    let address = if server
+        .split_once('=')
+        .is_some_and(|(key, _)| !key.contains("://"))
+    {
+        server.split(';').find_map(|part| {
+            let (scheme, value) = part.split_once('=')?;
+            scheme
+                .trim()
+                .eq_ignore_ascii_case("https")
+                .then(|| value.trim())
+        })?
+    } else {
+        server
+    };
     if address.is_empty() {
         return None;
     }
     if address.contains("://") {
-        Some(address)
+        Some(address.to_owned())
     } else {
         Some(format!("http://{address}"))
     }
@@ -1641,6 +1661,77 @@ fn parse_illust(illust: &Value) -> IllustData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "需要通过系统网络访问 Pixiv，不使用账号凭据"]
+    fn oauth_endpoint_rejects_missing_client_id() {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let http = build_http("system", None).unwrap();
+                let response = send_oauth(&http, &[("grant_type", "authorization_code")], true)
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+                let body = response.json::<Value>().await.unwrap();
+                assert_eq!(body["error"], "invalid_client");
+            });
+    }
+
+    #[test]
+    fn web_login_retries_failed_proxy_connections() {
+        use tokio::net::TcpListener;
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = format!("http://{}", proxy.local_addr().unwrap());
+                let http = build_http("proxy", Some(&address)).unwrap();
+                let server = tokio::spawn(async move {
+                    let mut attempts = 0;
+                    while let Ok((mut stream, _)) = proxy.accept().await {
+                        attempts += 1;
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+                            .await;
+                        if attempts == MAX_AUTH_ATTEMPTS {
+                            break;
+                        }
+                    }
+                    attempts
+                });
+                let error = send_oauth(&http, &[("code", "test-only")], true)
+                    .await
+                    .unwrap_err();
+                assert!(error.message.contains("oauth.secure.pixiv.net"));
+                assert!(!error.message.contains("test-only"));
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), server)
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    MAX_AUTH_ATTEMPTS
+                );
+            });
+    }
+
+    #[test]
+    fn https_proxy_matches_windows_protocol_selection() {
+        assert_eq!(
+            proxy_for_https("127.0.0.1:7897").as_deref(),
+            Some("http://127.0.0.1:7897")
+        );
+        assert_eq!(
+            proxy_for_https("http=localhost:80; HTTPS=http://localhost:8080").as_deref(),
+            Some("http://localhost:8080")
+        );
+        assert_eq!(proxy_for_https("http=localhost:80"), None);
+        assert_eq!(proxy_for_https(""), None);
+    }
 
     #[test]
     fn streams_real_http_ranges_and_restarts_bad_responses() {
