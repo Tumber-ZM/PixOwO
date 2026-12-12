@@ -193,20 +193,20 @@ export function OnlineFeed({
   }, [active, currentFeed, feed.error, feed.hasMore, feed.loaded, feed.loadingMore,
     feedKey, loadMore, manual, registerPagination, retryPage]);
 
-  // 最新一批没有匹配作品时，下一次加载由用户触发。
+  // 追加时复用观察器。底部持续可见时只触发一次，离开再进入才自动加载下一批。
+  const autoPage = active && currentFeed && !feed.error && feed.hasMore && Boolean(feed.next) && !manual;
   useLayoutEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || !active || !currentFeed || feed.error || feed.pending || !feed.hasMore || !feed.next || manual) return;
+    if (!sentinel || !autoPage) return;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries[0]?.isIntersecting) return;
-        loadMore();
+        if (entries[entries.length - 1]?.isIntersecting) loadMore();
       },
       { rootMargin: "800px 0px" },
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, currentFeed, feed.error, feed.hasMore, feed.next, feed.pending, loadMore, manual]);
+  }, [autoPage, loadMore]);
 
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
 
@@ -278,8 +278,9 @@ export function OnlineFeed({
   if (blockedView) return <div className="page-content flex min-h-full flex-col">{blockedView}</div>;
   if (!currentFeed) return <div className="page-content"><SkeletonGrid count={12} /></div>;
 
+  // 虚拟作品墙不参与滚动锚定，底部加载区也必须排除，否则追加后浏览器会跟着它滚到底。
   return (
-    <div className="page-content flex min-h-full flex-col gap-4">
+    <div className="page-content flex min-h-full flex-col gap-4" style={{ overflowAnchor: "none" }}>
       {bookmarkError && <p className="text-micro text-danger">{bookmarkError}</p>}
 
       {visible.length === 0 && firstLoading && <SkeletonGrid count={12} />}
