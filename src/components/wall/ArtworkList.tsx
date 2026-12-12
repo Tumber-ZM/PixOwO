@@ -4,16 +4,17 @@ import { Images, Loader2, ScanLine, Search } from "lucide-react";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
 import { ARTWORK_FILTER_DEFAULTS, useUi } from "../../stores/ui";
-import type { AppError, ArtworkCard, BatchResult, ListQuery, Page } from "../../types/ipc";
+import type { AppError, ArtworkCard, ListQuery, Page } from "../../types/ipc";
 import { BatchBar } from "../batch/BatchBar";
 import { ContextMenu } from "../common/ContextMenu";
 import { EmptyState } from "../common/EmptyState";
 import { PageBackButton } from "../layout/PageBackButton";
 import { useScrollToTop } from "../layout/ViewStack";
+import { DeleteArtworkDialog } from "../dialog/DeleteArtworkDialog";
 import { Dialog } from "../dialog/Dialog";
 import { hasKeyboardLayer, isEditingText } from "../dialog/useKeyboardLayer";
 import { Topbar } from "../topbar/Topbar";
-import { Button, Checkbox } from "../ui";
+import { Button } from "../ui";
 import { FavoritePicker } from "../viewer/FavoritePicker";
 import { Viewer } from "../viewer/Viewer";
 import { SkeletonGrid } from "./SkeletonGrid";
@@ -98,10 +99,7 @@ export function ArtworkList({
   const [viewer, setViewer] = useState<{ ids: number[]; index: number } | null>(null);
   const [batchFavoriteOpen, setBatchFavoriteOpen] = useState(false);
   const [favoriteIds, setFavoriteIds] = useState<number[]>([]);
-  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [deleteFiles, setDeleteFiles] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [deleteIds, setDeleteIds] = useState<number[] | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; card: ArtworkCard } | null>(null);
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
@@ -331,24 +329,6 @@ export function ArtworkList({
     });
   }, [items]);
 
-  const runBatchDelete = async () => {
-    setBusy(true);
-    setDeleteError(null);
-    try {
-      await call<BatchResult>(CMD.batchDeleteArtworks, {
-        artworkIds: [...selected],
-        deleteFiles,
-      });
-      setBatchDeleteOpen(false);
-      setSelected(new Set());
-      refresh();
-    } catch (reason: unknown) {
-      setDeleteError(isAppError(reason) ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const hasMore = loadedPage < totalPages;
 
   return (
@@ -367,7 +347,7 @@ export function ArtworkList({
               setFavoriteIds([...selected]);
               setBatchFavoriteOpen(true);
             }}
-            onDelete={() => setBatchDeleteOpen(true)}
+            onDelete={() => setDeleteIds([...selected])}
             onRegenerateThumbnails={() => regenerateThumbnailsFor([...selected])}
             onSyncMetadata={() => syncMetadataFor([...selected])}
           />
@@ -417,10 +397,7 @@ export function ArtworkList({
                 setFavoriteIds([card.id]);
                 setBatchFavoriteOpen(true);
               }}
-              onDelete={(card) => {
-                setSelected(new Set([card.id]));
-                setBatchDeleteOpen(true);
-              }}
+              onDelete={(card) => setDeleteIds([card.id])}
               onContextMenu={(card, event) => {
                 event.preventDefault();
                 setMenu({ x: event.clientX, y: event.clientY, card });
@@ -535,33 +512,23 @@ export function ArtworkList({
               label: "删除",
               danger: true,
               separatorBefore: true,
-              onSelect: () => {
-                setSelected(new Set([menu.card.id]));
-                setBatchDeleteOpen(true);
-              },
+              onSelect: () => setDeleteIds([menu.card.id]),
             },
           ]}
         />
       )}
 
-      <Dialog
-        open={batchDeleteOpen}
-        title={`删除 ${selected.size} 件作品`}
-        danger
-        busy={busy}
-        confirmLabel="删除"
-        onCancel={() => {
-          setDeleteError(null);
-          setBatchDeleteOpen(false);
-        }}
-        onConfirm={runBatchDelete}
-      >
-        <p>将从库中移除选中的 {selected.size} 件作品。</p>
-        {deleteError && <p role="alert" className="mt-2 text-danger">{deleteError}</p>}
-        <div className="mt-3">
-          <Checkbox checked={deleteFiles} onChange={setDeleteFiles} label="同时删除本地源文件" />
-        </div>
-      </Dialog>
+      {deleteIds && (
+        <DeleteArtworkDialog
+          artworkIds={deleteIds}
+          onCancel={() => setDeleteIds(null)}
+          onDone={() => {
+            setDeleteIds(null);
+            setSelected(new Set());
+            refresh();
+          }}
+        />
+      )}
 
       <Dialog
         open={syncNotice !== null}

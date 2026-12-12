@@ -320,12 +320,12 @@ fn flush_batch(
             }
         }
 
-        // 同一作品的多页共用一个 pixiv_id，页数要跟着实际入库的图走
+        // 已同步作品以远端页数为准。旧库可能缺少同步时间，补扫也不能缩小已知总页数。
         for artwork_id in &touched {
             tx.execute(
-                "UPDATE artworks SET page_count = (
-                     SELECT COUNT(*) FROM images WHERE artwork_id = ?1
-                 ) WHERE id = ?1",
+                "UPDATE artworks SET page_count = MAX(COALESCE(page_count, 1), (
+                     SELECT COUNT(DISTINCT page) FROM images WHERE artwork_id = ?1
+                 )) WHERE id = ?1 AND (last_synced IS NULL OR last_synced = '' OR page_count IS NULL)",
                 [artwork_id],
             )?;
         }
@@ -784,6 +784,42 @@ mod tests {
         assert_eq!(again.imported, 0);
         assert_eq!(again.duplicates, 2);
         assert_eq!(image_rows(&conn).len(), 2);
+    }
+
+    #[test]
+    fn rescan_keeps_remote_page_count_until_missing_pages_are_repaired() {
+        let dir = fixture_dir("remote-page-count");
+        let options = ScanOptions {
+            root: dir.clone(),
+            recursive: false,
+            generate_thumbnails: false,
+        };
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let add_page = |page: u8| {
+            write_png(&dir.join(format!("55555555_p{page}.png")), 10, 10, page);
+            let report = scan(&conn, &dir, &options, &cancel, |_| {}).unwrap();
+            assert_eq!(report.imported, 1);
+        };
+        let check = |missing: bool| {
+            let count: i64 = conn
+                .query_row("SELECT page_count FROM artworks", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 5);
+            let targets = crate::commands::subs::repair_targets(&conn).unwrap();
+            assert_eq!(targets, if missing { vec![55555555] } else { vec![] });
+        };
+        add_page(0);
+        conn.execute("UPDATE artworks SET page_count = 5", []).unwrap();
+        add_page(1);
+        check(true);
+        conn.execute("UPDATE artworks SET last_synced = datetime('now')", []).unwrap();
+        add_page(2);
+        add_page(3);
+        add_page(5);
+        check(true);
+        add_page(4);
+        check(false);
     }
 
     /// 同一作品同一页换个路径也不能多入库；不同页照常入库，封面仍是页码最小的那张。

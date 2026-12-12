@@ -28,6 +28,7 @@ interface OnlineFeedProps {
   emptyTitle: string;
   emptyHint?: string;
   onClearSearch?: () => void;
+  bookmarkMin?: number;
   discovery?: boolean;
   showRanks?: boolean;
   /** 所在分区是否在前台（在线模式 + 当前页）：隐藏时不发请求 */
@@ -59,6 +60,7 @@ export function OnlineFeed({
   emptyTitle,
   emptyHint,
   onClearSearch,
+  bookmarkMin = 0,
   discovery = false,
   showRanks = false,
   active: viewActive = true,
@@ -171,7 +173,8 @@ export function OnlineFeed({
     { items, lastBatchStart, hasMore, loaded, repeatedBatch },
     (item) => matchesOnlineContentFilters(item, contentFilters) && !isOnlineIllustMuted(item, muteTags, muteUsers),
     hasContentFilters,
-  ), [items, lastBatchStart, hasMore, loaded, repeatedBatch, contentFilters, muteTags, muteUsers, hasContentFilters]);
+    bookmarkMin,
+  ), [bookmarkMin, items, lastBatchStart, hasMore, loaded, repeatedBatch, contentFilters, muteTags, muteUsers, hasContentFilters]);
   const visible = useMemo(() => matchingItems.map((item) => {
     const bookmarked = onlineBookmarks[item.illust_id];
     return bookmarked === undefined ? item : { ...item, is_bookmarked: bookmarked };
@@ -265,7 +268,11 @@ export function OnlineFeed({
   // 首屏请求由 effect 发起：在它真正开始前（loaded=false）也按加载中显示，
   // 避免刚切到该分区时闪一下空状态。
   const firstLoading = feed.loadingFirst || (!feed.loaded && !feed.error);
-  const filteredEmpty = hasContentFilters && feed.items.length > 0;
+  const hasFilters = hasContentFilters || bookmarkMin > 0;
+  const filteredEmpty = hasFilters && feed.items.length > 0;
+  const filterHint = bookmarkMin > 0 && !visible.length
+    ? `收藏量下限为 ${bookmarkMin}。${manual ? "可以继续加载下一批，或在顶栏调整筛选条件。" : "可以在顶栏调整筛选条件。"}`
+    : undefined;
   const clearContentFilters = () => void applyContentFilters(ONLINE_CONTENT_FILTER_DEFAULTS);
 
   if (blockedView) return <div className="page-content flex min-h-full flex-col">{blockedView}</div>;
@@ -285,7 +292,7 @@ export function OnlineFeed({
 
       {visible.length === 0 && !firstLoading && !feed.error && (
         <EmptyState title={filteredEmpty ? "当前没有符合筛选条件的作品" : emptyTitle}
-          hint={filteredEmpty ? undefined : emptyHint}>
+          hint={filteredEmpty ? filterHint : emptyHint}>
           {hasContentFilters && !manual && (
             <Button disabled={savingContentFilters} onClick={clearContentFilters}>
               清除内容筛选
@@ -320,10 +327,10 @@ export function OnlineFeed({
         {!loading && !feed.error && feed.hasMore && feed.next && (
           manual ? (
             <>
-              {hasContentFilters && !feed.repeatedBatch && visible.length > 0 && (
+              {hasFilters && !feed.repeatedBatch && visible.length > 0 && (
                 <span role="status" className="text-micro text-text-2">本批没有新增符合筛选条件的作品</span>
               )}
-              <Button onClick={loadMore}>{feed.repeatedBatch ? "再加载一批" : "加载更多"}</Button>
+              <Button onClick={loadMore}>{feed.repeatedBatch || bookmarkMin > 0 ? "再加载一批" : "加载更多"}</Button>
               {hasContentFilters && (
                 <Button disabled={savingContentFilters} onClick={clearContentFilters}>清除内容筛选</Button>
               )}

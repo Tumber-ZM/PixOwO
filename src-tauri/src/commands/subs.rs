@@ -53,20 +53,22 @@ fn known_pixiv_ids(conn: &Connection) -> AppResult<HashSet<i64>> {
     Ok(known)
 }
 
-/// 每件作品已经入库的图片数：和远端 page_count 对比，判断要不要补页。
+/// 订阅会拿到最新的远端总页数。只统计从第 0 页起连续入库的页数，避免漏掉中间的缺页。
 fn local_page_counts(conn: &Connection) -> AppResult<HashMap<i64, i64>> {
     let mut stmt = conn.prepare(
-        "SELECT a.pixiv_id, COUNT(i.id)
+        "SELECT a.pixiv_id, i.page
            FROM artworks a
            LEFT JOIN images i ON i.artwork_id = a.id
           WHERE a.pixiv_id > 0
-          GROUP BY a.id",
+          ORDER BY a.id, i.page",
     )?;
-    let rows = stmt.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))?;
+    let mut rows = stmt.query([])?;
     let mut counts = HashMap::new();
-    for row in rows {
-        let (pixiv_id, pages) = row?;
-        counts.insert(pixiv_id, pages);
+    while let Some(row) = rows.next()? {
+        let next = counts.entry(row.get(0)?).or_insert(0);
+        if row.get::<_, Option<i64>>(1)? == Some(*next) {
+            *next += 1;
+        }
     }
     Ok(counts)
 }
@@ -563,6 +565,22 @@ pub async fn repair_incomplete_images(
     outcome
 }
 
+/// 重复页和越界页不能抵消缺页，例如五页作品的第 0、1、2、3、5 页仍缺第 4 页。
+pub(super) fn repair_targets(conn: &Connection) -> AppResult<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.pixiv_id
+           FROM artworks a
+          WHERE a.pixiv_id > 0
+            AND COALESCE(a.pixiv_status, 'active') <> 'deleted'
+            AND (SELECT COUNT(DISTINCT i.page) FROM images i
+                  WHERE i.artwork_id = a.id AND i.page >= 0
+                    AND i.page < MAX(1, COALESCE(a.page_count, 1))) < MAX(1, COALESCE(a.page_count, 1))
+          ORDER BY a.id",
+    )?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
     let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
@@ -572,19 +590,7 @@ async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
     let data_dir = paths::data_dir()?;
     let mut conn = open_library()?;
 
-    let targets: Vec<i64> = {
-        let mut stmt = conn.prepare(
-            "SELECT a.pixiv_id
-               FROM artworks a
-              WHERE a.pixiv_id > 0
-                AND COALESCE(a.pixiv_status, 'active') <> 'deleted'
-                AND ((SELECT COUNT(*) FROM images i WHERE i.artwork_id = a.id) < a.page_count
-                     OR NOT EXISTS (SELECT 1 FROM images i WHERE i.artwork_id = a.id))
-              ORDER BY a.id",
-        )?;
-        let rows = stmt.query_map([], |row| row.get::<_, i64>(0))?;
-        rows.filter_map(Result::ok).collect()
-    };
+    let targets = repair_targets(&conn)?;
 
     let total = targets.len();
     let mut report = RepairReport {
@@ -628,4 +634,27 @@ async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
     }
 
     Ok(report)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_pages_do_not_count_duplicates_or_skip_gaps() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(crate::db::schema::SCHEMA_SQL).unwrap();
+        conn.execute_batch(
+            "INSERT INTO artworks (id, pixiv_id, page_count) VALUES (1, 101, 3), (2, 102, 1);
+             INSERT INTO images (artwork_id, page, path) VALUES
+                (1, 2, 'two'), (1, 0, 'zero'), (1, 0, 'copy'), (1, 3, 'extra');",
+        )
+        .unwrap();
+        let counts = local_page_counts(&conn).unwrap();
+        assert_eq!(counts[&101], 1);
+        assert_eq!(counts[&102], 0);
+        assert_eq!(repair_targets(&conn).unwrap(), [101, 102]);
+        conn.execute("INSERT INTO images (artwork_id, page, path) VALUES (1, 1, 'one')", []).unwrap();
+        assert_eq!(local_page_counts(&conn).unwrap()[&101], 4);
+        assert_eq!(repair_targets(&conn).unwrap(), [102]);
+    }
 }

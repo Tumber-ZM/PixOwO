@@ -46,7 +46,7 @@ export function SearchView() {
 
   const target = useUi((state) => state.onlineSearchTarget);
   const sort = useUi((state) => state.onlineSearchSort);
-  const bookmarkMin = useUi((state) => state.onlineSearchBookmarkMin);
+  const bookmarkMin = Number(useUi((state) => state.onlineSearchBookmarkMin)) || 0;
   const startDate = useUi((state) => state.onlineSearchStart);
   const endDate = useUi((state) => state.onlineSearchEnd);
 
@@ -94,6 +94,7 @@ export function SearchView() {
     <OnlineFeed
       feedKey={`search:${query}:${target}:${sort}:${bookmarkMin}:${startDate}:${endDate}`}
       active={active}
+      bookmarkMin={bookmarkMin}
       refreshSignal={refreshSignal}
       load={(cursor) =>
         call<OnlinePage>(CMD.onlineSearch, {
@@ -102,7 +103,7 @@ export function SearchView() {
           target,
           startDate: startDate || null,
           endDate: endDate || null,
-          bookmarkMin: Number(bookmarkMin) || null,
+          bookmarkMin: bookmarkMin || null,
           cursor,
         })
       }

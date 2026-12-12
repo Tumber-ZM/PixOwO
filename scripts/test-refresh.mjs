@@ -107,6 +107,34 @@ test("在线内容筛选组合 R18 和 AI，筛空最新批次时保留游标并
   assert.deepEqual(receive([matchingNext], "page-4"), { items: [rows[2], matchingNext], manual: false });
 });
 
+test("搜索保留达到收藏下限的作品，连续筛空时等待手动翻页，切换门槛重置游标", () => {
+  let feed = enter(createFeed("search:1000", 1));
+  const show = (min) => visibleFeedItems(feed, () => true, false, min);
+  const receive = (counts, next) => {
+    const items = counts.map((total_bookmarks, i) => ({ ...illust(feed.items.length + i), total_bookmarks }));
+    feed = feedReducer(feed, { type: "result", requestId: feed.pending.id, session: 1, page: { items, next }, discovery: false });
+  };
+  for (const next of ["page-2", "page-3"]) {
+    receive([0, 999, undefined], next);
+    assert.deepEqual(show(1000), { items: [], manual: true });
+    feed = feedReducer(feed, { type: "loadMore", active: true });
+    assert.equal(feed.pending.cursor, next);
+  }
+  receive([1000, 999, 5001], "page-4");
+  assert.deepEqual(show(1000).items.map((item) => item.total_bookmarks), [1000, 5001]);
+  assert.equal(show(1000).manual, false);
+  assert.equal(show(0).items.length, 9);
+  feed = feedReducer(feed, { type: "loadMore", active: true });
+  receive([100], "page-5");
+  assert.equal(show(1000).manual, true);
+  assert.equal(show(1000).items.length, 2);
+  feed = feedReducer(feed, { type: "enter", key: "search:100", session: 1, active: true });
+  assert.equal(feed.pending.cursor, null);
+  assert.deepEqual(feed.items, []);
+  receive([99], null);
+  assert.deepEqual(show(100), { items: [], manual: false });
+});
+
 test("首次进入只拉首屏，切走再回来不重拉", () => {
   let state = createFeed("recommended", 1);
   [state] = loadFirst(state, [1, 2], "page-2");

@@ -64,14 +64,18 @@ export function visibleFeedItems(
   feed: Pick<FeedState, "items" | "lastBatchStart" | "hasMore" | "loaded" | "repeatedBatch">,
   matches: (item: OnlineIllust) => boolean,
   pauseOnEmptyBatch: boolean,
+  bookmarkMin = 0,
 ) {
   let batchMatches = false;
   const items = feed.items.filter((item, index) => {
+    // Pixiv 可能忽略收藏下限。保留原始批次和游标，让用户能继续翻页。
+    if (bookmarkMin > 0 && !(item.total_bookmarks >= bookmarkMin)) return false;
     if (!matches(item)) return false;
     if (index >= feed.lastBatchStart) batchMatches = true;
     return true;
   });
-  const manual = feed.hasMore && (feed.repeatedBatch || (pauseOnEmptyBatch && feed.loaded && !batchMatches));
+  const pause = pauseOnEmptyBatch || bookmarkMin > 0;
+  const manual = feed.hasMore && (feed.repeatedBatch || (pause && feed.loaded && !batchMatches));
   return { items, manual };
 }
 

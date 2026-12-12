@@ -872,6 +872,19 @@ mod tests {
     }
 
     #[test]
+    fn batch_reports_source_failure_separately_from_missing_artwork() {
+        let (conn, dir, id) = delete_fixture("del-partial");
+        // 目录不能用 remove_file 删除，稳定模拟源文件删除失败。
+        conn.execute("UPDATE images SET path = ?1", [dir.to_string_lossy().as_ref()])
+            .unwrap();
+        let result = batch_delete_with(&conn, &dir, &[id, id + 1], true).unwrap();
+        assert_eq!((result.ok, result.failed), (1, 1));
+        assert_eq!(result.errors.len(), 2);
+        assert!(result.errors[0].contains(dir.to_string_lossy().as_ref()));
+        assert!(dir.join("500_p0.jpg").is_file());
+    }
+
+    #[test]
     fn delete_missing_artwork_is_not_found() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(crate::db::schema::SCHEMA_SQL).unwrap();

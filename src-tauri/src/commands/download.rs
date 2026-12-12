@@ -58,27 +58,6 @@ fn resolve_dest(author_root: &Path, author_name: &str, data: &IllustData) -> (Pa
     }
 }
 
-fn work_exists(dir: &Path, prefix: &str, page_count: i64) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    let names: Vec<String> = entries
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .collect();
-
-    let has = |stem: &str| {
-        IMAGE_EXTENSIONS
-            .iter()
-            .any(|ext| names.iter().any(|name| name == &format!("{stem}.{ext}")))
-    };
-
-    if page_count <= 1 {
-        return has(prefix);
-    }
-    (0..page_count).all(|page| has(&format!("{prefix}{page}")))
-}
-
 #[derive(Debug, Clone)]
 pub struct DownloadedFile {
     pub path: PathBuf,
@@ -113,11 +92,9 @@ pub async fn download_illust(
     let (dest_dir, prefix) = resolve_dest(&author_root, &data.author_name, data);
     let page_count = data.page_count.max(1);
 
-    if work_exists(&dest_dir, &prefix, page_count) {
-        // 文件已经在磁盘上（旧工具下载的 / 上次中断前下好的）：把已有文件返回给
-        // 调用方入库。否则会出现「作品行建了、却没有图片记录、缩略图也生成不了」
-        // 的空壳作品。
-        return Ok(collect_existing(&dest_dir, &prefix));
+    let existing = collect_existing(&dest_dir, &prefix, page_count);
+    if existing.len() as i64 == page_count {
+        return Ok(existing.into_values().collect());
     }
 
     std::fs::create_dir_all(&dest_dir)?;
@@ -125,7 +102,9 @@ pub async fn download_illust(
     let targets: Vec<(usize, PathBuf)> = data
         .image_urls
         .iter()
+        .take(page_count as usize)
         .enumerate()
+        .filter(|(page, _)| !existing.contains_key(&(*page as i64)))
         .map(|(page, url)| {
             let ext = url_extension(url);
             let name = if page_count > 1 {
@@ -160,7 +139,7 @@ pub async fn download_illust(
         file
     });
 
-    let mut files = Vec::with_capacity(targets.len());
+    let mut files: Vec<_> = existing.into_values().collect();
     let mut failures = 0usize;
     let mut last_error: Option<AppError> = None;
     for outcome in join_all(tasks).await {
@@ -189,6 +168,7 @@ pub async fn download_illust(
             data.pixiv_id
         );
     }
+    files.sort_unstable_by_key(|file| file.page);
     Ok(files)
 }
 
@@ -346,38 +326,45 @@ pub(super) fn build_gif_from_zip(
     Ok(())
 }
 
-/// 收集目录里已存在的、属于该作品的文件（按文件名前缀 + `_pN` 页码解析）。
-fn collect_existing(dir: &Path, prefix: &str) -> Vec<DownloadedFile> {
-    let mut out = Vec::new();
+/// 完整性检查和断点续传共用同一批文件。每页只取一张，同页多版本按扩展名表优先级选取。
+fn collect_existing(
+    dir: &Path,
+    prefix: &str,
+    page_count: i64,
+) -> std::collections::BTreeMap<i64, DownloadedFile> {
+    let mut out = std::collections::BTreeMap::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return out;
     };
-
+    let mut candidates = Vec::new();
     for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        let name = entry.file_name();
+        let Some((stem, ext)) = name.to_str().and_then(|s| s.rsplit_once('.')) else {
             continue;
         };
-        if !name.starts_with(prefix) {
-            continue;
-        }
-        let Some((stem, _ext)) = name.rsplit_once('.') else {
+        let Some(suffix) = stem.strip_prefix(prefix) else {
             continue;
         };
-        let page = stem
-            .rsplit_once("_p")
-            .and_then(|(_, rest)| rest.parse::<i64>().ok())
-            .unwrap_or(0);
-        out.push(DownloadedFile {
-            path,
-            page,
-            hash: None,
-        });
+        let page = if page_count == 1 && suffix.is_empty() {
+            0
+        } else {
+            let Ok(page) = suffix.parse::<i64>() else { continue };
+            if page_count <= 1 || !(0..page_count).contains(&page) || suffix != page.to_string() {
+                continue;
+            }
+            page
+        };
+        let Some(priority) = IMAGE_EXTENSIONS.iter().position(|e| e.eq_ignore_ascii_case(ext)) else {
+            continue;
+        };
+        if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            candidates.push((page, priority, entry.path()));
+        }
     }
-
+    candidates.sort_unstable();
+    for (page, _, path) in candidates {
+        out.entry(page).or_insert(DownloadedFile { path, page, hash: None });
+    }
     out
 }
 
@@ -737,6 +724,31 @@ mod tests {
         let (dir, prefix) = resolve_dest(&root, "作者", &data);
         assert_eq!(dir, Path::new("D:\\pics\\作者\\[作者] 标题"));
         assert_eq!(prefix, "[作者] 12345678_p");
+    }
+
+    #[test]
+    fn existing_files_match_exact_work_and_page() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-tmp")
+            .join(format!("existing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let prefix = "[画师_p8] 12345678";
+        for suffix in [
+            ".PNG", ".txt", ".jpg.part", "9.jpg", " 副本.jpg", "_p0.jpg", "_p0.png",
+            "_p1.JPEG", "_p2.jpg.part", "_p2.txt", "_p02.jpg", "_p+2.jpg", "_p-1.jpg",
+            "_p3.webp", "_p10.gif", "_p.jpg", "_p1 extra.png",
+        ] {
+            std::fs::write(dir.join(format!("{prefix}{suffix}")), b"image").unwrap();
+        }
+        std::fs::create_dir_all(dir.join(format!("{prefix}_p2.png"))).unwrap();
+        let single = collect_existing(&dir, prefix, 1);
+        assert_eq!(single.len(), 1);
+        assert_eq!(single[&0].path, dir.join(format!("{prefix}.PNG")));
+        let multi = collect_existing(&dir, &format!("{prefix}_p"), 3);
+        assert_eq!(multi.keys().copied().collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(multi[&0].path, dir.join(format!("{prefix}_p0.jpg")));
+        assert_eq!(multi[&1].path, dir.join(format!("{prefix}_p1.JPEG")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

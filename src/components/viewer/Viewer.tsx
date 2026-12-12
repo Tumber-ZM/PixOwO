@@ -6,8 +6,7 @@ import { useUi } from "../../stores/ui";
 import type { AppError, ArtworkDetail } from "../../types/ipc";
 import { CoverImage } from "../common/CoverImage";
 import { ContextMenu } from "../common/ContextMenu";
-import { Dialog } from "../dialog/Dialog";
-import { Checkbox } from "../ui";
+import { DeleteArtworkDialog } from "../dialog/DeleteArtworkDialog";
 import { FavoritePicker } from "./FavoritePicker";
 import { ViewerFrame } from "./ViewerFrame";
 import { ViewerInfo } from "./ViewerInfo";
@@ -46,8 +45,6 @@ export function Viewer({
   const [error, setError] = useState<AppError | null>(null);
   const [favoriteOpen, setFavoriteOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteFiles, setDeleteFiles] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
@@ -93,20 +90,6 @@ export function Viewer({
     setPage(0);
     setIndex((current) => Math.min(artworkIds.length - 1, current + 1));
   }, [artworkIds.length]);
-
-  const handleDelete = async () => {
-    setBusy(true);
-    try {
-      await call(CMD.deleteArtwork, { artworkId: currentId, deleteFiles });
-      setDeleteOpen(false);
-      onChanged();
-      onClose();
-    } catch (reason: unknown) {
-      setError(isAppError(reason) ? reason : { code: "INTERNAL", message: String(reason) });
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const imagePath = detail?.images[page]?.path ?? null;
   const src = imagePath ? convertFileSrc(imagePath) : null;
@@ -215,20 +198,18 @@ export function Viewer({
         />
       )}
 
-      <Dialog
-        open={deleteOpen}
-        title="删除作品"
-        danger
-        busy={busy}
-        confirmLabel="删除"
-        onCancel={() => setDeleteOpen(false)}
-        onConfirm={handleDelete}
-      >
-        <p>将从库中移除「{detail?.title ?? `Pixiv ${detail?.pixiv_id}`}」。</p>
-        <div className="mt-3">
-          <Checkbox checked={deleteFiles} onChange={setDeleteFiles} label="同时删除本地源文件" />
-        </div>
-      </Dialog>
+      {deleteOpen && currentId !== undefined && (
+        <DeleteArtworkDialog
+          key={currentId}
+          artworkIds={[currentId]}
+          title={detail?.title || (detail ? `Pixiv ${detail.pixiv_id}` : undefined)}
+          onCancel={() => setDeleteOpen(false)}
+          onDone={() => {
+            onChanged();
+            onClose();
+          }}
+        />
+      )}
     </ViewerFrame>
   );
 }
