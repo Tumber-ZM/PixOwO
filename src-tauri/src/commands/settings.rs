@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,8 @@ use crate::models::{
     AccountView, OnlineContentFilterUpdate, OnlineContentFilters, SettingsInput, SettingsView,
 };
 use crate::net::pixiv::web_session_user_id;
-use crate::platform::paths;
+use crate::platform::{credentials, paths};
+use zeroize::Zeroizing;
 
 const DEFAULT_SYNC_DELAY_MS: u32 = 200;
 /// 图片同时下载数默认值：保守起步，设置面板可调（1–8）。
@@ -52,8 +53,12 @@ pub const SETTINGS_FILE_NAME: &str = "settings.json";
 struct AccountFile {
     id: String,
     name: String,
+    #[serde(skip_serializing)]
     refresh_token: String,
+    #[serde(skip_serializing)]
     web_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protected_login: Option<String>,
     online_content_filters: OnlineContentFilters,
     /// Pixiv 用户 ID，由网页登录或成功换票补齐。
     #[serde(default)]
@@ -68,9 +73,13 @@ struct AccountFile {
 #[serde(default)]
 struct SettingsFile {
     image_source_dir: Option<String>,
+    #[serde(skip_serializing)]
     refresh_token: Option<String>,
-    /// Pixiv 网页会话 cookie（PHPSESSID）。只给网页 ajax（discovery）用
+    /// 兼容旧版单账号和单独保存的网页会话。
+    #[serde(skip_serializing)]
     web_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    protected_login: Option<String>,
     /// 多账号列表；旧配置没有该字段，读到时由 `ensure_accounts` 迁移
     accounts: Option<Vec<AccountFile>>,
     /// 当前账号 id；缺失或指向已删除账号时回退到列表第一个
@@ -98,56 +107,97 @@ fn settings_path() -> AppResult<PathBuf> {
     Ok(paths::data_dir()?.join(SETTINGS_FILE_NAME))
 }
 
-fn read_file() -> AppResult<SettingsFile> {
-    let path = settings_path()?;
-    if !path.is_file() {
-        return Ok(SettingsFile::default());
-    }
-    let raw = std::fs::read_to_string(&path)?;
-    match serde_json::from_str::<SettingsFile>(&raw) {
-        Ok(mut file) => {
-            // 旧单 token 配置读到时顺手迁移成账号列表。幂等：迁移只发生一次，
-            // 之后旧字段已清空，不会再触发写盘。
-            if ensure_accounts(&mut file) {
-                let _ = write_file(&file);
-            }
-            Ok(file)
-        }
-        // 解析失败绝不能退回默认值：调用方随后 write_file 会把整份配置覆盖掉。
-        // 先把坏文件备份一份，再明确报错，让用户能修回来。
-        Err(error) => {
-            let backup = backup_broken_settings(&path)?;
-            Err(AppError::internal(format!(
-                "设置文件 {} 解析失败（原文件已备份到 {}）：{error}",
-                path.display(),
-                backup.display()
-            )))
-        }
-    }
+// 每个账号的 token 和网页会话一起加密。换机后无法解密的记录保留密文，
+// 这样改主题、切换账号等无关操作不会抹掉原机器上的登录信息。
+fn unlock_login(value: &str) -> Option<(Option<String>, Option<String>)> {
+    let bytes = credentials::open(value)?;
+    serde_json::from_slice(&bytes).ok()
 }
 
-/// 把无法解析的 settings.json 复制成带时间戳的备份，返回备份路径。
-fn backup_broken_settings(path: &PathBuf) -> AppResult<PathBuf> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-    let backup = path.with_extension(format!("broken-{stamp}.json"));
-    std::fs::copy(path, &backup)?;
-    Ok(backup)
+fn seal_login(token: Option<&str>, session: Option<&str>, target: &mut Option<String>) -> AppResult<()> {
+    if token.is_none_or(str::is_empty) && session.is_none_or(str::is_empty) {
+        return Ok(());
+    }
+    let bytes = Zeroizing::new(serde_json::to_vec(&(token, session))
+        .map_err(|_| AppError::internal("无法编码登录凭据，设置未保存。"))?);
+    *target = Some(credentials::seal(&bytes)?);
+    Ok(())
+}
+
+fn read_file() -> AppResult<SettingsFile> {
+    let path = settings_path()?;
+    if !path.try_exists()? {
+        return Ok(SettingsFile::default());
+    }
+    load_settings(&path, &path)
+}
+
+/// 从旧目录首次导入时，直接生成加密配置，旧版文件由原应用管理。
+pub(crate) fn seed_from(source: &Path, target: &Path) -> AppResult<()> {
+    let _guard = lock_settings_io();
+    if !target.try_exists()? && source.is_file() {
+        load_settings(source, target)?;
+    }
+    Ok(())
+}
+
+fn load_settings(source: &Path, target: &Path) -> AppResult<SettingsFile> {
+    let raw = Zeroizing::new(std::fs::read_to_string(source)?);
+    // 错误文本可能包含输入值。保留原件，只报告位置，避免日志或备份再留一份凭据。
+    let mut file: SettingsFile = serde_json::from_str(&raw).map_err(|error| {
+        AppError::internal(format!(
+            "设置文件 {} 第 {} 行第 {} 列解析失败，原文件已保留。",
+            source.display(), error.line(), error.column()
+        ))
+    })?;
+    let mut migrate = file.refresh_token.is_some() || file.web_session.is_some();
+    if let Some(value) = &file.protected_login {
+        if migrate {
+            return Err(AppError::invalid("设置中存在两份登录凭据，原文件已保留。"));
+        }
+        if let Some((token, session)) = unlock_login(value) {
+            file.refresh_token = token;
+            file.web_session = session;
+            file.protected_login = None;
+        }
+    }
+    for account in file.accounts.iter_mut().flatten() {
+        let plaintext = !account.refresh_token.is_empty() || account.web_session.is_some();
+        migrate |= plaintext;
+        if let Some(value) = &account.protected_login {
+            if plaintext {
+                return Err(AppError::invalid("账号中存在两份登录凭据，原文件已保留。"));
+            }
+            if let Some((token, session)) = unlock_login(value) {
+                account.refresh_token = token.unwrap_or_default();
+                account.web_session = session;
+                account.protected_login = None;
+            }
+        }
+    }
+    if ensure_accounts(&mut file) || migrate || source != target {
+        write_settings(target, &file)?;
+    }
+    Ok(file)
 }
 
 fn write_file(file: &SettingsFile) -> AppResult<()> {
-    let path = settings_path()?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+    write_settings(&settings_path()?, file)
+}
+
+fn write_settings(path: &Path, file: &SettingsFile) -> AppResult<()> {
+    let mut disk = file.clone();
+    seal_login(disk.refresh_token.as_deref(), disk.web_session.as_deref(), &mut disk.protected_login)?;
+    for account in disk.accounts.iter_mut().flatten() {
+        seal_login(Some(&account.refresh_token), account.web_session.as_deref(), &mut account.protected_login)?;
     }
-    let raw = serde_json::to_string_pretty(file)
-        .map_err(|error| AppError::internal(format!("设置序列化失败：{error}")))?;
-    // 先写 .tmp 再改名，写到一半崩溃也不会留下坏 JSON
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, raw)?;
-    std::fs::rename(&temp, &path)?;
+    let parent = path.parent().ok_or_else(|| AppError::internal("设置目录无效"))?;
+    std::fs::create_dir_all(parent)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(tmp.as_file_mut(), &disk)
+        .map_err(|_| AppError::internal("写入设置失败，原文件已保留。"))?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|error| error.error)?;
     Ok(())
 }
 
@@ -195,6 +245,7 @@ fn ensure_accounts(file: &mut SettingsFile) -> bool {
                     name: "账号 1".to_string(),
                     refresh_token: token,
                     web_session,
+                    protected_login: None,
                     online_content_filters: OnlineContentFilters::default(),
                     user_id: None,
                 });
@@ -242,9 +293,12 @@ fn active_account_mut(file: &mut SettingsFile) -> Option<&mut AccountFile> {
         .find(|account| account.id == id)
 }
 
-/// 当前账号的 refresh token；没有账号时返回 None，调用方再回退旧字段。
+/// 仅在没有当前账号时回退到旧字段，避免解密失败时串用旧账号。
 fn current_token(file: &SettingsFile) -> Option<String> {
-    active_account(file).and_then(|account| non_empty(Some(account.refresh_token.clone())))
+    match active_account(file) {
+        Some(account) => non_empty(Some(account.refresh_token.clone())),
+        None => non_empty(file.refresh_token.clone()),
+    }
 }
 
 fn account_web_session(account: &AccountFile) -> Option<&str> {
@@ -293,6 +347,7 @@ fn push_account(
         name,
         refresh_token,
         web_session,
+        protected_login: None,
         online_content_filters: OnlineContentFilters::default(),
         user_id,
     });
@@ -312,9 +367,7 @@ fn set_current_web_session(file: &mut SettingsFile, session: Option<String>) {
 
 fn to_view(file: &SettingsFile) -> SettingsView {
     SettingsView {
-        has_token: current_token(file)
-            .or_else(|| non_empty(file.refresh_token.clone()))
-            .is_some(),
+        has_token: current_token(file).is_some(),
         active_account_id: file.active_account_id.clone(),
         online_content_filters: active_account(file)
             .map(|account| account.online_content_filters)
@@ -359,23 +412,27 @@ fn to_view(file: &SettingsFile) -> SettingsView {
 
 /// 扫描与「收藏订阅」下载共用的图片目录。没配置时返回 None。
 pub fn image_source_dir() -> AppResult<Option<String>> {
+    let _guard = lock_settings_io();
     Ok(non_empty(read_file()?.image_source_dir))
 }
 
 /// 供其它模块读取当前配置（网络客户端等）。
 pub fn view() -> AppResult<SettingsView> {
+    let _guard = lock_settings_io();
     Ok(to_view(&read_file()?))
 }
 
 /// 原始 refresh token，只给网络客户端用，不通过 IPC 暴露。
 /// 优先当前账号；还没迁移的旧配置回退旧字段。
 pub fn refresh_token() -> AppResult<Option<String>> {
+    let _guard = lock_settings_io();
     let file = read_file()?;
-    Ok(current_token(&file).or_else(|| non_empty(file.refresh_token)))
+    Ok(current_token(&file))
 }
 
 /// Pixiv 网页会话 cookie（PHPSESSID）。网页 ajax（discovery）只认这个，不认 App token。
 pub fn web_session() -> AppResult<Option<String>> {
+    let _guard = lock_settings_io();
     let file = read_file()?;
     Ok(current_web_session(&file))
 }
@@ -535,6 +592,13 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
         }
     }
     if let Some(value) = input.web_session {
+        let locked = match active_account(&file) {
+            Some(account) => account.protected_login.is_some(),
+            None => file.protected_login.is_some(),
+        };
+        if locked {
+            return Err(AppError::invalid("无法解密原有凭据，请通过网页登录重新添加账号。"));
+        }
         set_current_web_session(&mut file, non_empty(Some(value)));
     }
     if let Some(value) = input.mode {
@@ -722,6 +786,85 @@ mod tests {
         assert!(view.skipped_version.is_none());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn migrates_all_credentials_once_and_persists_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        std::fs::write(&path, r#"{
+            "accounts":[
+                {"id":"a1","refresh_token":"fixture-one","web_session":"11_cookie"},
+                {"id":"a2","refresh_token":"fixture-two","web_session":"22_cookie"}
+            ],"active_account_id":"a2","theme":"dark"
+        }"#).unwrap();
+        let first = load_settings(&path, &path).unwrap();
+        assert_eq!(current_token(&first).as_deref(), Some("fixture-two"));
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved.matches("dpapi:v1:").count(), 2);
+        for field in ["fixture-", "_cookie", "refresh_token", "web_session"] {
+            assert!(!saved.contains(field));
+        }
+        let mut file = load_settings(&path, &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+        assert_eq!(file.theme.as_deref(), Some("dark"));
+        assert_eq!(current_web_session(&file).as_deref(), Some("22_cookie"));
+        assert!(apply_account_refresh(&mut file, "fixture-one", Some("fixture-new"), Some(11)));
+        file.active_account_id = Some("a1".into());
+        write_settings(&path, &file).unwrap();
+        let restored = load_settings(&path, &path).unwrap();
+        assert_eq!(current_token(&restored).as_deref(), Some("fixture-new"));
+        assert_eq!(current_web_session(&restored).as_deref(), Some("11_cookie"));
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("fixture-new"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn portable_seed_encrypts_before_writing_and_leaves_source_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("old.json");
+        let target = dir.path().join(SETTINGS_FILE_NAME);
+        let raw = r#"{"refresh_token":"legacy-fixture","web_session":"77_example"}"#;
+        std::fs::write(&source, raw).unwrap();
+        seed_from(&source, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), raw);
+        let saved = std::fs::read_to_string(&target).unwrap();
+        assert!(!saved.contains("legacy-fixture") && !saved.contains("77_example"));
+        let file = load_settings(&target, &target).unwrap();
+        assert_eq!(current_token(&file).as_deref(), Some("legacy-fixture"));
+        assert_eq!(current_web_session(&file).as_deref(), Some("77_example"));
+        seed_from(&source, &target).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), saved);
+    }
+
+    #[test]
+    fn unreadable_login_survives_unrelated_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        let raw = r#"{"accounts":[{"id":"a1","protected_login":"dpapi:v1:AAAA"}],"active_account_id":"a1"}"#;
+        std::fs::write(&path, raw).unwrap();
+        let mut file = load_settings(&path, &path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        assert!(!to_view(&file).has_token);
+        assert!(!to_view(&file).has_web_session);
+        file.theme = Some("dark".into());
+        write_settings(&path, &file).unwrap();
+        let restored = load_settings(&path, &path).unwrap();
+        assert_eq!(restored.theme.as_deref(), Some("dark"));
+        assert_eq!(active_account(&restored).unwrap().protected_login.as_deref(), Some("dpapi:v1:AAAA"));
+    }
+
+    #[test]
+    fn invalid_settings_leave_no_extra_plaintext_or_error_details() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(SETTINGS_FILE_NAME);
+        let raw = r#"{"refresh_token":"fixture-secret","accounts":"fixture-secret"}"#;
+        std::fs::write(&path, raw).unwrap();
+        let error = load_settings(&path, &path).unwrap_err();
+        assert!(!error.message.contains("fixture-secret"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn content_filters_follow_the_active_account_after_reloading() {
         use crate::models::ContentFilter::{Hide, Only};
@@ -807,6 +950,7 @@ mod tests {
                 name: "账号 1".to_string(),
                 refresh_token: "t1".to_string(),
                 web_session: None,
+                protected_login: None,
                 online_content_filters: OnlineContentFilters::default(),
                 user_id: None,
             }]),
@@ -1022,6 +1166,7 @@ mod tests {
                 name: "账号 2".to_string(),
                 refresh_token: "t".to_string(),
                 web_session: None,
+                protected_login: None,
                 online_content_filters: OnlineContentFilters::default(),
                 user_id: None,
             },
@@ -1030,6 +1175,7 @@ mod tests {
                 name: "账号 7".to_string(),
                 refresh_token: "t".to_string(),
                 web_session: None,
+                protected_login: None,
                 online_content_filters: OnlineContentFilters::default(),
                 user_id: None,
             },

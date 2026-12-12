@@ -1688,6 +1688,41 @@ mod tests {
     }
 
     #[test]
+    fn app_list_prefers_the_single_or_first_page_original() {
+        let page = parse_online_page(&serde_json::json!({"illusts": [
+            {
+                "id": 1,
+                "meta_single_page": {"original_image_url": "single.png"},
+                "image_urls": {"original": "legacy.jpg", "large": "large.jpg"}
+            },
+            {
+                "id": 2,
+                "meta_single_page": {"original_image_url": " "},
+                "meta_pages": [
+                    {"image_urls": {"original": "p0.png"}},
+                    {"image_urls": {"original": "p1.png"}}
+                ],
+                "image_urls": {"original": "legacy.jpg"}
+            },
+            {
+                "id": 3,
+                "meta_pages": [{"image_urls": {"original": ""}}],
+                "image_urls": {"original": "legacy.jpg"}
+            },
+            {
+                "id": 4,
+                "meta_pages": [{}, {"image_urls": {"original": "p1.png"}}],
+                "image_urls": {"large": "large.jpg"}
+            }
+        ]}));
+        assert_eq!(page.items[0].url_original, "single.png");
+        assert_eq!(page.items[0].url_large, "large.jpg");
+        assert_eq!(page.items[1].url_original, "p0.png");
+        assert_eq!(page.items[2].url_original, "legacy.jpg");
+        assert!(page.items[3].url_original.is_empty());
+    }
+
+    #[test]
     fn discovery_thumbnail_populates_distinct_medium_and_large_images() {
         let thumbnail = "https://i.pximg.net/c/250x250_80_a2/custom-thumb/img/2025/01/02/03/04/05/42_p0_custom1200.jpg";
         let body = serde_json::json!({"id": "42", "url": thumbnail});
@@ -3130,7 +3165,17 @@ fn parse_online_illust(value: &Value) -> Option<OnlineIllust> {
         url_square: image("square_medium"),
         url_medium: image("medium"),
         url_large: image("large"),
-        url_original: image("original"),
+        url_original: [
+            "/meta_single_page/original_image_url",
+            "/meta_pages/0/image_urls/original",
+            "/image_urls/original",
+        ]
+        .iter()
+        .filter_map(|path| value.pointer(path).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|url| !url.is_empty())
+        .unwrap_or_default()
+        .to_owned(),
         width: value.get("width").and_then(Value::as_i64).unwrap_or(0),
         height: value.get("height").and_then(Value::as_i64).unwrap_or(0),
         page_count: value.get("page_count").and_then(Value::as_i64).unwrap_or(1),

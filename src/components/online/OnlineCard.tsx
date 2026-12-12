@@ -1,8 +1,9 @@
 import { Bookmark, Download } from "lucide-react";
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
+import { createPreviewLoader, selectPreview } from "../../lib/onlinePreview";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { muteTag, muteUser } from "../../lib/mute";
 import { openIllustPage } from "../../lib/pixivWeb";
@@ -21,10 +22,11 @@ interface OnlineCardProps {
   onOpen: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
   bookmarked: boolean;
-  resolveOriginal?: boolean;
 }
 
-function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, resolveOriginal }: OnlineCardProps) {
+const observePreview = createPreviewLoader((illustId) => call<OnlineDetail>(CMD.onlineIllustDetail, { illustId }));
+
+function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked }: OnlineCardProps) {
   const { previewQuality } = useOnlineAuth();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [tagPicker, setTagPicker] = useState(false);
@@ -32,42 +34,18 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, re
   const [muteError, setMuteError] = useState<string | null>(null);
 
   const cardRef = useRef<HTMLDivElement>(null);
-  const [resolvedOriginal, setResolvedOriginal] = useState<string | null>(null);
-  const needsOriginal = resolveOriginal && previewQuality === "original" && !item.url_original;
+  const source = useMemo(() => selectPreview(item, previewQuality), [
+    item.illust_id, item.url_square, item.url_medium, item.url_large, item.url_original, previewQuality,
+  ]);
+  const [ready, setReady] = useState<{ source: typeof source; url: string } | null>(null);
 
   useEffect(() => {
     const card = cardRef.current;
-    if (!card || !needsOriginal || resolvedOriginal !== null) return;
+    if (card) return observePreview(card, source, (url) => setReady({ source, url }));
+  }, [source]);
 
-    let cancelled = false;
-    // 发现列表的原图地址可从详情补齐，只在原图档的卡片进入视口时请求。
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry?.isIntersecting) return;
-      observer.disconnect();
-      call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: item.illust_id }).then(
-        (detail) => {
-          if (!cancelled) setResolvedOriginal(detail.original_urls[0] ?? "");
-        },
-        () => {
-          if (!cancelled) setResolvedOriginal("");
-        },
-      );
-    });
-    observer.observe(card);
-    return () => {
-      cancelled = true;
-      observer.disconnect();
-    };
-  }, [item.illust_id, needsOriginal, resolvedOriginal]);
-
-  const fallback = item.url_medium || item.url_square;
-  const large = item.url_large || fallback;
-  let preferred: string | null = previewQuality === "large" ? large : fallback;
-  if (previewQuality === "original") {
-    preferred = needsOriginal && resolvedOriginal === null
-      ? null
-      : item.url_original || resolvedOriginal || large;
-  }
+  // 卡片复用或切换画质时，旧地址不能触发新一轮图片 IPC。
+  const preferred = ready?.source === source ? ready.url : null;
   const { src, error: imageError, retry, handleImageError } = useOnlineImage(preferred);
   const ratio = item.width > 0 && item.height > 0 ? item.width / item.height : undefined;
 

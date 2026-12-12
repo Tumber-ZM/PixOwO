@@ -17,7 +17,7 @@ use crate::net::pixiv::{
 use crate::platform::paths;
 
 const API_BASE: &str = "https://app-api.pixiv.net";
-const CACHE_DIR_NAME: &str = "online_cache";
+pub(crate) const CACHE_DIR_NAME: &str = "online_cache";
 /// 在线图片缓存上限：超过就按最旧优先删到 80%，避免每张新图都扫一遍目录
 const CACHE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 

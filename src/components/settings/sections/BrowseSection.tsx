@@ -103,7 +103,7 @@ export function BrowseSection({
       >
         <Field
           label="列表画质"
-          description="列表缩略图：中图 540px 单张约 45 KB，大图 1200px 约 195 KB，原图可达数 MB。"
+          description="中图约 540px，大图约 1200px。原图单张可达数 MB，若无法取得原图地址则显示大图。"
         >
           <SegmentedControl
             value={previewQuality}

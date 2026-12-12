@@ -170,7 +170,7 @@ export function NetworkSection({
     <div className="flex flex-col gap-5">
       <SectionCard
         title="账号"
-        description="在下方点击「网页登录添加账号」可保存 R18 发现使用的网页会话。"
+        description="Windows 会为当前用户加密保存 Token 和网页会话。换电脑或更换 Windows 用户后，请重新登录。"
       >
         <div className="flex flex-col gap-2 pt-3">
           {accounts.length === 0 && (
@@ -194,7 +194,7 @@ export function NetworkSection({
                   )}
                 </p>
                 <p className="mt-0.5 text-micro text-text-2">
-                  {account.has_token ? "token 已保存" : "缺少 token"} ·{" "}
+                  {account.has_token ? "Token 已保存" : "凭据不可用，请重新登录"} ·{" "}
                   {account.has_web_session ? "网页会话已保存" : "无网页会话"}
                 </p>
               </div>
@@ -260,7 +260,7 @@ export function NetworkSection({
         <p className="mt-2 text-micro text-text-2">
           {hasWebSession
             ? "当前账号已保存网页会话"
-            : "当前账号尚未保存网页会话"}
+            : "使用 R18 发现需要网页会话，请点击「网页登录添加账号」。"}
         </p>
         {webLoginMessage && <p className="mt-1 text-micro text-text-2">{webLoginMessage}</p>}
         {selfCheck && <p className="mt-1 break-all text-micro text-text-2">{selfCheck}</p>}

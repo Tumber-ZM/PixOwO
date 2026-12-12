@@ -307,7 +307,6 @@ export function OnlineFeed({
           items={visible}
           onOpen={handleOpen}
           onBookmark={toggleBookmark}
-          resolveOriginal={discovery}
           ranks={ranks}
         />
       )}

@@ -38,9 +38,13 @@ md-5 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 gif = "0.13"
 tempfile = "3"
+zeroize = "1"
 # 只开启实际会遇到的图片格式，避免把整棵 codec 树都编译进来（编译时间会翻倍）
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
+[target.'cfg(windows)'.dependencies]
+base64 = "0.22"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 # 本机 MSVC 14.44 编译 bundled SQLite 时，cl.exe 带 `-Z7` 会报
 # D8050（cannot execute 'c1.dll': failed to get command line into debug records）。

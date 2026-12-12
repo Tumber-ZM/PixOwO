@@ -45,7 +45,11 @@ pub fn run() {
             // 便携数据目录：先把目录铺好，并把旧的 settings.json 复制过来一份，
             // 避免换到 exe 旁以后图片目录/代理/token 全部丢失（库不迁移）。
             let _ = platform::paths::ensure_dirs();
-            seed_settings_from_appdata();
+            if let Err(error) = seed_settings_from_appdata() {
+                if let Ok(mut notice) = app.state::<commands::StartupNotice>().0.lock() {
+                    *notice = Some(format!("旧设置导入失败，原文件已保留。{}", error.message));
+                }
+            }
 
             // 老库升级：启动时补跑一次幂等迁移（只建表/补列/丢掉旧索引，
             // 不做全库去重）。修掉旧索引时留个提示，让用户跑一次「校验图片」。
@@ -65,7 +69,7 @@ pub fn run() {
                 }
             }
 
-            // 启动时把数据目录和用户配置的图片目录加进 asset 协议白名单
+            // 放行图片缓存和用户配置的图片目录。
             allow_image_dir(app.handle());
             Ok(())
         })
@@ -166,36 +170,28 @@ fn focus_main(app: &tauri::AppHandle) {
     }
 }
 
-/// 把数据目录和设置里的图片目录写进 asset 协议白名单。
-///
-/// tauri.conf.json 只静态放行了 `%APPDATA%`；便携模式下数据目录在 exe 旁边，
-/// 原图又在用户自己选的图片目录里，都需要运行时补授权，否则显示空白。
+/// asset 协议只需要访问图片。即使用户把图片目录选在数据目录上层，也拒绝读取配置。
 fn allow_image_dir(app: &tauri::AppHandle) {
     if let Ok(data) = platform::paths::data_dir() {
-        let _ = app.asset_protocol_scope().allow_directory(&data, true);
+        let scope = app.asset_protocol_scope();
+        let _ = scope.forbid_file(data.join(commands::settings::SETTINGS_FILE_NAME));
+        for dir in ["thumbnails", "avatars", commands::online::CACHE_DIR_NAME] {
+            let _ = scope.allow_directory(data.join(dir), true);
+        }
     }
     if let Ok(Some(dir)) = commands::settings::image_source_dir() {
         let _ = app.asset_protocol_scope().allow_directory(dir, true);
     }
 }
 
-/// 便携模式首次启动时，把旧 `%APPDATA%\pixiv_archive_desktop\settings.json`
-/// 复制到 exe 旁的 data 目录：只带配置（图片目录/代理/token），不搬库。
-fn seed_settings_from_appdata() {
-    let Ok(data) = platform::paths::data_dir() else {
-        return;
-    };
-    let target = data.join("settings.json");
-    if target.is_file() {
-        return;
-    }
+/// 便携版首次导入旧配置时先加密凭据，避免在新目录中留下明文副本。
+fn seed_settings_from_appdata() -> error::AppResult<()> {
     let Some(appdata) = std::env::var_os("APPDATA") else {
-        return;
+        return Ok(());
     };
     let source = std::path::PathBuf::from(appdata)
         .join(platform::paths::APP_DIR_NAME)
-        .join("settings.json");
-    if source.is_file() {
-        let _ = std::fs::copy(&source, &target);
-    }
+        .join(commands::settings::SETTINGS_FILE_NAME);
+    let target = platform::paths::data_dir()?.join(commands::settings::SETTINGS_FILE_NAME);
+    commands::settings::seed_from(&source, &target)
 }

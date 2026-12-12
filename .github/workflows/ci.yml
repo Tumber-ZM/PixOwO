@@ -43,6 +43,11 @@ jobs:
       - name: Task timeline tests
         run: pnpm run test:tasks
 
+      - name: Online feed and preview tests
+        run: |
+          pnpm run test:refresh
+          pnpm run test:preview
+
       # tsc + vite build；dist 也是 tauri::generate_context! 编译期需要的产物。
       - name: Frontend build
         run: pnpm run build
