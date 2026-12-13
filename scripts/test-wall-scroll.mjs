@@ -1,0 +1,143 @@
+// 用实际的本地作品列表和浏览器滚动锚定行为验证触底追加。无需读写图库。
+import { build } from "vite";
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const browser = process.env.BROWSER_BIN || [
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "/usr/bin/chromium",
+  "/usr/bin/google-chrome",
+].find((file) => existsSync(file));
+if (!browser) throw Error("请用 BROWSER_BIN 指定 Edge 或 Chrome 路径");
+
+const entry = resolve("wall-scroll-test.jsx").replaceAll("\\", "/");
+const fixture = `
+import { createRoot } from "react-dom/client";
+import { ArtworkList } from "./src/components/wall/ArtworkList";
+import { useUi } from "./src/stores/ui";
+import "./src/styles/global.css";
+
+const root = document.querySelector(".view-scroll");
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const pages = [];
+let shortPage = false;
+window.__TAURI_INTERNALS__ = {
+  convertFileSrc: path => path,
+  invoke: async (cmd, args) => {
+    if (!args?.query?.page) return null;
+    const { page, page_size } = args.query;
+    pages.push(page);
+    await wait(50);
+    // 短页让哨兵在追加后仍留在 800px 预加载范围内。
+    const count = shortPage && page === 2 ? 1 : page_size;
+    const items = Array.from({ length: count }, (_, i) => {
+      const id = (page - 1) * page_size + i + 1;
+      return { id, pixiv_id: id, title: String(id), author_name: "test",
+        page_count: 1, cover_width: 300, cover_height: 200 + (id % 5) * 50 };
+    });
+    return { items, page, total: page_size * 5, total_pages: 5 };
+  },
+};
+const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
+window.onerror = message => send({ error: String(message) });
+async function check(layout, short = false) {
+  shortPage = short;
+  pages.length = 0;
+  useUi.setState({ layout });
+  const mount = document.createElement("div");
+  mount.style.height = "100%";
+  root.replaceChildren(mount);
+  const app = createRoot(mount);
+  app.render(<ArtworkList />);
+  const until = async condition => {
+    for (let n = 0; n < 100; n++) {
+      if (condition()) return;
+      await wait(30);
+    }
+    throw Error(layout + " 超时，页码 " + pages + "，内容 " + root.innerText.slice(-120));
+  };
+  await until(() => root.scrollHeight > 2 * root.clientHeight);
+  await wait(200);
+  for (const page of [2, 3]) {
+    if (short && page === 3) {
+      // 先离开预加载区，再进入才能触发下一页。
+      root.scrollTop = 0;
+      await wait(150);
+    }
+    const height = root.scrollHeight;
+    root.scrollTop = height;
+    const top = root.scrollTop;
+    await until(() => root.scrollHeight > height);
+    await wait(500);
+    if (Math.abs(root.scrollTop - top) > 1 || pages.join() !== [1, 2, 3].slice(0, page).join()) {
+      throw Error(layout + " scrollTop " + top + " -> " + root.scrollTop + ", pages " + pages);
+    }
+  }
+  app.unmount();
+  return layout + (short ? " short page" : "") + " passed";
+}
+(async () => {
+  const results = [];
+  for (const layout of ["grid", "masonry"]) {
+    try { results.push(await check(layout)); }
+    catch (error) { results.push(String(error)); }
+  }
+  results.push(await check("grid", true));
+  send(results.every(value => value.endsWith("passed")) ? results : {error: results.join("; ")});
+})().catch(error => send({ error: String(error) }));
+`;
+
+const bundle = await build({
+  configFile: false, logLevel: "error",
+  oxc: { jsx: { runtime: "automatic" } },
+  plugins: [{
+    name: "wall-scroll-fixture",
+    resolveId(id) { if (id.endsWith("wall-scroll-test.jsx")) return entry; },
+    load(id) { if (id === entry) return fixture; },
+  }],
+  build: { write: false, lib: { entry, formats: ["iife"], name: "WallScrollTest" } },
+  define: { "process.env.NODE_ENV": '"production"' },
+});
+const output = [bundle].flat()[0].output;
+const js = output.find(file => file.type === "chunk").code;
+const css = output.find(file => file.fileName.endsWith(".css")).source;
+const profile = mkdtempSync(join(tmpdir(), "pixowo-wall-"));
+const { promise, resolve: finish, reject: fail } = Promise.withResolvers();
+const server = createServer((req, res) => {
+  if (req.url === "/result" && req.method === "POST") {
+    let data = "";
+    req.on("data", chunk => { data += chunk; });
+    req.on("end", () => {
+      res.end();
+      const result = JSON.parse(data);
+      if (result.error) fail(Error(result.error));
+      else finish(result);
+    });
+  } else if (req.url === "/test.js") {
+    res.setHeader("Content-Type", "text/javascript");
+    res.end(js);
+  } else {
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.end('<!doctype html><style>' + css + '</style><div class="view-scroll" style="height:640px;overflow:auto;width:980px"></div><script src="/test.js"></script>');
+  }
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const child = spawn(browser, [
+  "--headless=new", "--disable-gpu", "--no-first-run", "--window-size=1100,800",
+  "--user-data-dir=" + profile, "http://127.0.0.1:" + server.address().port,
+], { windowsHide: true, stdio: "ignore" });
+child.once("error", fail);
+const timer = setTimeout(() => fail(Error("浏览器测试超时")), 60000);
+try {
+  console.log(await promise);
+} finally {
+  clearTimeout(timer);
+  server.close();
+  child.kill();
+  if (child.exitCode == null && !child.signalCode) await new Promise(resolve => child.once("exit", resolve));
+  rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}

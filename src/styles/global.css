@@ -515,6 +515,11 @@ a {
   }
 }
 
+/* 底部哨兵和加载提示随分页下移，不能让浏览器用它们锚定滚动位置。 */
+.artwork-list-content {
+  overflow-anchor: none;
+}
+
 /* 网格预留标题和作者两行。卡片由 ArtworkWall 定位，滚动条高度与已挂载数无关。 */
 .virtual-wall {
   --wall-caption: 44px;

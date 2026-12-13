@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Images, Loader2, ScanLine, Search } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -233,21 +233,28 @@ export function ArtworkList({
     setRequest({ ...request, retry: request.retry + 1 });
   };
 
-  // 底部哨兵：出现即加载下一批。提前 800px 预取，滚动时才不会卡顿。
+  // 追加一页只更新回调。重新 observe 会把仍在预取区的哨兵当成一次新进入。
+  const latestLoadMore = useRef(loadMore);
+  useLayoutEffect(() => {
+    latestLoadMore.current = loadMore;
+  }, [loadMore]);
+
+  const observeMore = active && items.length > 0 && !error && loadedPage < totalPages;
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!active || !sentinel || error) return;
+    const root = sentinel?.closest<HTMLElement>(".view-scroll");
+    if (!observeMore || !sentinel || !root) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0]?.isIntersecting) loadMore();
+        if (entries[entries.length - 1]?.isIntersecting) latestLoadMore.current();
       },
-      { rootMargin: "800px 0px" },
+      { root, rootMargin: "0px 0px 800px 0px" },
     );
 
     observer.observe(sentinel);
     return () => observer.disconnect();
-  }, [active, error, loadMore]);
+  }, [observeMore, listKey]);
 
   const selectAll = useCallback(() => setSelected(new Set(items.map((card) => card.id))), [items]);
 
@@ -354,7 +361,7 @@ export function ArtworkList({
         )}
       />
       <div
-        className="page-content flex flex-1 flex-col"
+        className="page-content artwork-list-content flex flex-1 flex-col"
         onContextMenu={(event) => {
           const target = event.target as HTMLElement | null;
           if (target?.closest(".wall-card, .wall-tile")) return;
