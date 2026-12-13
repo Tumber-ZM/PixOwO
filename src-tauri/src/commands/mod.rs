@@ -15,7 +15,7 @@ pub mod task;
 pub mod thumbnails;
 pub mod update;
 pub mod web_login;
-mod webm;
+pub(crate) mod webm;
 
 use std::sync::Mutex;
 

@@ -50,6 +50,7 @@ interface SettingsSnapshot {
   onlineDelay: string;
   checkOnStart: boolean;
   ugoiraWebm: boolean;
+  ffmpegDir: string;
   autoDownloadOnBookmark: boolean;
 }
 
@@ -178,6 +179,7 @@ export function SettingsPanel() {
   const [about, setAbout] = useState<AppInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [updateMessage, setUpdateMessage] = useState<string | null>(null);
+  const [ffmpegDir, setFfmpegDir] = useState("");
   const [ugoiraWebm, setUgoiraWebm] = useState(false);
   const [checkOnStart, setCheckOnStart] = useState(true);
 
@@ -232,6 +234,7 @@ export function SettingsPanel() {
         setOnlineDelay(String(view.online_api_delay_ms));
         setCheckOnStart(view.check_update_on_start);
         setUgoiraWebm(view.ugoira_webm);
+        setFfmpegDir(view.ffmpeg_dir ?? "");
         setAutoDownloadOnBookmark(view.online_auto_download_on_bookmark);
         setHasWebSession(view.has_web_session);
         setToken("");
@@ -254,6 +257,7 @@ export function SettingsPanel() {
           onlineConcurrency: String(view.online_concurrency),
           onlineDelay: String(view.online_api_delay_ms),
           ugoiraWebm: view.ugoira_webm,
+          ffmpegDir: view.ffmpeg_dir ?? "",
           checkOnStart: view.check_update_on_start,
           autoDownloadOnBookmark: view.online_auto_download_on_bookmark,
         });
@@ -313,6 +317,7 @@ export function SettingsPanel() {
         online_api_delay_ms: Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600))),
         check_update_on_start: checkOnStart,
         ugoira_webm: ugoiraWebm,
+        ffmpeg_dir: ffmpegDir,
         online_auto_download_on_bookmark: autoDownloadOnBookmark,
       };
       // token 框只用于「添加账号」：留空表示这次不新增账号
@@ -340,6 +345,7 @@ export function SettingsPanel() {
         onlineDelay: String(Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600)))),
         checkOnStart,
         ugoiraWebm,
+        ffmpegDir,
         autoDownloadOnBookmark,
       });
       // 收藏触发读的是全局状态，保存成功后立刻同步
@@ -375,6 +381,7 @@ export function SettingsPanel() {
       onlineConcurrency !== snapshot.onlineConcurrency ||
       onlineDelay !== snapshot.onlineDelay ||
       ugoiraWebm !== snapshot.ugoiraWebm ||
+      ffmpegDir !== snapshot.ffmpegDir ||
       checkOnStart !== snapshot.checkOnStart ||
       autoDownloadOnBookmark !== snapshot.autoDownloadOnBookmark ||
       // token 输入框留空表示「不新增账号」，填了就是未保存的改动
@@ -395,6 +402,7 @@ export function SettingsPanel() {
     setOnlineConcurrency(snapshot.onlineConcurrency);
     setOnlineDelay(snapshot.onlineDelay);
     setUgoiraWebm(snapshot.ugoiraWebm);
+    setFfmpegDir(snapshot.ffmpegDir);
     setCheckOnStart(snapshot.checkOnStart);
     setAutoDownloadOnBookmark(snapshot.autoDownloadOnBookmark);
     setToken("");
@@ -666,6 +674,8 @@ export function SettingsPanel() {
         return (
           <GeneralSection
             ugoiraWebm={ugoiraWebm}
+            ffmpegDir={ffmpegDir}
+            onFfmpegDirChange={setFfmpegDir}
             onUgoiraWebmChange={setUgoiraWebm}
             dir={dir}
             onDirChange={setDir}

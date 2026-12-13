@@ -37,6 +37,7 @@ export const CMD = {
   exportDataBundle: "export_data_bundle",
   importDataBundle: "import_data_bundle",
   relinkImages: "relink_images",
+  checkFfmpeg: "check_ffmpeg",
   getSettings: "get_settings",
   saveSettings: "save_settings",
   // 多账号

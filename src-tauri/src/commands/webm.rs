@@ -11,16 +11,29 @@ pub(super) fn is_webm(path: &Path) -> bool {
 }
 
 fn tool(name: &str) -> Option<Command> {
+    let dir = super::settings::ffmpeg_dir().ok()?;
+    resolve(name, dir.as_deref())
+}
+
+fn resolve(name: &str, dir: Option<&str>) -> Option<Command> {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let beside_app = std::env::current_exe().ok()?.with_file_name(&file);
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    let path = std::iter::once(beside_app)
-        .chain(
-            std::env::split_paths(&paths)
-                .filter(|dir| dir.is_absolute())
-                .map(|dir| dir.join(&file)),
-        )
-        .find(|path| path.is_file())?;
+    let path = if let Some(dir) = dir {
+        let dir = Path::new(dir);
+        if !dir.is_absolute() || !dir.join(&file).is_file() {
+            return None;
+        }
+        dir.join(&file)
+    } else {
+        std::iter::once(beside_app)
+            .chain(
+                std::env::split_paths(&paths)
+                    .filter(|dir| dir.is_absolute())
+                    .map(|dir| dir.join(&file)),
+            )
+            .find(|path| path.is_file())?
+    };
     let mut command = Command::new(path);
     #[cfg(windows)]
     {
@@ -72,6 +85,65 @@ fn run(command: &mut Command, timeout_secs: u64) -> std::io::Result<std::process
             stderr: err.join().unwrap()?,
         })
     })
+}
+
+#[derive(serde::Serialize)]
+pub struct FfmpegInfo {
+    path: Option<String>,
+    version: Option<String>,
+    probe: bool,
+    error: Option<String>,
+}
+
+fn tool_version(name: &str, dir: Option<&str>) -> Option<String> {
+    let output = run(resolve(name, dir)?.arg("-version"), 30).ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut words = text.split_whitespace();
+    if words.next()? != name || words.next()? != "version" {
+        return None;
+    }
+    Some(words.next()?.to_owned())
+}
+
+fn detect(dir: Option<&str>) -> FfmpegInfo {
+    let mut info = FfmpegInfo {
+        path: None,
+        version: None,
+        probe: false,
+        error: None,
+    };
+    let Some(mut command) = resolve("ffmpeg", dir) else {
+        info.error = Some("未找到 FFmpeg，请选择含 ffmpeg.exe 的目录".into());
+        return info;
+    };
+    info.path = Some(command.get_program().to_string_lossy().into_owned());
+    info.version = tool_version("ffmpeg", dir);
+    match run(command.arg("-encoders"), 30) {
+        Ok(out) if out.status.success() => {
+            if !String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some("libvpx-vp9"))
+            {
+                info.error = Some("当前版本缺少 libvpx-vp9 编码器".into());
+            }
+        }
+        Ok(_) => info.error = Some("无法读取 FFmpeg 编码器列表".into()),
+        Err(e) => info.error = Some(format!("FFmpeg 检测失败，{e}")),
+    }
+    if info.error.is_none() {
+        info.probe = tool_version("ffprobe", dir).is_some();
+    }
+    info
+}
+
+#[tauri::command]
+pub async fn check_ffmpeg(dir: Option<String>) -> AppResult<FfmpegInfo> {
+    tokio::task::spawn_blocking(move || detect(dir.as_deref()))
+        .await
+        .map_err(|e| AppError::internal(format!("检测 FFmpeg 失败，{e}")))
 }
 
 pub(super) fn dimensions(path: &Path) -> Option<(u32, u32)> {
@@ -221,6 +293,29 @@ pub(super) fn encode(zip: &Path, frames: &[UgoiraFrame], work: &Path) -> AppResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_directory_does_not_fall_back_to_path() {
+        let empty = tempfile::tempdir().unwrap();
+        let info = detect(Some(empty.path().to_str().unwrap()));
+        assert!(info.path.is_none() && info.error.is_some());
+    }
+
+    #[test]
+    #[ignore = "需要带 libvpx 的 FFmpeg 和 ffprobe"]
+    fn detects_installed_tools() {
+        let info = detect(None);
+        assert!(info.error.is_none(), "{:?}", info.error);
+        assert!(info.version.is_some(), "未读到 FFmpeg 版本");
+        assert!(info.probe, "未读到 ffprobe 版本");
+        let path = PathBuf::from(info.path.unwrap());
+        assert_eq!(
+            resolve("ffmpeg", path.parent().unwrap().to_str())
+                .unwrap()
+                .get_program(),
+            path
+        );
+    }
 
     #[test]
     #[ignore = "需要带 libvpx 的 FFmpeg 和 ffprobe"]

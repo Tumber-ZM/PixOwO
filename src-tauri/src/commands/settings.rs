@@ -102,6 +102,7 @@ struct SettingsFile {
     #[serde(default)]
     online_auto_download_on_bookmark: Option<bool>,
     ugoira_webm: Option<bool>,
+    ffmpeg_dir: Option<String>,
 }
 
 fn settings_path() -> AppResult<PathBuf> {
@@ -409,6 +410,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
         skipped_version: file.skipped_version.clone(),
         online_auto_download_on_bookmark: file.online_auto_download_on_bookmark.unwrap_or(false),
         ugoira_webm: file.ugoira_webm.unwrap_or(false),
+        ffmpeg_dir: file.ffmpeg_dir.clone(),
     }
 }
 
@@ -416,6 +418,11 @@ fn to_view(file: &SettingsFile) -> SettingsView {
 pub fn image_source_dir() -> AppResult<Option<String>> {
     let _guard = lock_settings_io();
     Ok(non_empty(read_file()?.image_source_dir))
+}
+
+pub(super) fn ffmpeg_dir() -> AppResult<Option<String>> {
+    let _guard = lock_settings_io();
+    Ok(non_empty(read_file()?.ffmpeg_dir))
 }
 
 /// 供其它模块读取当前配置（网络客户端等）。
@@ -649,6 +656,9 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     if let Some(value) = input.skipped_version {
         file.skipped_version = non_empty(Some(value));
     }
+    if let Some(value) = input.ffmpeg_dir {
+        file.ffmpeg_dir = non_empty(Some(value));
+    }
     if let Some(value) = input.ugoira_webm {
         file.ugoira_webm = Some(value);
     }
@@ -789,6 +799,8 @@ mod tests {
         let view = to_view(&SettingsFile::default());
         assert!(!view.has_token);
         assert!(view.image_source_dir.is_none());
+        assert!(view.ffmpeg_dir.is_none());
+        assert!(!view.ugoira_webm);
         assert_eq!(view.mode, "system");
         assert_eq!(view.sync_delay_ms, DEFAULT_SYNC_DELAY_MS);
         assert_eq!(view.image_concurrency, DEFAULT_IMAGE_CONCURRENCY);

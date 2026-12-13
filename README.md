@@ -45,7 +45,7 @@ pnpm tauri build --no-bundle      # 打包便携版 exe
 
 在「设置 → 通用 → 动图保存格式」中可选择 GIF（默认）或 WebM（VP9）。这个选项适用于新下载和收藏订阅，已有文件保持原格式。两种格式都能通过「动图」筛选。在本地查看器中，WebM 默认静音循环播放，点击画面可暂停或继续。
 
-WebM 编码和首帧缩略图需要 FFmpeg，读取尺寸需要 ffprobe。请将支持 `libvpx-vp9` 的 `ffmpeg.exe` 和配套的 `ffprobe.exe` 放到 `PixOwO.exe` 同一目录，或将它们所在的目录加入系统 PATH 后重启应用。未安装时仍可导入已有 WebM，播放能力取决于 WebView2。
+WebM 编码和首帧缩略图需要 FFmpeg，读取尺寸需要 ffprobe。选中 WebM 后，下方会显示检测结果。可选择包含两个工具的目录，保存后生效。恢复自动检测时，请将支持 `libvpx-vp9` 的 `ffmpeg.exe` 和配套的 `ffprobe.exe` 放到 `PixOwO.exe` 同一目录，或将它们所在的目录加入系统 PATH 后重启应用。未安装时仍可导入已有 WebM，播放能力取决于 WebView2。
 
 ### 在线浏览并下载作品
 

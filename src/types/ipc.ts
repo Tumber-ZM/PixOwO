@@ -284,6 +284,7 @@ export interface SettingsView {
   /** 在线模式收藏后自动下载到本地资料库 */
   online_auto_download_on_bookmark: boolean;
   ugoira_webm: boolean;
+  ffmpeg_dir: string | null;
 }
 
 /** 设置页账号列表的一行，字段与 Rust `AccountView` 逐字一致。 */
@@ -319,6 +320,7 @@ export interface SettingsInput {
   skipped_version?: string;
   online_auto_download_on_bookmark?: boolean;
   ugoira_webm?: boolean;
+  ffmpeg_dir?: string;
 }
 
 /** 「关于」页展示的应用信息。 */
