@@ -71,17 +71,18 @@ pub struct DownloadedFile {
 /// 多页之间并发执行，并发上限由 `PixivClient` 的信号量统一控制；
 /// 单页失败不影响其它页：已下好的页返回给调用方，缺页时由调用方按页数决定
 /// 是否入库（见 `fetch_and_import`）。
-pub async fn download_illust(
+async fn download_illust(
     client: &PixivClient,
     data: &IllustData,
     source_root: &Path,
     cancel: &AtomicBool,
+    options: &DownloadOptions<'_>,
 ) -> AppResult<Vec<DownloadedFile>> {
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::cancelled());
     }
     if data.is_ugoira {
-        return download_ugoira(client, data, source_root, cancel).await;
+        return download_ugoira(client, data, source_root, cancel, options).await;
     }
 
     if data.image_urls.is_empty() {
@@ -187,24 +188,24 @@ pub(super) fn validate_ugoira_frame_count(frame_count: usize) -> AppResult<()> {
     Ok(())
 }
 
-/// 动图：下载 zip → 逐帧合成无限循环 GIF。
-///
-/// zip 先落到作品目录下的隐藏文件，合成时逐帧解码、逐帧写入，
-/// 内存里只保留一帧；完成后删掉 zip，只留 GIF。
+/// 在作品目录下的临时子目录下载 ZIP 并合成 GIF 或 WebM。
+/// 编码成功且未取消时才发布成品，临时目录随任务释放。
 async fn download_ugoira(
     client: &PixivClient,
     data: &IllustData,
     source_root: &Path,
     cancel: &AtomicBool,
+    options: &DownloadOptions<'_>,
 ) -> AppResult<Vec<DownloadedFile>> {
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::cancelled());
     }
     let author_root = source_root.join(safe_name(&data.author_name));
     let dest = author_root.join(format!(
-        "[{}] {}.gif",
+        "[{}] {}.{}",
         safe_name(&data.author_name),
-        data.pixiv_id
+        data.pixiv_id,
+        if options.webm { "webm" } else { "gif" }
     ));
     if dest.is_file() {
         return Ok(vec![DownloadedFile {
@@ -218,24 +219,32 @@ async fn download_ugoira(
     validate_ugoira_frame_count(meta.frames.len())?;
 
     std::fs::create_dir_all(&author_root)?;
-    let zip_path = author_root.join(format!(".ugoira-{}.zip", data.pixiv_id));
+    let work = tempfile::Builder::new().prefix(".pixowo-ugoira-").tempdir_in(&author_root)?;
+    let zip_path = work.path().join("frames.zip");
     client.fetch_image_to(&meta.zip_url, &zip_path, Some(cancel)).await?;
 
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::cancelled());
     }
 
-    let frames = meta.frames.clone();
-    let gif_path = dest.clone();
-    let zip_for_task = zip_path.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        build_gif_from_zip(&zip_for_task, &frames, &gif_path, |_| {})
+    options.report(super::online::OnlineDownloadProgress::Encoding);
+    let webm = options.webm;
+    let (_work, output) = tokio::task::spawn_blocking(move || -> AppResult<_> {
+        let output = if webm {
+            super::webm::encode(&zip_path, &meta.frames, work.path())?
+        } else {
+            let output = work.path().join("animation.gif");
+            build_gif_from_zip(&zip_path, &meta.frames, &output, |_| {})?;
+            output
+        };
+        Ok((work, output))
     })
     .await
-    .map_err(|error| AppError::internal(format!("动图合成任务失败：{error}")))?;
-
-    let _ = std::fs::remove_file(&zip_path);
-    outcome?;
+    .map_err(|error| AppError::internal(format!("动图合成任务失败：{error}")))??;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::cancelled());
+    }
+    std::fs::rename(output, &dest)?;
 
     Ok(vec![DownloadedFile {
         path: dest,
@@ -460,6 +469,7 @@ pub fn import_downloaded(
         });
     }
 
+    let sizes: Vec<_> = files.iter().map(|file| thumbnails::probe_size(&file.path)).collect();
     let tx = conn.transaction()?;
 
     tx.execute(
@@ -489,8 +499,7 @@ pub fn import_downloaded(
 
     let mut queued: Vec<(PathBuf, Option<PathBuf>, i64)> = Vec::new();
 
-    for (file, hash) in files.iter().zip(hashes.iter()) {
-        let size = thumbnails::probe_size(&file.path);
+    for ((file, hash), size) in files.iter().zip(hashes.iter()).zip(sizes) {
         // 只按 (artwork_id, page) 去重：同一张图可能被不同作品引用，
         // 按内容跳过会让后一个作品变成「有作品行、没有图片」的空壳。
         let inserted = tx.execute(
@@ -592,14 +601,28 @@ pub fn fail_queue_item(conn: &Connection, pixiv_id: i64, error: &str) -> AppResu
     Ok(())
 }
 
+pub(super) struct DownloadOptions<'a> {
+    pub webm: bool,
+    pub progress: Option<&'a tauri::ipc::Channel<super::online::OnlineDownloadProgress>>,
+}
+
+impl DownloadOptions<'_> {
+    fn report(&self, status: super::online::OnlineDownloadProgress) {
+        if let Some(channel) = self.progress {
+            let _ = channel.send(status);
+        }
+    }
+}
+
 /// 下载 → 入库 → 缩略图 → 元数据的完整一段，供订阅检查复用。
-pub async fn fetch_and_import(
+pub(super) async fn fetch_and_import(
     client: &PixivClient,
     conn: &mut Connection,
     data_dir: &Path,
     source_root: &Path,
     data: &IllustData,
     cancel: &AtomicBool,
+    options: &DownloadOptions<'_>,
 ) -> AppResult<usize> {
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::cancelled());
@@ -616,7 +639,8 @@ pub async fn fetch_and_import(
         )?;
         return Ok(0);
     }
-    let files = download_illust(client, data, source_root, cancel).await?;
+    let files = download_illust(client, data, source_root, cancel, options).await?;
+    options.report(super::online::OnlineDownloadProgress::Importing);
     // 和远端页数核对：缺页时不入库，队列保留重试；已下载的页留在磁盘，下次只补缺页。
     let expected = data.page_count.max(1) as usize;
     if !data.is_ugoira && files.len() < expected {

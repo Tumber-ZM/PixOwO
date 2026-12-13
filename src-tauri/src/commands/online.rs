@@ -552,7 +552,8 @@ pub async fn online_download(
     illust_id: i64,
     on_progress: Channel<OnlineDownloadProgress>,
 ) -> AppResult<OnlineDownloadReport> {
-    let source_root = settings::image_source_dir()?
+    let settings = settings::view()?;
+    let source_root = settings.image_source_dir
         .ok_or_else(|| AppError::invalid("还没设置图片目录（设置 → 通用）"))?;
     let source_root = PathBuf::from(source_root);
     if !source_root.is_dir() {
@@ -581,6 +582,7 @@ pub async fn online_download(
         &source_root,
         &data,
         &cancel,
+        &download::DownloadOptions { webm: settings.ugoira_webm, progress: Some(&on_progress) },
     )
     .await?;
 
@@ -613,6 +615,8 @@ pub async fn online_download(
 pub enum OnlineDownloadProgress {
     Waiting { queue_id: u64 },
     Running,
+    Encoding,
+    Importing,
 }
 
 #[tauri::command]

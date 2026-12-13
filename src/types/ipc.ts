@@ -36,6 +36,7 @@ export interface ArtworkCard {
   source_path: string | null;
   is_r18: boolean;
   is_gif: boolean;
+  is_webm: boolean;
 }
 
 export interface ImageItem {
@@ -79,6 +80,7 @@ export interface ArtworkDetail {
   favorites: FavoriteRef[];
   is_r18: boolean;
   is_gif: boolean;
+  is_webm: boolean;
 }
 
 export interface DeletedResult {
@@ -281,6 +283,7 @@ export interface SettingsView {
   skipped_version: string | null;
   /** 在线模式收藏后自动下载到本地资料库 */
   online_auto_download_on_bookmark: boolean;
+  ugoira_webm: boolean;
 }
 
 /** 设置页账号列表的一行，字段与 Rust `AccountView` 逐字一致。 */
@@ -315,6 +318,7 @@ export interface SettingsInput {
   check_update_on_start?: boolean;
   skipped_version?: string;
   online_auto_download_on_bookmark?: boolean;
+  ugoira_webm?: boolean;
 }
 
 /** 「关于」页展示的应用信息。 */
@@ -480,7 +484,7 @@ export interface OnlineDownloadReport {
 
 export type OnlineDownloadProgress =
   | { phase: "waiting"; queue_id: number }
-  | { phase: "running" };
+  | { phase: "running" | "encoding" | "importing" };
 
 /** 被屏蔽的 Pixiv 用户 */
 export interface MutedUser {

@@ -20,7 +20,7 @@ interface ViewerFrameProps {
   count: number;
   page: number;
   pageCount: number;
-  image: Pick<ComponentProps<typeof ViewerImage>, "src" | "isR18" | "loading" | "loadingIndicator" | "error" | "onError" | "onRetry">;
+  image: Pick<ComponentProps<typeof ViewerImage>, "src" | "webm" | "isR18" | "loading" | "loadingIndicator" | "error" | "onError" | "onRetry">;
   mediaStatus?: ReactNode;
   thumbnail?: (page: number) => ReactNode;
   error?: string;
@@ -94,8 +94,8 @@ export function ViewerFrame({
       if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
       if (isPreviewKey(event)) {
         if (!target || event.repeat || event.shiftKey) return;
-        const mainImage = stageRef.current?.querySelector<HTMLImageElement>(".viewer-primary-image");
-        if (mainImage?.complete && mainImage.naturalWidth > 0) {
+        const mainImage = stageRef.current?.querySelector<HTMLImageElement | HTMLVideoElement>(".viewer-primary-image");
+        if (mainImage instanceof HTMLVideoElement ? mainImage.readyState >= 2 : mainImage?.complete && mainImage.naturalWidth > 0) {
           event.preventDefault();
           setPreviewTarget(target);
         }

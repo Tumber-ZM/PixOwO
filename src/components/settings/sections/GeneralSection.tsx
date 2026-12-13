@@ -8,6 +8,8 @@ const THEME_OPTIONS: { value: Theme; label: string }[] = [
 ];
 
 export interface GeneralSectionProps {
+  ugoiraWebm: boolean;
+  onUgoiraWebmChange: (value: boolean) => void;
   dir: string;
   onDirChange: (value: string) => void;
   onPickDirectory: () => void;
@@ -17,6 +19,8 @@ export interface GeneralSectionProps {
 
 /** 通用：图片目录、外观与启动行为。 */
 export function GeneralSection({
+  ugoiraWebm,
+  onUgoiraWebmChange,
   dir,
   onDirChange,
   onPickDirectory,
@@ -47,6 +51,14 @@ export function GeneralSection({
               浏览…
             </Button>
           </div>
+        </Field>
+        <Field label="动图保存格式" description="用于新下载和收藏订阅中的 Pixiv 动图。WebM 编码需要支持 VP9 的 FFmpeg。">
+          <SegmentedControl
+            value={ugoiraWebm ? "webm" : "gif"}
+            options={[{ value: "gif", label: "GIF" }, { value: "webm", label: "WebM (VP9)" }]}
+            onChange={(value) => onUgoiraWebmChange(value === "webm")}
+            ariaLabel="动图保存格式"
+          />
         </Field>
       </SectionCard>
 

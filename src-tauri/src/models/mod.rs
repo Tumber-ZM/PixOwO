@@ -39,6 +39,7 @@ pub struct ArtworkCard {
     pub source_path: Option<String>,
     pub is_r18: bool,
     pub is_gif: bool,
+    pub is_webm: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -86,6 +87,7 @@ pub struct ArtworkDetail {
     pub favorites: Vec<FavoriteRef>,
     pub is_r18: bool,
     pub is_gif: bool,
+    pub is_webm: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -244,6 +246,7 @@ pub struct SettingsView {
     pub skipped_version: Option<String>,
     /// 在线模式收藏作品后自动下载到本地资料库
     pub online_auto_download_on_bookmark: bool,
+    pub ugoira_webm: bool,
 }
 
 /// 设置页账号列表的一行；只暴露状态，不返回 token 本身。
@@ -279,6 +282,7 @@ pub struct SettingsInput {
     pub check_update_on_start: Option<bool>,
     pub skipped_version: Option<String>,
     pub online_auto_download_on_bookmark: Option<bool>,
+    pub ugoira_webm: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]

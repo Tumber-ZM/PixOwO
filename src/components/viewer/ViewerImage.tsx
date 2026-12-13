@@ -11,6 +11,7 @@ export interface ViewerImageHandle {
 
 interface ViewerImageProps {
   src: string | null;
+  webm?: boolean;
   isR18?: boolean;
   pageIndex: number;
   pageCount: number;
@@ -80,6 +81,7 @@ function clampOffset(
  */
 export function ViewerImage({
   src,
+  webm,
   isR18,
   pageIndex,
   pageCount,
@@ -105,6 +107,17 @@ export function ViewerImage({
   const [settling, setSettling] = useState(false);
 
   const imgRef = useRef<HTMLImageElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !src) return;
+    video.src = src;
+    return () => {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [src, webm]);
   const dragOrigin = useRef<{ x: number; y: number } | null>(null);
   const metricsRef = useRef<Metrics | null>(null);
   // 松手回弹时需要用「当前真实偏移」，而 state 在闭包里是渲染快照
@@ -112,7 +125,7 @@ export function ViewerImage({
   offsetRef.current = offset;
 
   const measure = () => {
-    const img = imgRef.current;
+    const img = imgRef.current ?? videoRef.current;
     const box = stageRef.current;
     if (!img || !box) return null;
     const imgRect = img.getBoundingClientRect();
@@ -224,6 +237,11 @@ export function ViewerImage({
     }
   };
 
+  const mediaStyle = {
+    transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+    transition: settling ? "transform var(--dur-overlay) var(--ease)" : "none",
+    cursor: scale === 1 ? (webm ? "pointer" : "default") : "grab",
+  };
   const thumbnailStart = Math.max(0, Math.min(pageIndex - 2, pageCount - 5));
   const thumbnailPages = Array.from({ length: Math.min(pageCount, 5) }, (_, index) => thumbnailStart + index);
   const showSafetyNotice = showPreviewHint && Boolean(src && blocked && !previewing);
@@ -233,17 +251,26 @@ export function ViewerImage({
       <div ref={stageRef} tabIndex={0} role="region" aria-label="作品预览" className="viewer-stage"
         style={{ gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)" }} onWheel={onWheel} onPointerDown={onPointerDown}
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={reset}>
-        {src ? (
+        {src && webm ? (
+          <video key={src} ref={videoRef} autoPlay loop muted playsInline
+            data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
+            className="viewer-primary-image select-none" style={mediaStyle}
+            onLoadedMetadata={() => { metricsRef.current = measure(); }}
+            onError={onError} aria-label="WebM 动图，点击暂停或播放"
+            onClick={({ currentTarget }) => {
+              if (currentTarget.paused) {
+                void currentTarget.play().catch((err) => {
+                  if (videoRef.current === currentTarget && err?.name !== "AbortError") onError?.();
+                });
+              } else currentTarget.pause();
+            }} />
+        ) : src ? (
           <img key={src} ref={imgRef} src={src} data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
             alt="" draggable={false} onError={onError} onLoad={() => { metricsRef.current = measure(); }}
             className="viewer-primary-image select-none"
-            style={{
-              transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
-              transition: settling ? "transform var(--dur-overlay) var(--ease)" : "none",
-              cursor: scale === 1 ? "default" : "grab",
-            }} />
+            style={mediaStyle} />
         ) : error ? (
-          <Button onClick={onRetry}>图片加载失败，重试</Button>
+          <Button onClick={onRetry}>{webm ? "WebM 播放失败，重试" : "图片加载失败，重试"}</Button>
         ) : loadingIndicator ? null : loading ? (
           <span className="inline-flex items-center gap-2 text-label" role="status"><Loader2 size={18} className="animate-spin" /> 加载中…</span>
         ) : (

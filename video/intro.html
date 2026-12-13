@@ -1,0 +1,964 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PixOwO 介绍视频</title>
+<!--
+  PixOwO 介绍视频合成页（1920×1080，所有画面都是时间 t 的纯函数）。
+  渲染：node render.mjs            全片 → out/video.mp4
+  预览：node render.mjs --preview  浏览器里实时播放，空格暂停，←/→ 拖动
+  配乐节拍 96 BPM，一小节 2.5 秒，分镜切换都落在小节线上。
+-->
+<style>
+@font-face{font-family:"Inter";src:url("/src/assets/fonts/Inter-200.woff2") format("woff2");font-weight:200;font-display:block}
+@font-face{font-family:"Inter";src:url("/src/assets/fonts/Inter-300.woff2") format("woff2");font-weight:300;font-display:block}
+@font-face{font-family:"Inter";src:url("/src/assets/fonts/Inter-400.woff2") format("woff2");font-weight:400;font-display:block}
+:root{
+  --bg:#101010;
+  --panel:#1b1b19;
+  --surface:#232321;
+  --surface2:#2b2b29;
+  --line:rgba(212,212,207,.12);
+  --line2:rgba(212,212,207,.22);
+  --text:#e6e4df;
+  --text2:#a8a59e;
+  --text3:#8f8d86;
+  --accent:#8ecdf8;
+  --accent-soft:rgba(142,205,248,.14);
+  --brand:#5146E8;
+  --brand2:#159FE8;
+  --mint:#7fc4b2;
+  --sakura:#e8a0ae;
+  --danger:#d98a8a;
+  --danger-soft:rgba(217,138,138,.16);
+  --font:"Inter","Noto Sans SC","Microsoft YaHei UI",sans-serif;
+  --font-cjk:"Noto Sans SC","Microsoft YaHei UI",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{font-family:var(--font);color:var(--text);-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision}
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;overflow:hidden;background:var(--bg);transform-origin:0 0}
+.scene{position:absolute;inset:0;display:none}
+.ch{display:inline-block;white-space:pre}
+svg{display:block}
+
+/* ── 背景 ── */
+#bg{position:absolute;inset:0}
+#bg .blob{position:absolute;width:1400px;height:1400px;border-radius:50%}
+#b1{background:radial-gradient(closest-side,rgba(81,70,232,.34),rgba(81,70,232,0))}
+#b2{background:radial-gradient(closest-side,rgba(21,159,232,.20),rgba(21,159,232,0))}
+#b3{background:radial-gradient(closest-side,rgba(232,160,174,.10),rgba(232,160,174,0))}
+#vignette{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(16,16,16,0) 35%,rgba(0,0,0,.55) 100%)}
+#noise{position:absolute;inset:0;opacity:.05;background-size:256px 256px}
+#black{position:absolute;inset:0;background:#000}
+
+/* ── 通用 ── */
+.pill{border:1px solid var(--line2);border-radius:999px;padding:9px 22px;font-size:21px;color:var(--text2);background:rgba(255,255,255,.035);white-space:nowrap}
+.eyebrow{display:flex;align-items:center;gap:14px;font-size:22px;color:var(--accent);letter-spacing:.04em;white-space:nowrap}
+.eyebrow .num{font-family:Inter;font-weight:400}
+.eyebrow .rule{width:48px;height:1px;background:var(--accent);opacity:.6}
+.eyebrow .kick{color:var(--text2)}
+.title{font-family:var(--font-cjk);font-size:64px;font-weight:700;line-height:1.2;margin:18px 0 36px;letter-spacing:.02em;white-space:nowrap}
+.bullet{display:flex;gap:14px;align-items:flex-start;font-size:26px;line-height:1.5;font-weight:400;color:var(--text2);margin-bottom:22px}
+.bullet b{color:var(--text);font-weight:500}
+.bullet .ck{flex:none;width:30px;height:30px;margin-top:4px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+.bullet .ck svg{width:17px;height:17px;stroke-width:3}
+.col{position:absolute;top:236px;width:450px}
+.ctr{position:absolute;left:0;right:0;text-align:center}
+
+/* ── 水印 ── */
+#wm{position:absolute;left:96px;top:50px;display:flex;align-items:center;gap:12px;font:400 22px Inter;color:var(--text2);letter-spacing:-.01em}
+#wm svg{width:34px;height:34px}
+
+/* ── 窗口 ── */
+.win{position:absolute;width:1300px;height:838px;border-radius:14px;overflow:hidden;background:#141413;
+  box-shadow:0 0 0 1px rgba(255,255,255,.10),0 50px 120px rgba(0,0,0,.65),0 12px 30px rgba(0,0,0,.4)}
+.shot{position:absolute;left:0;top:0;width:2160px;height:1393px;transform-origin:0 0}
+.shot img{position:absolute;left:0;top:0;width:2160px;height:1393px;display:block}
+.co{position:absolute;border:2.5px solid var(--accent);border-radius:12px;box-shadow:0 0 0 5px rgba(142,205,248,.16),0 0 30px rgba(142,205,248,.35)}
+.co-label{position:absolute;white-space:nowrap;font-family:var(--font-cjk);font-size:23px;font-weight:600;color:#141413;background:var(--accent);border-radius:999px;padding:6px 16px;box-shadow:0 8px 24px rgba(0,0,0,.45)}
+.cursor{position:absolute;left:0;top:0;width:30px;height:30px;filter:drop-shadow(0 3px 5px rgba(0,0,0,.6))}
+.edge{position:absolute;left:0;top:0;bottom:0;width:340px;background:linear-gradient(90deg,#141413 0%,#141413 62%,rgba(20,20,19,0) 100%)}
+.ripple{position:absolute;width:70px;height:70px;margin:-35px 0 0 -35px;border-radius:50%;border:3px solid var(--accent);background:rgba(142,205,248,.18)}
+
+/* ── S1 钩子 ── */
+#wall{position:absolute;inset:0}
+.wc{position:absolute}
+.wt{position:absolute;left:0;top:0;right:0;border-radius:10px}
+.wcaps{position:absolute;left:2px;right:2px;bottom:0;height:44px}
+.wcaps i{position:absolute;left:0;display:block;border-radius:6px;background:rgba(230,228,223,.62)}
+.wcaps i.a{background:rgba(230,228,223,.3)}
+.wcaps .lost{position:absolute;left:0;top:2px;font-size:20px;font-weight:500;color:var(--danger);letter-spacing:.1em}
+.wc .del{position:absolute;right:10px;top:10px;font-size:16px;font-weight:500;color:var(--danger);background:rgba(20,20,19,.82);border:1px solid rgba(217,138,138,.5);border-radius:6px;padding:3px 9px}
+#s1-scrim{position:absolute;inset:0;background:radial-gradient(ellipse 70% 46% at 50% 50%,rgba(16,16,16,.90) 0%,rgba(16,16,16,.66) 55%,rgba(16,16,16,.12) 100%)}
+.h-line{font-family:var(--font-cjk);white-space:nowrap;letter-spacing:.03em}
+
+/* ── S2 / S9 标志 ── */
+#logo2{position:absolute;left:860px;top:250px;width:200px;height:200px}
+#glow2{position:absolute;left:560px;top:-50px;width:800px;height:800px;border-radius:50%;background:radial-gradient(closest-side,rgba(81,70,232,.55),rgba(81,70,232,0))}
+#ring2{position:absolute;left:860px;top:250px;width:200px;height:200px;border-radius:46px;border:2px solid rgba(142,205,248,.9)}
+.wordmark{font-family:Inter;font-weight:400;letter-spacing:-.035em;white-space:nowrap}
+.tagline{font-family:var(--font-cjk);font-weight:500;letter-spacing:.06em;white-space:nowrap}
+
+/* ── S4 留档示意 ── */
+.src-card{position:absolute;left:190px;top:352px;width:400px;height:424px;border-radius:16px;background:var(--surface);border:1px solid var(--line);padding:20px}
+.src-card .cap{font-size:18px;color:var(--text3);margin-bottom:14px;letter-spacing:.04em}
+.src-card .thumb{height:236px;border-radius:10px}
+.src-card .t{font-size:26px;font-weight:500;margin-top:18px;color:var(--text)}
+.src-card .m{font-size:20px;color:var(--text2);margin-top:8px}
+.delbadge{position:absolute;left:50%;top:112px;white-space:nowrap;font-size:24px;font-weight:600;color:#141413;background:var(--danger);border-radius:8px;padding:8px 18px}
+#arrow4{position:absolute;left:632px;top:552px;width:226px;height:24px}
+#arrow4 .ln{position:absolute;left:0;top:11px;width:204px;height:3px;background-image:repeating-linear-gradient(90deg,var(--accent) 0 12px,transparent 12px 24px);border-radius:2px}
+#arrow4 .hd{position:absolute;right:0;top:2px;width:22px;height:22px;color:var(--accent)}
+#arrow4 .lb{position:absolute;left:0;right:0;top:-46px;text-align:center;font-size:22px;color:var(--text2)}
+.lib{position:absolute;left:900px;top:349px;width:830px;height:430px;border-radius:18px;background:var(--panel);border:1px solid var(--line2);padding:30px 34px}
+.lib-h{display:flex;align-items:center;gap:14px;font-family:var(--font-cjk);font-size:34px;font-weight:600;margin-bottom:26px}
+.lib-h svg{width:36px;height:36px;color:var(--accent)}
+.lib-row{display:flex;align-items:center;gap:18px;height:84px;border-radius:12px;background:var(--surface);border:1px solid var(--line);padding:0 22px;margin-bottom:16px}
+.lib-row .ic{flex:none;width:44px;height:44px;border-radius:10px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+.lib-row .ic svg{width:24px;height:24px}
+.lib-row .k{flex:none;font-size:26px;font-weight:500;width:112px}
+.lib-row .v{font:400 24px Inter;color:var(--text2)}
+.lib-row .ok{margin-left:auto;flex:none;width:34px;height:34px;border-radius:50%;background:rgba(127,196,178,.18);color:var(--mint);display:grid;place-items:center}
+.lib-row .ok svg{width:20px;height:20px;stroke-width:3}
+.chips{display:flex;gap:10px}
+.chip{font-size:21px;color:var(--text);background:var(--surface2);border:1px solid var(--line2);border-radius:999px;padding:6px 14px;white-space:nowrap}
+.lib-note{display:flex;align-items:center;gap:14px;margin-top:30px;font-family:var(--font-cjk);font-size:32px;font-weight:600;color:var(--accent)}
+.lib-note svg{width:32px;height:32px;stroke-width:2.6}
+
+/* ── S7 卡片 ── */
+.fcard{position:absolute;top:380px;width:410px;height:470px;border-radius:18px;background:var(--panel);border:1px solid var(--line2);overflow:hidden}
+.fcard .ill{position:absolute;left:0;top:0;right:0;height:220px;background:var(--surface);border-bottom:1px solid var(--line)}
+.fcard .ic{position:absolute;left:28px;top:262px;width:44px;height:44px;border-radius:11px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+.fcard .ic svg{width:24px;height:24px}
+.fcard .ft{position:absolute;left:86px;top:266px;font-family:var(--font-cjk);font-size:30px;font-weight:600;white-space:nowrap}
+.fcard .fd{position:absolute;left:28px;right:28px;top:334px;font-size:23px;line-height:1.6;color:var(--text2)}
+.sub-row{position:absolute;left:26px;right:26px;height:66px;border-radius:12px;background:var(--surface2);border:1px solid var(--line);display:flex;align-items:center;padding:0 16px;gap:14px}
+.sub-row .ava{flex:none;width:38px;height:38px;border-radius:50%}
+.sub-row .bars{flex:1;display:flex;flex-direction:column;gap:8px}
+.sub-row .bars i{display:block;height:9px;border-radius:5px;background:rgba(230,228,223,.4)}
+.sub-row .st{position:relative;flex:none;width:96px;height:34px}
+.sub-row .st span{position:absolute;inset:0;display:grid;place-items:center;font-size:17px;border-radius:999px;white-space:nowrap}
+.sub-row .st .new{color:var(--accent);background:var(--accent-soft)}
+.sub-row .st .done{color:var(--mint);background:rgba(127,196,178,.16)}
+.fld{position:absolute;left:28px;right:28px;height:36px;display:flex;align-items:center;gap:14px}
+.fld .fl{flex:none;width:84px;font-size:18px;color:var(--text2)}
+.fld .fb{position:relative;flex:1;height:14px}
+.fld .fb i{position:absolute;left:0;top:0;height:14px;border-radius:7px}
+.fld .fb .sk{width:100%;background:repeating-linear-gradient(90deg,rgba(230,228,223,.22) 0 8px,transparent 8px 14px)}
+.fld .fb .fill{background:rgba(230,228,223,.75)}
+.fld .fc{flex:none;width:22px;height:22px;color:var(--mint)}
+.fld .fc svg{width:22px;height:22px;stroke-width:3}
+#safe-img{position:absolute;left:28px;top:24px;width:250px;height:172px;border-radius:12px;overflow:hidden;background:#3a3a37}
+#safe-blur{position:absolute;inset:0}
+#safe-img b{position:absolute;border-radius:50%}
+#safe-img .r18{position:absolute;left:10px;top:10px;font:400 15px Inter;color:#fff;background:rgba(217,138,138,.85);border-radius:5px;padding:2px 8px}
+.keycap{position:absolute;right:34px;top:76px;width:68px;height:68px;border-radius:14px;border:1.5px solid var(--line2);border-bottom-width:5px;background:var(--surface2);display:grid;place-items:center;font:400 30px Inter;color:var(--text)}
+.keyhint{position:absolute;right:34px;top:156px;width:68px;text-align:center;font-size:17px;color:var(--text3);white-space:nowrap}
+.seg{position:absolute;left:26px;right:26px;height:46px;display:flex;align-items:center;gap:12px}
+.seg .sl{flex:none;width:44px;font:400 19px Inter;color:var(--text2)}
+.seg .sc{position:relative;flex:1;height:46px;border-radius:10px;background:var(--surface2);border:1px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);place-items:center;font-size:18px;color:var(--text2)}
+.seg .sc .th{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:7px;background:var(--accent-soft);border:1px solid rgba(142,205,248,.5);transform:translateX(calc(var(--tx,0) * 100%))}
+.seg .sc span{position:relative}
+.mute{position:absolute;top:164px;font-size:17px;color:var(--text3);border:1px dashed var(--line2);border-radius:999px;padding:4px 12px;white-space:nowrap}
+
+/* ── S8 备份 ── */
+.node{position:absolute;top:466px;height:270px;border-radius:18px;background:var(--panel);border:1px solid var(--line2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+.node .ni{width:84px;height:84px;border-radius:20px;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+.node .ni svg{width:44px;height:44px}
+.node .nt{font-family:var(--font-cjk);font-size:32px;font-weight:600}
+.node .ns{font-size:20px;color:var(--text2);white-space:nowrap}
+.arr8{position:absolute;top:574px;height:24px}
+.arr8 .ln{position:absolute;left:0;top:10px;right:26px;height:3px;background-image:repeating-linear-gradient(90deg,var(--accent) 0 12px,transparent 12px 24px);border-radius:2px}
+.arr8 .hd{position:absolute;right:0;top:1px;width:22px;height:22px;color:var(--accent)}
+.arr8 .lb{position:absolute;left:0;right:0;top:-44px;text-align:center;font-size:21px;color:var(--text2);white-space:nowrap}
+#zip8{position:absolute;top:438px;height:326px;border-radius:18px;background:linear-gradient(180deg,rgba(81,70,232,.22),rgba(81,70,232,.06));border:1px solid rgba(142,205,248,.4);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
+#zip8 .ni{width:84px;height:84px;border-radius:20px;background:rgba(142,205,248,.16);color:var(--accent);display:grid;place-items:center}
+#zip8 .ni svg{width:44px;height:44px}
+#zip8 .nt{font-family:var(--font-cjk);font-size:32px;font-weight:600}
+#zip8 .ns{font-size:20px;color:var(--text2);white-space:nowrap}
+
+/* ── S9 结尾 ── */
+#logo9{position:absolute;left:870px;top:214px;width:180px;height:180px}
+#glow9{position:absolute;left:560px;top:-90px;width:800px;height:800px;border-radius:50%;background:radial-gradient(closest-side,rgba(81,70,232,.5),rgba(81,70,232,0))}
+.link{display:inline-flex;gap:14px;align-items:center;font:400 30px Inter;color:var(--text);border:1px solid var(--line2);border-radius:14px;padding:14px 28px;background:rgba(255,255,255,.045)}
+.link svg{width:28px;height:28px;color:var(--accent)}
+
+/* ── 预览控制条 ── */
+#hud{position:fixed;left:0;right:0;bottom:0;padding:10px 16px;background:rgba(0,0,0,.7);color:#ddd;font:13px/1.4 monospace;display:none;gap:14px;align-items:center}
+#hud input{flex:1}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="logo" viewBox="0 0 512 512">
+    <rect x="12" y="12" width="488" height="488" rx="112" fill="#5146E8"/>
+    <rect x="106" y="142" width="300" height="168" rx="23" fill="#A8B8FA" transform="rotate(10 256 226)"/>
+    <g transform="rotate(-7 256 214)">
+      <rect x="139" y="88" width="234" height="248" rx="30" fill="#FFF"/>
+      <svg x="160" y="109" width="192" height="190" viewBox="0 0 192 190" overflow="hidden">
+        <rect width="192" height="190" rx="14" fill="#159FE8"/>
+        <circle cx="145" cy="44" r="20" fill="#FFF"/>
+        <path d="M0 135 58 77Q64 71 71 78L117 119 139 100Q145 95 152 101L192 137V190H0Z" fill="#B4E3FB"/>
+      </svg>
+    </g>
+    <path d="M83 263H429L409 392Q402 437 357 437H155Q110 437 103 392Z" fill="#FFF"/>
+    <rect x="74" y="251" width="364" height="39" rx="19.5" fill="#FFF"/>
+    <path d="M226 253H286Q295 253 295 263V322Q295 333 285 327L256 306 227 327Q217 333 217 322V263Q217 253 226 253Z" fill="#12BCD9"/>
+    <g fill="none" stroke="#45329C" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="187" cy="370" r="23"/>
+      <path d="M233 376C233 393 248 397 256 381C264 397 279 393 279 376"/>
+      <circle cx="325" cy="370" r="23"/>
+    </g>
+  </symbol>
+</svg>
+
+<div id="stage">
+  <div id="bg">
+    <div class="blob" id="b1"></div>
+    <div class="blob" id="b2"></div>
+    <div class="blob" id="b3"></div>
+    <div id="vignette"></div>
+    <div id="noise"></div>
+  </div>
+
+  <!-- S1 钩子 -->
+  <section class="scene" id="s1">
+    <div id="wall"></div>
+    <div id="s1-scrim"></div>
+    <div class="ctr h-line" id="h1a" style="top:404px;font-size:72px;font-weight:700">你存下的图，画师随时可能删掉。</div>
+    <div class="ctr h-line" id="h1b" style="top:524px;font-size:58px;font-weight:500;color:#c9c6bf">图还在硬盘里——可它叫什么？谁画的？</div>
+  </section>
+
+  <!-- S2 标志 -->
+  <section class="scene" id="s2">
+    <div id="glow2"></div>
+    <div id="ring2"></div>
+    <svg id="logo2"><use href="#logo"/></svg>
+    <div class="ctr wordmark" id="wm2" style="top:478px;font-size:118px">PixOwO</div>
+    <div class="ctr tagline" id="tg2" style="top:642px;font-size:50px">留档 Pixiv 作品的工具</div>
+    <div class="ctr" id="sub2" style="top:736px;font-size:29px;color:var(--text2);letter-spacing:.04em">下载的同时，把作品信息一起保存</div>
+    <div class="ctr" style="top:836px"><div class="pills" id="pills2" style="display:inline-flex;gap:14px">
+      <span class="pill">Windows 桌面应用</span><span class="pill">开源 · GPL-3.0</span><span class="pill">v1.1.0</span>
+    </div></div>
+  </section>
+
+  <!-- S3 在线浏览 -->
+  <section class="scene" id="s3">
+    <div class="col" style="left:96px">
+      <div class="eyebrow" id="e3"><span class="num">01</span><span class="rule"></span><span class="kick">在线模式</span></div>
+      <div class="title" id="t3">在线浏览</div>
+      <div class="bullet" id="b3-1"><span class="ck"></span><span><b>推荐 · 排行榜 · 动态 · 关注</b></span></div>
+      <div class="bullet" id="b3-2"><span class="ck"></span><span>关键词搜索，或<b>按 ID 查找</b></span></div>
+      <div class="bullet" id="b3-3"><span class="ck"></span><span>多页作品、动图、<b>评论</b>、<b>相关作品</b></span></div>
+      <div class="bullet" id="b3-4"><span class="ck"></span><span>一键<b>下载到本地库</b></span></div>
+    </div>
+  </section>
+
+  <!-- S4 下载即留档 -->
+  <section class="scene" id="s4">
+    <div class="ctr" style="top:118px">
+      <div class="eyebrow" id="e4" style="justify-content:center"><span class="num">02</span><span class="rule"></span><span class="kick">下载</span></div>
+      <div class="title" id="t4" style="font-size:60px;margin:16px 0 14px">下载即留档</div>
+      <div id="st4" style="font-size:29px;color:var(--text2);letter-spacing:.03em">图片和作品信息，一起进入本地资料库</div>
+    </div>
+    <div class="src-card" id="src4">
+      <div class="cap">Pixiv 上的作品</div>
+      <div class="thumb" id="thumb4"></div>
+      <div class="t">作品标题</div>
+      <div class="m">作者 · 标签 · 发布日期</div>
+      <div class="delbadge" id="del4">作品已删除</div>
+    </div>
+    <div id="arrow4"><div class="lb">下载</div><div class="ln"></div><div class="hd"></div></div>
+    <div class="lib" id="lib4">
+      <div class="lib-h" id="lh4"><span class="ihi"></span>本地资料库</div>
+      <div class="lib-row" id="r4-1"><span class="ic"></span><span class="k">原图</span><span class="v">12345678_p0.jpg</span><span class="ok"></span></div>
+      <div class="lib-row" id="r4-2"><span class="ic"></span><span class="k">作品信息</span><span class="chips"><span class="chip">标题</span><span class="chip">作者</span><span class="chip">标签</span><span class="chip">发布日期</span><span class="chip">Pixiv ID</span></span><span class="ok"></span></div>
+      <div class="lib-note" id="ln4"><span class="nhi"></span>画师删稿，本地信息仍在</div>
+    </div>
+  </section>
+
+  <!-- S5 本地资料库 -->
+  <section class="scene" id="s5">
+    <div class="col" style="left:1400px">
+      <div class="eyebrow" id="e5"><span class="num">03</span><span class="rule"></span><span class="kick">本地模式</span></div>
+      <div class="title" id="t5">本地资料库</div>
+      <div class="bullet" id="b5-1"><span class="ck"></span><span>扫描文件夹，<b>原图留在原处</b></span></div>
+      <div class="bullet" id="b5-2"><span class="ck"></span><span>搜索<b>标题、作者、标签或 ID</b></span></div>
+      <div class="bullet" id="b5-3"><span class="ck"></span><span><b>网格、瀑布流</b>两种布局</span></div>
+      <div class="bullet" id="b5-4"><span class="ck"></span><span>按<b>作者、标签、收藏夹</b>整理</span></div>
+    </div>
+  </section>
+
+  <!-- S6 作品查看器 -->
+  <section class="scene" id="s6">
+    <div class="col" style="left:96px">
+      <div class="eyebrow" id="e6"><span class="num">04</span><span class="rule"></span><span class="kick">查看器</span></div>
+      <div class="title" id="t6">作品查看器</div>
+      <div class="bullet" id="b6-1"><span class="ck"></span><span><b>标题、作者、标签、描述</b></span></div>
+      <div class="bullet" id="b6-2"><span class="ck"></span><span>页数、尺寸、发布日期、<b>Pixiv ID</b></span></div>
+      <div class="bullet" id="b6-3"><span class="ck"></span><span>多页翻看，<b>动图播放</b></span></div>
+    </div>
+  </section>
+
+  <!-- S7 订阅与保护 -->
+  <section class="scene" id="s7">
+    <div class="ctr" style="top:150px">
+      <div class="eyebrow" id="e7" style="justify-content:center"><span class="num">05</span><span class="rule"></span><span class="kick">订阅 · 同步 · 保护</span></div>
+      <div class="title" id="t7" style="font-size:60px;margin:16px 0 0">自动更新，安心浏览</div>
+    </div>
+    <div class="fcard" id="f1" style="left:100px">
+      <div class="ill">
+        <div class="sub-row" id="sub1" style="top:32px"><span class="ava" style="background:linear-gradient(135deg,#e8a0ae,#8ecdf8)"></span><span class="bars"><i style="width:58%"></i><i style="width:36%"></i></span><span class="st"><span class="new">新作品</span><span class="done">已入库</span></span></div>
+        <div class="sub-row" id="sub2" style="top:118px"><span class="ava" style="background:linear-gradient(135deg,#7fc4b2,#b8d4e3)"></span><span class="bars"><i style="width:50%"></i><i style="width:40%"></i></span><span class="st"><span class="new">新作品</span><span class="done">已入库</span></span></div>
+      </div>
+      <div class="ic" data-icon="bookmark"></div><div class="ft">收藏订阅</div>
+      <div class="fd">订阅别人的公开收藏<br>新作品自动下载入库</div>
+    </div>
+    <div class="fcard" id="f2" style="left:543px">
+      <div class="ill">
+        <div class="fld" style="top:26px"><span class="fl">标题</span><span class="fb"><i class="sk"></i><i class="fill" style="width:72%"></i></span><span class="fc"></span></div>
+        <div class="fld" style="top:72px"><span class="fl">作者</span><span class="fb"><i class="sk"></i><i class="fill" style="width:46%"></i></span><span class="fc"></span></div>
+        <div class="fld" style="top:118px"><span class="fl">标签</span><span class="fb"><i class="sk"></i><i class="fill" style="width:84%"></i></span><span class="fc"></span></div>
+        <div class="fld" style="top:164px"><span class="fl">发布日期</span><span class="fb"><i class="sk"></i><i class="fill" style="width:38%"></i></span><span class="fc"></span></div>
+      </div>
+      <div class="ic" data-icon="refresh"></div><div class="ft">同步元数据</div>
+      <div class="fd">补全标题、作者、标签<br>和发布日期</div>
+    </div>
+    <div class="fcard" id="f3" style="left:986px">
+      <div class="ill">
+        <div id="safe-img"><div id="safe-blur"><b style="left:-20px;top:-30px;width:190px;height:190px;background:#e8a0ae"></b><b style="left:90px;top:40px;width:200px;height:160px;background:#8ecdf8"></b><b style="left:40px;top:90px;width:150px;height:130px;background:#f2c078"></b></div><span class="r18">R18</span></div>
+        <div class="keycap" id="key7">C</div><div class="keyhint">临时预览</div>
+      </div>
+      <div class="ic" data-icon="eyeoff"></div><div class="ft">安全模式</div>
+      <div class="fd">模糊 R18 作品<br>按住 C 临时看清</div>
+    </div>
+    <div class="fcard" id="f4" style="left:1429px">
+      <div class="ill">
+        <div class="seg" style="top:30px"><span class="sl">R18</span><span class="sc"><span class="th"></span><span>全部</span><span>排除</span><span>仅显示</span></span></div>
+        <div class="seg" style="top:92px"><span class="sl">AI</span><span class="sc"><span class="th"></span><span>全部</span><span>排除</span><span>仅显示</span></span></div>
+        <span class="mute" style="left:26px"># 标签 · 已屏蔽</span><span class="mute" style="left:206px">@ 作者 · 已屏蔽</span>
+      </div>
+      <div class="ic" data-icon="filter"></div><div class="ft">内容筛选</div>
+      <div class="fd">按 R18、AI 筛选<br>屏蔽指定标签与作者</div>
+    </div>
+  </section>
+
+  <!-- S8 备份与迁移 -->
+  <section class="scene" id="s8">
+    <div class="ctr" style="top:166px">
+      <div class="eyebrow" id="e8" style="justify-content:center"><span class="num">06</span><span class="rule"></span><span class="kick">备份</span></div>
+      <div class="title" id="t8" style="font-size:60px;margin:16px 0 14px">备份与迁移</div>
+      <div id="st8" style="font-size:29px;color:var(--text2);letter-spacing:.03em">换电脑，资料库跟着走</div>
+    </div>
+    <div class="node" id="n8a" style="left:250px;width:420px"><div class="ni" data-icon="laptop"></div><div class="nt">旧电脑</div><div class="ns">资料库 · 缩略图 · 作品详情</div></div>
+    <div class="arr8" id="a8-1" style="left:690px;width:150px"><div class="lb">导出数据包</div><div class="ln"></div><div class="hd"></div></div>
+    <div id="zip8" style="left:860px;width:200px"><div class="ni" data-icon="archive"></div><div class="nt">ZIP</div><div class="ns">数据包</div></div>
+    <div class="arr8" id="a8-2" style="left:1080px;width:150px"><div class="lb">导入数据包</div><div class="ln"></div><div class="hd"></div></div>
+    <div class="node" id="n8c" style="left:1250px;width:420px"><div class="ni" data-icon="laptop"></div><div class="nt">新电脑</div><div class="ns">原图文件夹另行复制</div></div>
+    <div class="ctr" id="fn8" style="top:856px;font-size:22px;color:var(--text3);letter-spacing:.03em">兼容旧版 Pixiv-Archive 数据 · 数据包不含原图、设置和登录凭据</div>
+  </section>
+
+  <!-- S9 结尾 -->
+  <section class="scene" id="s9">
+    <div id="glow9"></div>
+    <svg id="logo9"><use href="#logo"/></svg>
+    <div class="ctr wordmark" id="wm9" style="top:410px;font-size:104px">PixOwO</div>
+    <div class="ctr tagline" id="tg9" style="top:556px;font-size:42px">把喜欢的作品，连同它的信息一起留住</div>
+    <div class="ctr" style="top:664px"><span class="link" id="lk9"><span class="li"></span>github.com/Tumber-ZM/PixOwO</span></div>
+    <div class="ctr" style="top:786px"><div class="pills" id="pills9" style="display:inline-flex;gap:14px">
+      <span class="pill">Windows 桌面应用</span><span class="pill">v1.1.0</span><span class="pill">GPL-3.0 开源</span><span class="pill">GitHub Releases 免费下载</span>
+    </div></div>
+  </section>
+
+  <div id="wm"><svg><use href="#logo"/></svg>PixOwO</div>
+  <div id="black"></div>
+</div>
+
+<div id="hud"><span id="hud-t">0.00</span><input id="hud-r" type="range" min="0" max="67.5" step="0.01" value="0"><span>空格 暂停 · ←/→ 1 秒</span></div>
+
+<script>
+(() => {
+'use strict';
+
+/* ════════════ 时间轴引擎：画面 = f(t) ════════════ */
+const EASE = {
+  linear: (t) => t,
+  inQuad: (t) => t * t,
+  outQuad: (t) => 1 - (1 - t) * (1 - t),
+  inOutQuad: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2),
+  inCubic: (t) => t * t * t,
+  outCubic: (t) => 1 - Math.pow(1 - t, 3),
+  inOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  outQuart: (t) => 1 - Math.pow(1 - t, 4),
+  inOutQuart: (t) => (t < 0.5 ? 8 * t * t * t * t : 1 - Math.pow(-2 * t + 2, 4) / 2),
+  outExpo: (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * t)),
+  inOutSine: (t) => -(Math.cos(Math.PI * t) - 1) / 2,
+  outBack: (t) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); },
+};
+const DEF = { opacity: 1, x: 0, y: 0, scale: 1, scaleX: 1, scaleY: 1, rotate: 0, blur: 0, bright: 1 };
+const tracks = new Map();
+const hooks = [];
+const scenes = [];
+const stage = document.getElementById('stage');
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+function tw(el, prop, t0, dur, from, to, ease = 'outCubic') {
+  if (typeof el === 'string') {
+    const found = $(el);
+    if (!found) throw new Error('tw: 找不到元素 ' + el);
+    el = found;
+  }
+  let m = tracks.get(el);
+  if (!m) { m = new Map(); tracks.set(el, m); }
+  let segs = m.get(prop);
+  if (!segs) { segs = []; m.set(prop, segs); }
+  segs.push({ t0, t1: t0 + dur, from, to, ease: EASE[ease] });
+  segs.sort((a, b) => a.t0 - b.t0);
+  return el;
+}
+function valueAt(segs, t, def) {
+  let cur = null;
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i].t0 <= t) cur = segs[i]; else break;
+  }
+  if (!cur) return segs[0].from;
+  if (t >= cur.t1) return cur.to;
+  return cur.from + (cur.to - cur.from) * cur.ease((t - cur.t0) / (cur.t1 - cur.t0));
+}
+function apply(el, v) {
+  const s = el.style;
+  if ('opacity' in v) {
+    s.opacity = v.opacity.toFixed(4);
+    s.visibility = v.opacity <= 0.001 ? 'hidden' : '';
+  }
+  if ('x' in v || 'y' in v || 'scale' in v || 'scaleX' in v || 'scaleY' in v || 'rotate' in v) {
+    const sc = (v.scale ?? 1) * (v.scaleX ?? 1);
+    const sy = (v.scale ?? 1) * (v.scaleY ?? 1);
+    s.transform = `translate(${(v.x ?? 0).toFixed(3)}px,${(v.y ?? 0).toFixed(3)}px) rotate(${(v.rotate ?? 0).toFixed(3)}deg) scale(${sc.toFixed(5)},${sy.toFixed(5)})`;
+  }
+  if ('blur' in v || 'bright' in v) {
+    const f = [];
+    if ('blur' in v && v.blur > 0.01) f.push(`blur(${v.blur.toFixed(2)}px)`);
+    if ('bright' in v && Math.abs(v.bright - 1) > 0.001) f.push(`brightness(${v.bright.toFixed(4)})`);
+    s.filter = f.length ? f.join(' ') : 'none';
+  }
+  for (const k in v) if (k.startsWith('--')) s.setProperty(k, v[k].toFixed(4));
+}
+function seek(t) {
+  for (const sc of scenes) sc.el.style.display = t >= sc.t0 && t < sc.t1 ? 'block' : 'none';
+  for (const [el, m] of tracks) {
+    const v = {};
+    for (const [prop, segs] of m) v[prop] = valueAt(segs, t, DEF[prop] ?? 0);
+    apply(el, v);
+  }
+  for (const h of hooks) h(t);
+}
+function scene(id, t0, t1) { scenes.push({ el: document.getElementById(id), t0, t1 }); }
+function show(el, t, { dur = 0.6, dy = 26, dx = 0, scale = 0, ease = 'outCubic' } = {}) {
+  tw(el, 'opacity', t, dur, 0, 1, ease);
+  if (dy) tw(el, 'y', t, dur, dy, 0, ease);
+  if (dx) tw(el, 'x', t, dur, dx, 0, ease);
+  if (scale) tw(el, 'scale', t, dur, scale, 1, ease);
+  return el;
+}
+function hide(el, t, { dur = 0.4, dy = -18, dx = 0, ease = 'inCubic' } = {}) {
+  tw(el, 'opacity', t, dur, 1, 0, ease);
+  if (dy) tw(el, 'y', t, dur, 0, dy, ease);
+  if (dx) tw(el, 'x', t, dur, 0, dx, ease);
+  return el;
+}
+function split(el) {
+  if (typeof el === 'string') el = $(el);
+  const text = el.textContent;
+  el.textContent = '';
+  const out = [];
+  for (const ch of text) {
+    const s = document.createElement('span');
+    s.className = 'ch';
+    s.textContent = ch;
+    el.appendChild(s);
+    out.push(s);
+  }
+  return out;
+}
+function charsIn(el, t, { stagger = 0.032, dur = 0.55, dy = 28, ease = 'outCubic' } = {}) {
+  split(el).forEach((s, i) => show(s, t + i * stagger, { dur, dy, ease }));
+  return el;
+}
+function mulberry32(a) {
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ════════════ 图标 ════════════ */
+const IC = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M21 16l-5-5-9 9"/>',
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
+  refresh: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
+  eyeoff: '<path d="M3 3l18 18"/><path d="M10.6 6.2A9.6 9.6 0 0 1 12 6c6 0 10 6 10 6a16 16 0 0 1-3.2 3.8"/><path d="M6.3 8.3A16 16 0 0 0 2 12s4 6 10 6a9.7 9.7 0 0 0 4.6-1.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>',
+  filter: '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>',
+  archive: '<rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8"/><path d="M10 12h4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  arrow: '<path d="M4 12h15"/><path d="M14 7l5 5-5 5"/>',
+};
+const icon = (n, sw = 1.8) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
+$$('.ck').forEach((e) => (e.innerHTML = icon('check', 3)));
+$$('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)));
+$$('.lib-row .ic').forEach((e, i) => (e.innerHTML = icon(i === 0 ? 'image' : 'file')));
+$$('.lib-row .ok').forEach((e) => (e.innerHTML = icon('check', 3)));
+$$('.fld .fc').forEach((e) => (e.innerHTML = icon('check', 3)));
+$('.lib-h .ihi').innerHTML = icon('folder', 1.8);
+$('.lib-note .nhi').innerHTML = icon('check', 3);
+$('#arrow4 .hd').innerHTML = icon('arrow', 2.2);
+$$('.arr8 .hd').forEach((e) => (e.innerHTML = icon('arrow', 2.2)));
+$('#lk9 .li').innerHTML = icon('link', 1.8);
+
+/* ════════════ 背景 ════════════ */
+(() => {
+  // 固定种子的噪点，抑制暗部渐变色带
+  const rnd = mulberry32(7);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d');
+  const img = g.createImageData(256, 256);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = Math.floor(rnd() * 256);
+    img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+    img.data[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  $('#noise').style.backgroundImage = `url(${c.toDataURL('image/png')})`;
+  const b1 = $('#b1'), b2 = $('#b2'), b3 = $('#b3');
+  hooks.push((t) => {
+    b1.style.transform = `translate(${-420 + 90 * Math.sin(t * 0.21)}px,${-520 + 70 * Math.cos(t * 0.17)}px)`;
+    b2.style.transform = `translate(${980 + 80 * Math.cos(t * 0.15)}px,${260 + 60 * Math.sin(t * 0.19)}px)`;
+    b3.style.transform = `translate(${420 + 60 * Math.sin(t * 0.13 + 1)}px,${520 + 50 * Math.cos(t * 0.11)}px)`;
+  });
+})();
+
+/* ════════════ 分镜时间（小节 = 2.5s） ════════════ */
+const DUR = 67.5;
+const S = {
+  hook: [0, 7.5], logo: [7.5, 12.5], online: [12.5, 22.5], archive: [22.5, 30],
+  local: [30, 40], viewer: [40, 45], protect: [45, 55], backup: [55, 60], outro: [60, 67.5],
+};
+for (const [id, [a, b]] of Object.entries(S)) scene('s' + (Object.keys(S).indexOf(id) + 1), a, b + (b < DUR ? 0.12 : 0));
+
+/* ════════════ S1 钩子：信息被删掉的图片墙 ════════════ */
+(() => {
+  const [T0, T1] = S.hook;
+  const rnd = mulberry32(20261128);
+  const pals = [
+    ['#e8a0ae', '#8ecdf8'], ['#7fc4b2', '#b8d4e3'], ['#f2c078', '#e8a0ae'], ['#a89ad0', '#8ecdf8'],
+    ['#d98a8a', '#f2c078'], ['#9dbfd0', '#7fc4b2'], ['#c9c4b8', '#8f8d86'], ['#b8a9d9', '#e8a0ae'],
+  ];
+  const wall = $('#wall');
+  const cols = [];
+  const COLW = 320, CW = 288, CAP = 56;
+  for (let c = 0; c < 6; c++) {
+    let y = -rnd() * 220;
+    const col = document.createElement('div');
+    col.style.cssText = 'position:absolute;left:0;top:0;width:1920px;height:1080px';
+    const cards = [];
+    while (y < 1180) {
+      const h = 170 + Math.floor(rnd() * 190);
+      const [c1, c2] = pals[Math.floor(rnd() * pals.length)];
+      const a1 = 20 + Math.floor(rnd() * 60), a2 = 20 + Math.floor(rnd() * 60);
+      const el = document.createElement('div');
+      el.className = 'wc';
+      el.style.cssText = `left:${c * COLW + 16}px;top:${y}px;width:${CW}px;height:${h + CAP}px`;
+      el.innerHTML =
+        `<div class="wt" style="height:${h}px;background:radial-gradient(circle at ${a1}% ${a1}%,${c1},transparent 62%),radial-gradient(circle at ${a2}% ${a2}%,${c2},transparent 62%),#3a3a37"></div>` +
+        `<div class="wcaps"><i style="top:6px;width:${58 + Math.floor(rnd() * 30)}%;height:12px"></i><i class="a" style="top:28px;width:${28 + Math.floor(rnd() * 24)}%;height:9px"></i><span class="lost">？？？</span></div>` +
+        (rnd() < 0.3 ? '<span class="del">作品已删除</span>' : '');
+      col.appendChild(el);
+      cards.push({ el, thumb: $('.wt', el), caps: $('.wcaps i', el), capsAll: $$('.wcaps i', el), lost: $('.lost', el), del: $('.del', el), x: c * COLW });
+      y += h + CAP + 22;
+    }
+    wall.appendChild(col);
+    cols.push({ el: col, speed: 7 + rnd() * 9, cards });
+  }
+  hooks.push((t) => {
+    for (const c of cols) c.el.style.transform = `translateY(${(-(t - T0) * c.speed).toFixed(2)}px)`;
+  });
+  tw('#wall', 'opacity', T0, 1.2, 0, 1, 'outCubic');
+  for (const c of cols) {
+    for (const k of c.cards) {
+      const td = T0 + 2.2 + (k.x / 1920) * 1.1 + rnd() * 0.35;
+      for (const i of k.capsAll) tw(i, 'opacity', td, 0.3, 1, 0, 'outQuad');
+      tw(k.lost, 'opacity', td + 0.15, 0.35, 0, 1, 'outQuad');
+      tw(k.thumb, 'bright', td, 0.5, 1, 0.5, 'outQuad');
+      if (k.del) { tw(k.del, 'opacity', td + 0.2, 0.3, 0, 1, 'outQuad'); tw(k.del, 'y', td + 0.2, 0.3, -8, 0, 'outCubic'); }
+    }
+  }
+  tw('#s1-scrim', 'opacity', T0 + 0.9, 0.9, 0.12, 1, 'outCubic');
+  charsIn('#h1a', T0 + 0.5, { stagger: 0.04, dur: 0.6 });
+  charsIn('#h1b', T0 + 3.3, { stagger: 0.035, dur: 0.55, dy: 22 });
+  hide('#h1a', T1 - 0.75, { dur: 0.4, dy: -22 });
+  hide('#h1b', T1 - 0.7, { dur: 0.4, dy: -22 });
+  tw('#wall', 'opacity', T1 - 0.6, 0.55, 1, 0, 'inCubic');
+})();
+
+/* ════════════ S2 标志 ════════════ */
+(() => {
+  const [T0, T1] = S.logo;
+  tw('#glow2', 'opacity', T0, 1.2, 0, 1, 'outCubic');
+  tw('#logo2', 'opacity', T0 + 0.05, 0.5, 0, 1, 'outQuad');
+  tw('#logo2', 'scale', T0 + 0.05, 0.8, 0.55, 1, 'outBack');
+  tw('#ring2', 'opacity', T0 + 0.3, 0.2, 0, 0.9, 'outQuad');
+  tw('#ring2', 'opacity', T0 + 0.5, 0.9, 0.9, 0, 'outQuad');
+  tw('#ring2', 'scale', T0 + 0.3, 1.2, 1, 1.9, 'outCubic');
+  charsIn('#wm2', T0 + 0.55, { stagger: 0.05, dur: 0.6, dy: 34 });
+  charsIn('#tg2', T0 + 1.35, { stagger: 0.035, dur: 0.55, dy: 22 });
+  show('#sub2', T0 + 2.0, { dur: 0.6, dy: 18 });
+  $$('#pills2 .pill').forEach((p, i) => show(p, T0 + 2.5 + i * 0.12, { dur: 0.5, dy: 16 }));
+  for (const id of ['#logo2', '#wm2', '#tg2', '#sub2']) hide(id, T1 - 0.5, { dur: 0.4, dy: -24 });
+  $$('#pills2 .pill').forEach((p) => hide(p, T1 - 0.5, { dur: 0.35, dy: -20 }));
+  tw('#glow2', 'opacity', T1 - 0.5, 0.45, 1, 0, 'inCubic');
+})();
+
+/* ════════════ 窗口组件 ════════════ */
+const WIN_W = 1300, WIN_H = 838, IMG_W = 2160, IMG_H = 1393;
+const OV = WIN_W / IMG_W; // 全景缩放
+function makeWin(id, left, top, shots) {
+  const win = document.createElement('div');
+  win.className = 'win';
+  win.id = id;
+  win.style.left = left + 'px';
+  win.style.top = top + 'px';
+  const els = shots.map((src, i) => {
+    const shot = document.createElement('div');
+    shot.className = 'shot';
+    shot.id = `${id}-${i}`;
+    shot.innerHTML = `<img src="${src}" width="${IMG_W}" height="${IMG_H}">`;
+    win.appendChild(shot);
+    return shot;
+  });
+  stage.insertBefore(win, $('#wm'));
+  const edge = document.createElement('div');
+  edge.className = 'edge';
+  win.appendChild(edge);
+  return { win, shots: els, edge };
+}
+const shotState = new WeakMap();
+function shotTo(shot, t, dur, x, y, s, ease = 'inOutCubic') {
+  // 从上一个关键帧的状态缓动到新状态；第一次调用同时定义初始状态
+  const prev = shotState.get(shot) || { x: 0, y: 0, s: OV };
+  tw(shot, 'x', t, dur, prev.x, x, ease);
+  tw(shot, 'y', t, dur, prev.y, y, ease);
+  tw(shot, 'scale', t, dur, prev.s, s, ease);
+  shotState.set(shot, { x, y, s });
+}
+function winIn(win, t) {
+  tw(win, 'opacity', t, 0.6, 0, 1, 'outCubic');
+  tw(win, 'y', t, 0.8, 46, 0, 'outQuart');
+  tw(win, 'scale', t, 0.8, 0.965, 1, 'outQuart');
+}
+function winOut(win, t) {
+  tw(win, 'opacity', t, 0.4, 1, 0, 'inCubic');
+  tw(win, 'y', t, 0.4, 0, -26, 'inCubic');
+}
+function callout(shot, x, y, w, h, label, lx, ly) {
+  const co = document.createElement('div');
+  co.className = 'co';
+  co.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+  shot.appendChild(co);
+  let lb = null;
+  if (label) {
+    lb = document.createElement('div');
+    lb.className = 'co-label';
+    lb.textContent = label;
+    lb.style.cssText = `left:${lx}px;top:${ly}px`;
+    shot.appendChild(lb);
+  }
+  const api = {
+    co, lb,
+    show(t) {
+      tw(co, 'opacity', t, 0.3, 0, 1, 'outQuad');
+      tw(co, 'scale', t, 0.45, 1.07, 1, 'outCubic');
+      if (lb) { tw(lb, 'opacity', t + 0.12, 0.3, 0, 1, 'outQuad'); tw(lb, 'y', t + 0.12, 0.4, 10, 0, 'outCubic'); }
+      return api;
+    },
+    hide(t) {
+      tw(co, 'opacity', t, 0.25, 1, 0, 'inQuad');
+      if (lb) tw(lb, 'opacity', t, 0.2, 1, 0, 'inQuad');
+      return api;
+    },
+  };
+  return api;
+}
+function cursor(shot) {
+  const el = document.createElement('div');
+  el.className = 'cursor';
+  el.innerHTML = '<svg viewBox="0 0 24 24" width="30" height="30"><path d="M5 2.5l14.5 8.2-6.4 1.6-3 6.2z" fill="#fff" stroke="#111" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  shot.appendChild(el);
+  const rp = document.createElement('div');
+  rp.className = 'ripple';
+  shot.appendChild(rp);
+  return { el, rp };
+}
+
+/* ════════════ S3 在线浏览 ════════════ */
+(() => {
+  const [T0, T1] = S.online;
+  const { win, shots, edge } = makeWin('win3', 580, 121, ['/docs/screenshots/authors.png', '/docs/screenshots/online_viewer.png']);
+  const [A, B] = shots;
+  // A：关注页。全景 → 左侧栏 1:1 → 回到全景 → 交叉淡到 B
+  shotTo(A, T0 + 0.95, 1.1, 0, -60, 1);
+  shotTo(A, T0 + 3.3, 1.0, 0, 0, OV);
+  tw(B, 'opacity', T0 + 4.0, 0.6, 0, 1, 'inOutSine');
+  shotTo(B, T0 + 4.6, 1.1, WIN_W - IMG_W, 0, 1); // 右上：作品信息
+  shotTo(B, T0 + 6.9, 1.0, WIN_W - IMG_W, WIN_H - IMG_H, 1); // 右下：下载按钮
+  tw(edge, 'opacity', T0 + 4.6, 0.9, 0, 1, 'inOutSine');
+  winIn(win, T0 + 0.15);
+  winOut(win, T1 - 0.5);
+
+  const nav = callout(A, 10, 149, 267, 488, '在线分区', 17, 652);
+  nav.show(T0 + 1.9).hide(T0 + 3.3);
+  const info = callout(B, 1572, 142, 566, 538, '作品信息', 1392, 150);
+  info.show(T0 + 5.5).hide(T0 + 6.9);
+  const dl = callout(B, 1707, 1313, 136, 77, null);
+  dl.show(T0 + 8.3).hide(T1 - 0.55);
+
+  const cur = cursor(B);
+  const CX = 1775, CY = 1352; // 「下载」按钮中心（截图坐标）
+  cur.rp.style.left = CX + 'px';
+  cur.rp.style.top = CY + 'px';
+  tw(cur.el, 'opacity', T0 + 7.7, 0.3, 0, 1, 'outQuad');
+  tw(cur.el, 'x', T0 + 7.7, 0.9, 2080, CX - 5, 'inOutCubic');
+  tw(cur.el, 'y', T0 + 7.7, 0.9, 1150, CY - 4, 'inOutCubic');
+  const click = T0 + 8.75;
+  tw(cur.el, 'scale', click - 0.08, 0.1, 1, 0.82, 'outQuad');
+  tw(cur.el, 'scale', click + 0.04, 0.22, 0.82, 1, 'outCubic');
+  tw(cur.rp, 'opacity', click, 0.05, 0, 0.9, 'outQuad');
+  tw(cur.rp, 'opacity', click + 0.05, 0.6, 0.9, 0, 'outQuad');
+  tw(cur.rp, 'scale', click, 0.65, 0.3, 2.3, 'outCubic');
+
+  show('#e3', T0 + 0.2, { dy: 0, dx: -24, dur: 0.5 });
+  charsIn('#t3', T0 + 0.3, { stagger: 0.05, dur: 0.55 });
+  const bt = [0.9, 2.6, 5.2, 8.0];
+  bt.forEach((d, i) => show('#b3-' + (i + 1), T0 + d, { dur: 0.5, dx: -22, dy: 0 }));
+  for (const id of ['#e3', '#t3', '#b3-1', '#b3-2', '#b3-3', '#b3-4']) hide(id, T1 - 0.5, { dur: 0.35, dx: -18, dy: 0 });
+})();
+
+/* ════════════ S4 下载即留档 ════════════ */
+(() => {
+  const [T0, T1] = S.archive;
+  $('#thumb4').style.background =
+    'radial-gradient(circle at 28% 30%,#e8a0ae,transparent 60%),radial-gradient(circle at 72% 68%,#8ecdf8,transparent 60%),#3a3a37';
+  show('#e4', T0 + 0.15, { dy: 16 });
+  charsIn('#t4', T0 + 0.25, { stagger: 0.05 });
+  show('#st4', T0 + 0.7, { dy: 16 });
+  show('#src4', T0 + 0.9, { dur: 0.6, dx: -40, dy: 0 });
+  show('#arrow4', T0 + 1.3, { dur: 0.5, dy: 0, scale: 0.9 });
+  show('#lib4', T0 + 1.6, { dur: 0.6, dx: 40, dy: 0 });
+  show('#r4-1', T0 + 2.1, { dur: 0.45, dy: 18 });
+  show('#r4-2', T0 + 2.45, { dur: 0.45, dy: 18 });
+  const ok1 = $('#r4-1 .ok'), ok2 = $('#r4-2 .ok');
+  tw(ok1, 'opacity', T0 + 2.6, 0.01, 0, 0, 'linear');
+  tw(ok1, 'opacity', T0 + 2.6, 0.3, 0, 1, 'outQuad');
+  tw(ok1, 'scale', T0 + 2.6, 0.4, 0.4, 1, 'outBack');
+  $$('#r4-2 .chip').forEach((c, i) => {
+    const t = T0 + 2.9 + i * 0.28;
+    tw(c, 'opacity', t, 0.01, 0, 0, 'linear');
+    tw(c, 'opacity', t, 0.3, 0, 1, 'outQuad');
+    tw(c, 'scale', t, 0.35, 0.7, 1, 'outBack');
+  });
+  const tOk = T0 + 2.9 + 5 * 0.28 + 0.1;
+  tw(ok2, 'opacity', tOk, 0.01, 0, 0, 'linear');
+  tw(ok2, 'opacity', tOk, 0.3, 0, 1, 'outQuad');
+  tw(ok2, 'scale', tOk, 0.4, 0.4, 1, 'outBack');
+  show('#ln4', T0 + 4.9, { dur: 0.5, dy: 14 });
+  // 画师删稿：左侧卡片变暗并标记「已删除」，右侧资料库保持不变
+  tw('#src4', 'bright', T0 + 5.6, 0.5, 1, 0.55, 'outQuad');
+  tw('#del4', 'opacity', T0 + 5.7, 0.01, 0, 0, 'linear');
+  tw('#del4', 'opacity', T0 + 5.7, 0.3, 0, 1, 'outQuad');
+  tw('#del4', 'scale', T0 + 5.7, 0.45, 1.25, 1, 'outCubic');
+  const ln = $('#arrow4 .ln');
+  hooks.push((t) => { ln.style.backgroundPositionX = `${(-(t - T0) * 60).toFixed(2)}px`; });
+  for (const id of ['#e4', '#t4', '#st4', '#src4', '#arrow4', '#lib4']) hide(id, T1 - 0.5, { dur: 0.4, dy: -20 });
+})();
+
+/* ════════════ S5 本地资料库 ════════════ */
+(() => {
+  const [T0, T1] = S.local;
+  const { win, shots } = makeWin('win5', 40, 121, ['/docs/screenshots/gallery.png', '/docs/screenshots/gallery-waterfall.png']);
+  const [A, B] = shots;
+  shotTo(A, T0 + 1.0, 1.1, WIN_W - IMG_W, -40, 1); // 顶部：搜索框、筛选、布局切换
+  shotTo(A, T0 + 4.3, 1.1, 0, 0, OV);
+  tw(B, 'opacity', T0 + 4.6, 0.6, 0, 1, 'inOutSine');
+  shotTo(B, T0 + 7.0, 1.1, 0, -60, 1); // 左侧栏
+  winIn(win, T0 + 0.15);
+  winOut(win, T1 - 0.5);
+
+  const search = callout(A, 1267, 69, 428, 67, '搜索标题、作者、标签或 ID', 1275, 144);
+  search.show(T0 + 2.1).hide(T0 + 4.2);
+  const side = callout(B, 10, 125, 267, 388, '按作者、标签、收藏夹整理', 286, 132);
+  side.show(T0 + 7.9).hide(T1 - 0.55);
+
+  show('#e5', T0 + 0.2, { dy: 0, dx: 24, dur: 0.5 });
+  charsIn('#t5', T0 + 0.3, { stagger: 0.05, dur: 0.55 });
+  [0.9, 2.3, 5.0, 7.7].forEach((d, i) => show('#b5-' + (i + 1), T0 + d, { dur: 0.5, dx: 22, dy: 0 }));
+  for (const id of ['#e5', '#t5', '#b5-1', '#b5-2', '#b5-3', '#b5-4']) hide(id, T1 - 0.5, { dur: 0.35, dx: 18, dy: 0 });
+})();
+
+/* ════════════ S6 作品查看器 ════════════ */
+(() => {
+  const [T0, T1] = S.viewer;
+  const { win, shots, edge } = makeWin('win6', 580, 121, ['/docs/screenshots/local_viewer.png']);
+  const A = shots[0];
+  shotTo(A, T0 + 0.8, 1.2, WIN_W - IMG_W, 0, 1);
+  tw(edge, 'opacity', T0 + 0.8, 0.9, 0, 1, 'inOutSine');
+  winIn(win, T0 + 0.15);
+  winOut(win, T1 - 0.5);
+  const meta = callout(A, 1572, 66, 566, 634, '作品信息', 1392, 130);
+  meta.show(T0 + 1.9).hide(T1 - 0.55);
+
+  show('#e6', T0 + 0.2, { dy: 0, dx: -24, dur: 0.5 });
+  charsIn('#t6', T0 + 0.3, { stagger: 0.05, dur: 0.55 });
+  [0.8, 2.0, 3.0].forEach((d, i) => show('#b6-' + (i + 1), T0 + d, { dur: 0.5, dx: -22, dy: 0 }));
+  for (const id of ['#e6', '#t6', '#b6-1', '#b6-2', '#b6-3']) hide(id, T1 - 0.5, { dur: 0.35, dx: -18, dy: 0 });
+})();
+
+/* ════════════ S7 订阅与保护 ════════════ */
+(() => {
+  const [T0, T1] = S.protect;
+  show('#e7', T0 + 0.15, { dy: 16 });
+  charsIn('#t7', T0 + 0.25, { stagger: 0.045 });
+  ['#f1', '#f2', '#f3', '#f4'].forEach((id, i) => show(id, T0 + 0.7 + i * 0.22, { dur: 0.6, dy: 40 }));
+  // 1 收藏订阅：新作品 → 已入库
+  [['#sub1', 2.3], ['#sub2', 2.75]].forEach(([id, d]) => {
+    const n = $(id + ' .new'), ok = $(id + ' .done');
+    tw(n, 'opacity', T0 + d, 0.01, 0, 0, 'linear');
+    tw(n, 'opacity', T0 + d, 0.25, 0, 1, 'outQuad');
+    tw(n, 'opacity', T0 + d + 0.7, 0.25, 1, 0, 'inQuad');
+    tw(ok, 'opacity', T0 + d + 0.85, 0.01, 0, 0, 'linear');
+    tw(ok, 'opacity', T0 + d + 0.85, 0.25, 0, 1, 'outQuad');
+    tw(ok, 'scale', T0 + d + 0.85, 0.35, 0.7, 1, 'outBack');
+  });
+  // 2 同步元数据：骨架 → 内容
+  $$('#f2 .fld').forEach((f, i) => {
+    const d = 3.4 + i * 0.3;
+    const sk = $('.sk', f), fill = $('.fill', f), ck = $('.fc', f);
+    tw(fill, 'opacity', T0 + d, 0.01, 0, 0, 'linear');
+    tw(fill, 'opacity', T0 + d, 0.35, 0, 1, 'outQuad');
+    tw(fill, 'scaleX', T0 + d, 0.5, 0, 1, 'outCubic');
+    tw(sk, 'opacity', T0 + d + 0.2, 0.3, 1, 0, 'inQuad');
+    tw(ck, 'opacity', T0 + d + 0.3, 0.01, 0, 0, 'linear');
+    tw(ck, 'opacity', T0 + d + 0.3, 0.25, 0, 1, 'outQuad');
+    tw(ck, 'scale', T0 + d + 0.3, 0.35, 0.4, 1, 'outBack');
+  });
+  // 3 安全模式：按住 C 临时看清
+  const img = $('#safe-blur'), key = $('#key7');
+  tw(img, 'blur', T0, 0.01, 26, 26, 'linear');
+  tw(img, 'blur', T0 + 5.0, 0.35, 26, 5, 'outCubic');
+  tw(img, 'blur', T0 + 6.4, 0.45, 5, 26, 'inOutCubic');
+  tw(key, 'scale', T0 + 4.9, 0.12, 1, 0.9, 'outQuad');
+  tw(key, 'scale', T0 + 6.4, 0.2, 0.9, 1, 'outCubic');
+  tw(key, 'y', T0 + 4.9, 0.12, 0, 3, 'outQuad');
+  tw(key, 'y', T0 + 6.4, 0.2, 3, 0, 'outCubic');
+  // 4 内容筛选：R18 / AI 切到「排除」，屏蔽规则出现
+  $$('#f4 .seg').forEach((seg, i) => {
+    const th = $('.th', seg), d = 6.6 + i * 0.45;
+    tw(th, '--tx', T0 + d, 0.4, 0, 1, 'inOutCubic');
+  });
+  $$('#f4 .mute').forEach((m, i) => {
+    const d = 7.7 + i * 0.25;
+    tw(m, 'opacity', T0 + d, 0.01, 0, 0, 'linear');
+    tw(m, 'opacity', T0 + d, 0.3, 0, 1, 'outQuad');
+    tw(m, 'scale', T0 + d, 0.35, 0.8, 1, 'outBack');
+  });
+  for (const id of ['#e7', '#t7', '#f1', '#f2', '#f3', '#f4']) hide(id, T1 - 0.5, { dur: 0.4, dy: -20 });
+})();
+
+/* ════════════ S8 备份与迁移 ════════════ */
+(() => {
+  const [T0, T1] = S.backup;
+  show('#e8', T0 + 0.15, { dy: 16 });
+  charsIn('#t8', T0 + 0.25, { stagger: 0.05 });
+  show('#st8', T0 + 0.7, { dy: 16 });
+  show('#n8a', T0 + 0.9, { dur: 0.55, dx: -30, dy: 0 });
+  show('#a8-1', T0 + 1.3, { dur: 0.4, dy: 0, scale: 0.9 });
+  show('#zip8', T0 + 1.6, { dur: 0.5, dy: 24, scale: 0.92 });
+  show('#a8-2', T0 + 2.0, { dur: 0.4, dy: 0, scale: 0.9 });
+  show('#n8c', T0 + 2.3, { dur: 0.55, dx: 30, dy: 0 });
+  show('#fn8', T0 + 3.0, { dur: 0.5, dy: 12 });
+  for (const id of ['#e8', '#t8', '#st8', '#n8a', '#a8-1', '#zip8', '#a8-2', '#n8c', '#fn8']) hide(id, T1 - 0.5, { dur: 0.4, dy: -20 });
+  const lns = $$('.arr8 .ln');
+  hooks.push((t) => { for (const l of lns) l.style.backgroundPositionX = `${(-(t - T0) * 60).toFixed(2)}px`; });
+})();
+
+/* ════════════ S9 结尾 ════════════ */
+(() => {
+  const [T0] = S.outro;
+  tw('#glow9', 'opacity', T0, 1.2, 0, 1, 'outCubic');
+  tw('#logo9', 'opacity', T0 + 0.05, 0.5, 0, 1, 'outQuad');
+  tw('#logo9', 'scale', T0 + 0.05, 0.8, 0.55, 1, 'outBack');
+  charsIn('#wm9', T0 + 0.45, { stagger: 0.05, dur: 0.6, dy: 30 });
+  charsIn('#tg9', T0 + 1.2, { stagger: 0.03, dur: 0.55, dy: 20 });
+  show('#lk9', T0 + 2.2, { dur: 0.6, dy: 20 });
+  $$('#pills9 .pill').forEach((p, i) => show(p, T0 + 2.8 + i * 0.12, { dur: 0.5, dy: 16 }));
+  tw('#black', 'opacity', DUR - 1.0, 0.8, 0, 1, 'inOutSine');
+})();
+
+/* ════════════ 水印与首尾 ════════════ */
+tw('#wm', 'opacity', S.online[0] + 0.3, 0.6, 0, 1, 'outQuad');
+tw('#wm', 'opacity', S.backup[1] - 0.45, 0.4, 1, 0, 'inQuad');
+tw('#black', 'opacity', 0, 0.6, 1, 0, 'outQuad');
+
+/* ════════════ 启动 ════════════ */
+window.__duration = DUR;
+window.__seek = seek;
+seek(0);
+const imgs = $$('img');
+window.__ready = (async () => {
+  await document.fonts.ready;
+  await Promise.all([document.fonts.load('400 20px Inter'), document.fonts.load('300 20px Inter'), document.fonts.load('200 20px Inter')]);
+  await Promise.all(imgs.map((i) => (i.complete ? i.decode().catch(() => {}) : new Promise((r) => { i.onload = i.onerror = r; }))));
+  seek(0);
+})();
+
+const RENDER = new URLSearchParams(location.search).has('render');
+if (!RENDER) {
+  // 实时预览：按窗口等比缩放，空格暂停，←/→ 跳 1 秒
+  const hud = $('#hud'), hudT = $('#hud-t'), hudR = $('#hud-r');
+  hud.style.display = 'flex';
+  let playing = true, t = 0, last = performance.now();
+  const fit = () => {
+    const s = Math.min(innerWidth / 1920, (innerHeight - 44) / 1080);
+    stage.style.transform = `translate(${(innerWidth - 1920 * s) / 2}px,0) scale(${s})`;
+  };
+  addEventListener('resize', fit);
+  fit();
+  const frame = (now) => {
+    if (playing) t += (now - last) / 1000;
+    last = now;
+    if (t >= DUR) t = 0;
+    seek(t);
+    hudT.textContent = t.toFixed(2);
+    hudR.value = t;
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+  hudR.addEventListener('input', () => { t = Number(hudR.value); playing = false; });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { playing = !playing; e.preventDefault(); }
+    if (e.code === 'ArrowRight') t = Math.min(DUR - 0.01, t + 1);
+    if (e.code === 'ArrowLeft') t = Math.max(0, t - 1);
+  });
+}
+})();
+</script>
+</body>
+</html>

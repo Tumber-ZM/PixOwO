@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "inter",
+        "createdAt": "2026-12-13T05:02:44.791Z",
+        "reason": "PixOwO 既有字体设计：tokens.css 的 --font-sans 指定 Inter，global.css 第 8 行说明随包分发 200/300/400 字重以补足 Windows 字体支持。"
+      }
+    ]
+  }
+}

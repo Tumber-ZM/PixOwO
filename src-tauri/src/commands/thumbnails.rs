@@ -31,6 +31,9 @@ pub(super) fn existing_cover(dir: &Path, pixiv_id: i64) -> Option<PathBuf> {
 
 /// 读取图片尺寸，不解码整幅像素。
 pub fn probe_size(path: &Path) -> Option<(u32, u32)> {
+    if super::webm::is_webm(path) {
+        return super::webm::dimensions(path);
+    }
     ImageReader::open(path)
         .ok()?
         .with_guessed_format()
@@ -61,12 +64,16 @@ pub fn replace_thumbnail(source: &Path, target: &Path) -> Result<(), String> {
 
 /// 把 `source` 缩成 400px 长边 JPEG 写到 `target`。
 fn write_thumbnail(source: &Path, target: &Path) -> Result<(), String> {
-    let decoded = ImageReader::open(source)
-        .map_err(|error| format!("打开失败: {error}"))?
-        .with_guessed_format()
-        .map_err(|error| format!("识别格式失败: {error}"))?
-        .decode()
-        .map_err(|error| format!("解码失败: {error}"))?;
+    let decoded = if super::webm::is_webm(source) {
+        super::webm::first_frame(source).map_err(|e| e.message)?
+    } else {
+        ImageReader::open(source)
+            .map_err(|error| format!("打开失败: {error}"))?
+            .with_guessed_format()
+            .map_err(|error| format!("识别格式失败: {error}"))?
+            .decode()
+            .map_err(|error| format!("解码失败: {error}"))?
+    };
 
     let (width, height) = (decoded.width(), decoded.height());
     if width == 0 || height == 0 {

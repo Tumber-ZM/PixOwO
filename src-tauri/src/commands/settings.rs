@@ -101,6 +101,7 @@ struct SettingsFile {
     skipped_version: Option<String>,
     #[serde(default)]
     online_auto_download_on_bookmark: Option<bool>,
+    ugoira_webm: Option<bool>,
 }
 
 fn settings_path() -> AppResult<PathBuf> {
@@ -407,6 +408,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
         check_update_on_start: file.check_update_on_start.unwrap_or(true),
         skipped_version: file.skipped_version.clone(),
         online_auto_download_on_bookmark: file.online_auto_download_on_bookmark.unwrap_or(false),
+        ugoira_webm: file.ugoira_webm.unwrap_or(false),
     }
 }
 
@@ -646,6 +648,9 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     }
     if let Some(value) = input.skipped_version {
         file.skipped_version = non_empty(Some(value));
+    }
+    if let Some(value) = input.ugoira_webm {
+        file.ugoira_webm = Some(value);
     }
     if let Some(value) = input.online_auto_download_on_bookmark {
         file.online_auto_download_on_bookmark = Some(value);

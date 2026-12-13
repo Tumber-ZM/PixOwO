@@ -103,6 +103,7 @@ export function Viewer({
       page={page}
       pageCount={detail?.page_count ?? 1}
       image={{
+        webm: imagePath?.toLowerCase().endsWith(".webm"),
         src: src === failedSrc ? null : src,
         isR18: detail?.is_r18,
         loading: !detail && !error,

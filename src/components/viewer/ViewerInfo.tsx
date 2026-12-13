@@ -128,6 +128,7 @@ export function ViewerInfo({
             r18={detail.is_r18}
             ai={detail.ai_type === 2}
             gif={detail.is_gif}
+            webm={detail.is_webm}
             deleted={detail.pixiv_status === "deleted"}
             pages={detail.page_count}
           />

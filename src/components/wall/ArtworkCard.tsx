@@ -48,11 +48,12 @@ function ArtworkCardView({
       aspectRatio={aspectRatio}
       title={card.title ?? `Pixiv ${card.pixiv_id}`}
       author={card.pixiv_id > 0 ? card.author_name ?? "未知作者" : undefined}
-      src={mediaSrc(card.cover_path)}
+      src={mediaSrc(card.cover_path?.toLowerCase().endsWith(".webm") ? null : card.cover_path)}
       badges={{
         r18: card.is_r18,
         ai: card.ai_type === 2,
         gif: card.is_gif,
+        webm: card.is_webm,
         deleted: card.pixiv_status === "deleted",
         pages: card.page_count,
       }}

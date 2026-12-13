@@ -26,7 +26,8 @@ const CARD_COLUMNS: &str = "
   ) AS source_path,
   EXISTS(SELECT 1 FROM artwork_tags at JOIN tags t ON t.id = at.tag_id
          WHERE at.artwork_id = a.id AND t.name IN ('R-18','R-18G')) AS is_r18,
-  EXISTS(SELECT 1 FROM images i WHERE i.artwork_id = a.id AND i.path LIKE '%.gif') AS is_gif
+  EXISTS(SELECT 1 FROM images i WHERE i.artwork_id = a.id AND i.path LIKE '%.gif') AS is_gif,
+  EXISTS(SELECT 1 FROM images i WHERE i.artwork_id = a.id AND i.path LIKE '%.webm') AS is_webm
 ";
 
 fn open_library() -> AppResult<db::LibraryConnection> {
@@ -58,6 +59,7 @@ fn map_card(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtworkCard> {
         source_path: row.get(16)?,
         is_r18: row.get::<_, i64>(17)? != 0,
         is_gif: row.get::<_, i64>(18)? != 0,
+        is_webm: row.get::<_, i64>(19)? != 0,
     })
 }
 
@@ -175,7 +177,7 @@ pub fn stats_with(conn: &Connection) -> AppResult<Stats> {
         WHERE COALESCE(ai_type,1) = 2 AND pixiv_id > 0 AND COALESCE(pixiv_status, 'active') <> 'deleted'),
        (SELECT COUNT(DISTINCT i.artwork_id) FROM images i JOIN artworks a ON a.id = i.artwork_id \
         WHERE a.pixiv_id > 0 AND COALESCE(a.pixiv_status, 'active') <> 'deleted' \
-          AND i.path LIKE '%.gif')";
+          AND (i.path LIKE '%.gif' OR i.path LIKE '%.webm'))";
 
     Ok(conn.query_row(&sql, [], |row| {
         Ok(Stats {
@@ -228,6 +230,7 @@ pub fn get_artwork_with(conn: &Connection, artwork_id: i64) -> AppResult<Artwork
             favorites: Vec::new(),
             is_r18: false,
             is_gif: false,
+            is_webm: false,
         }
     };
 
@@ -289,6 +292,7 @@ pub fn get_artwork_with(conn: &Connection, artwork_id: i64) -> AppResult<Artwork
         .tags
         .iter()
         .any(|tag| tag.name == "R-18" || tag.name == "R-18G");
+    detail.is_webm = detail.images.iter().any(|image| super::webm::is_webm(image.path.as_ref()));
     detail.is_gif = detail
         .images
         .iter()
@@ -729,6 +733,26 @@ mod tests {
         assert_eq!(hidden.total, 4);
 
         // 侧栏统计
+        assert_eq!(stats_with(&conn).unwrap().gif, 3);
+    }
+
+    #[test]
+    fn webm_shares_animation_filter_but_has_its_own_badge() {
+        let conn = fixture();
+        conn.execute("INSERT INTO artworks (pixiv_id, title) VALUES (107, 'WebM')", []).unwrap();
+        conn.execute(
+            "INSERT INTO images (artwork_id, page, path) VALUES (last_insert_rowid(), 0, '107.WEBM')",
+            [],
+        ).unwrap();
+        let animations = |mode: &str| list_page_with(&conn, &ListQuery {
+            gif: Some(mode.into()),
+            ..Default::default()
+        }).unwrap();
+        let only = animations("only");
+        let card = only.items.iter().find(|card| card.pixiv_id == 107).unwrap();
+        assert!(card.is_webm && !card.is_gif);
+        assert_eq!(only.total, 3);
+        assert_eq!(animations("hide").total, 4);
         assert_eq!(stats_with(&conn).unwrap().gif, 3);
     }
 

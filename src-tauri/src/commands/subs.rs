@@ -170,7 +170,9 @@ async fn run_checks(
 ) -> AppResult<Vec<SubResult>> {
     let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
-    let source_root = crate::commands::settings::image_source_dir()?
+    let settings = crate::commands::settings::view()?;
+    let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None };
+    let source_root = settings.image_source_dir
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;
     let data_dir = paths::data_dir()?;
@@ -226,6 +228,7 @@ async fn run_checks(
             &mut local_pages,
             &data_dir,
             &source_root,
+            &options,
             user_id,
             full,
             &restrict,
@@ -303,6 +306,7 @@ async fn check_one(
     local_pages: &mut HashMap<i64, i64>,
     data_dir: &Path,
     source_root: &Path,
+    options: &download::DownloadOptions<'_>,
     user_id: &i64,
     full: bool,
     restrict: &str,
@@ -530,6 +534,7 @@ async fn check_one(
                         source_root,
                         &data,
                         &cancel,
+                        options,
                     )
                     .await
                     {
@@ -634,7 +639,9 @@ pub(super) fn repair_targets(conn: &Connection) -> AppResult<Vec<i64>> {
 async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
     let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
-    let source_root = crate::commands::settings::image_source_dir()?
+    let settings = crate::commands::settings::view()?;
+    let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None };
+    let source_root = settings.image_source_dir
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;
     let data_dir = paths::data_dir()?;
@@ -669,7 +676,7 @@ async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
             }
         };
 
-        match download::fetch_and_import(&client, &mut conn, &data_dir, &source_root, &data, &cancel)
+        match download::fetch_and_import(&client, &mut conn, &data_dir, &source_root, &data, &cancel, &options)
         .await
     {
             // 非公开 / 已删除作品返回 0（已标记隐藏），不算补齐

@@ -9,7 +9,7 @@ use walkdir::WalkDir;
 use super::thumbnails;
 use crate::error::{AppError, AppResult};
 
-const SUPPORTED_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
+const SUPPORTED_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "webm"];
 
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
@@ -173,8 +173,12 @@ fn collect_files(options: &ScanOptions) -> Vec<PathBuf> {
         WalkDir::new(&options.root).max_depth(1)
     };
 
-    walker
+    let mut files: Vec<_> = walker
         .into_iter()
+        .filter_entry(|entry| {
+            !entry.file_type().is_dir()
+                || !entry.file_name().to_string_lossy().starts_with(".pixowo-ugoira-")
+        })
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| {
@@ -186,7 +190,10 @@ fn collect_files(options: &ScanOptions) -> Vec<PathBuf> {
                 .unwrap_or(false)
         })
         .map(|entry| entry.into_path())
-        .collect()
+        .collect();
+    // 同一作品同一页首次同时发现两种归档时优先选择 WebM。
+    files.sort_by_key(|path| !super::webm::is_webm(path));
+    files
 }
 
 /// 每批写入的图片数量。
@@ -361,6 +368,7 @@ fn flush_batch(
         // 都保留旧封面，不会出现「旧图删了、新图没写成」的空窗。
         match thumbnails::replace_thumbnail(&cover.source, &target) {
             Ok(()) => report.thumbnails += 1,
+            Err(_) if super::webm::is_webm(&cover.source) => {},
             Err(_) => report.errors += 1,
         }
     }
@@ -631,6 +639,30 @@ mod tests {
         assert_eq!(first, local_pixiv_id(&hash), "同一内容必须派生出同一个 ID");
         assert!(first < 0, "本地 ID 用负数，和真实 Pixiv ID 分开");
         assert_ne!(first, local_pixiv_id(&("b".repeat(64))));
+    }
+
+    #[test]
+    fn scan_prefers_webm_on_first_import_and_keeps_local_ids_stable() {
+        let dir = fixture_dir("webm");
+        let root = dir.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["99887766.gif", "99887766.WEBM", "动画.webm"] {
+            std::fs::write(root.join(name), name.as_bytes()).unwrap();
+        }
+        let conn = memory_db();
+        let cancel = AtomicBool::new(false);
+        let options = ScanOptions { root, recursive: true, generate_thumbnails: false };
+        let run = || scan(&conn, &dir, &options, &cancel, |_| {}).unwrap();
+        assert_eq!(run().imported, 2);
+        assert_eq!(run().imported, 0);
+        let paths: i64 = conn.query_row(
+            "SELECT count(*) FROM images WHERE path LIKE '%.webm'", [], |row| row.get(0)
+        ).unwrap();
+        assert_eq!(paths, 2);
+        let id: i64 = conn.query_row(
+            "SELECT pixiv_id FROM artworks WHERE pixiv_id < 0", [], |row| row.get(0)
+        ).unwrap();
+        assert!(id < 0);
     }
 
     #[test]

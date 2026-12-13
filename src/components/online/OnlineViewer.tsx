@@ -333,6 +333,8 @@ export function OnlineViewer() {
   const checkingDownload = localDownload?.key !== downloadStatusKey;
   const downloaded = !checkingDownload && localDownload.downloaded;
   const downloadProgressLabel = downloadTask?.status === "waiting" ? "等待中…"
+    : downloadTask?.status === "encoding" ? "转换中…"
+    : downloadTask?.status === "importing" ? "正在入库…"
     : downloadTask?.status === "running" ? "下载中…" : null;
 
   if (!item) return null;

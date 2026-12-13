@@ -54,14 +54,14 @@ export interface OnlineDownloadTask {
   title: string;
   url_square: string;
   is_r18: boolean;
-  status: "waiting" | "running" | "done" | "failed" | "interrupted" | "cancelled";
+  status: "waiting" | "running" | "encoding" | "importing" | "done" | "failed" | "interrupted" | "cancelled";
   queueId?: number;
   message?: string;
   directory?: string;
 }
 
 export function isOnlineDownloadActive(status: OnlineDownloadTask["status"] | undefined) {
-  return status === "waiting" || status === "running";
+  return status === "waiting" || status === "running" || status === "encoding" || status === "importing";
 }
 
 /** 本地 / 在线双模式。两面的状态刻意分开，翻转回来后不串。 */

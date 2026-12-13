@@ -932,8 +932,8 @@ a {
 }
 
 /* 安全模式按浏览偏好模糊全部图片或仅标记为 R18 的作品图。 */
-[data-safe-mode="all"] img:not([data-viewer-preview="true"]),
-[data-safe-mode="r18"] img[data-r18="true"]:not([data-viewer-preview="true"]) {
+[data-safe-mode="all"] :is(img, video):not([data-viewer-preview="true"]),
+[data-safe-mode="r18"] :is(img, video)[data-r18="true"]:not([data-viewer-preview="true"]) {
   filter: blur(24px);
 }
 

@@ -8,6 +8,8 @@ export function CoverImage({ src, isR18, onError }: {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (!src || src === failedSrc) return null;
 
+  if (/\.webm$/i.test(src)) return <span className="text-label text-text-2">WebM</span>;
+
   return (
     <img
       className="cover-image"

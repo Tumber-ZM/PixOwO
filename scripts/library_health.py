@@ -55,6 +55,10 @@ def check_file(path, expected, add):
                 add('hash_mismatch', '请与备份核对内容和文件归属', expected=expected, actual=actual)
         with path.open('rb') as stream:
             try:
+                if path.suffix.lower() == '.webm':
+                    if not stream.read(4096).startswith(bytes.fromhex('1a45dfa3')):
+                        add('decode_failed', 'WebM 文件头无效，请核对原文件')
+                    return
                 with Image.open(stream, formats=['PNG', 'JPEG', 'GIF', 'WEBP']) as image:
                     image.load()
             except Image.DecompressionBombError:

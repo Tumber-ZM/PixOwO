@@ -33,11 +33,11 @@ pub const R18_IDS: &str = "a.id IN (SELECT at.artwork_id FROM artwork_tags at \
 /// `lower()` 只折叠 ASCII，而 `LIKE` 默认也只按 ASCII 折叠大小写，两层折叠是同一结果，
 /// 少一次函数调用（每张图都会走到这里，实测卡片列 99µs → 76µs）。
 pub const GIF_EXISTS: &str = "EXISTS (SELECT 1 FROM images i \
-     WHERE i.artwork_id = a.id AND i.path LIKE '%.gif')";
+     WHERE i.artwork_id = a.id AND (i.path LIKE '%.gif' OR i.path LIKE '%.webm'))";
 
 /// GIF 判定（计数侧，集合形式）：174ms → 60ms。
 pub const GIF_IDS: &str = "a.id IN (SELECT i.artwork_id FROM images i \
-     WHERE i.path LIKE '%.gif' AND i.artwork_id IS NOT NULL)";
+     WHERE (i.path LIKE '%.gif' OR i.path LIKE '%.webm') AND i.artwork_id IS NOT NULL)";
 
 /// 标签精确筛选（分页侧）。
 pub const TAG_EXISTS: &str = "EXISTS (SELECT 1 FROM artwork_tags at JOIN tags t ON t.id = at.tag_id \

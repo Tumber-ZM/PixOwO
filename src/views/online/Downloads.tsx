@@ -10,6 +10,8 @@ import { isOnlineDownloadActive, useUi, type OnlineDownloadTask } from "../../st
 
 const STATUS = {
   waiting: { label: "等待中", Icon: Clock, color: "text-text-2" },
+  encoding: { label: "转换中", Icon: Loader2, color: "text-text-2 animate-spin" },
+  importing: { label: "正在入库", Icon: Loader2, color: "text-text-2 animate-spin" },
   running: { label: "下载中", Icon: Loader2, color: "text-text-2 animate-spin" },
   done: { label: "已入库", Icon: Check, color: "text-accent-text" },
   failed: { label: "失败", Icon: CircleAlert, color: "text-danger-text" },
