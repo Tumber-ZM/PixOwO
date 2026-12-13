@@ -117,6 +117,7 @@ pub fn run() {
             commands::online::online_delete_comment,
             commands::online::online_discovery,
             commands::online::online_download,
+            commands::online::online_cancel_waiting_download,
             commands::online::online_is_downloaded,
             commands::online::online_follow_user,
             commands::online::online_following,

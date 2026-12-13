@@ -518,10 +518,10 @@
 }
 
 .download-table {
-  max-width: 1080px;
+  table-layout: fixed;
 }
 
-.download-table td:last-child {
+.download-table th:last-child {
   width: 154px;
 }
 

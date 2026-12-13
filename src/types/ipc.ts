@@ -478,6 +478,10 @@ export interface OnlineDownloadReport {
   directory: string;
 }
 
+export type OnlineDownloadProgress =
+  | { phase: "waiting"; queue_id: number }
+  | { phase: "running" };
+
 /** 被屏蔽的 Pixiv 用户 */
 export interface MutedUser {
   user_id: number;

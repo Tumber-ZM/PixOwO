@@ -1,24 +1,27 @@
-import { Check, CircleAlert, Download, FolderOpen, Loader2 } from "lucide-react";
+import { Check, CircleAlert, CircleX, Clock, Download, FolderOpen, Loader2 } from "lucide-react";
 
 import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
 import { Button } from "../../components/ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { downloadOnlineIllust } from "../../lib/onlineDownload";
+import { cancelWaitingOnlineDownload, downloadOnlineIllust } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
-import { useUi, type OnlineDownloadTask } from "../../stores/ui";
+import { isOnlineDownloadActive, useUi, type OnlineDownloadTask } from "../../stores/ui";
 
 const STATUS = {
+  waiting: { label: "等待中", Icon: Clock, color: "text-text-2" },
   running: { label: "下载中", Icon: Loader2, color: "text-text-2 animate-spin" },
   done: { label: "已入库", Icon: Check, color: "text-accent-text" },
   failed: { label: "失败", Icon: CircleAlert, color: "text-danger-text" },
   interrupted: { label: "已中断", Icon: CircleAlert, color: "text-text-2" },
+  cancelled: { label: "已取消", Icon: CircleX, color: "text-text-2" },
 };
 
 function DownloadRow({ task }: { task: OnlineDownloadTask }) {
   const image = useOnlineImage(task.url_square);
   const pushToast = useUi((state) => state.pushToast);
   const { label, Icon, color } = STATUS[task.status];
+  const waitingId = task.status === "waiting" ? task.queueId : undefined;
 
   const openFolder = (path: string) => {
     void call(CMD.openInFolder, { path }).catch((reason: unknown) => {
@@ -46,7 +49,10 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
         {task.status === "failed" && task.message && <p className="break-words text-label text-text-2">{task.message}</p>}
       </td>
       <td className="text-right">
-        {(task.status === "failed" || task.status === "interrupted") && (
+        {waitingId !== undefined && (
+          <Button onClick={() => cancelWaitingOnlineDownload(waitingId)}>取消</Button>
+        )}
+        {(task.status === "failed" || task.status === "interrupted" || task.status === "cancelled") && (
           <Button onClick={() => downloadOnlineIllust(task)}>重试</Button>
         )}
         {task.status === "done" && task.directory && (
@@ -68,12 +74,12 @@ export function Downloads() {
   return (
     <div className="page-content">
       <div className="mb-3 flex justify-end">
-        <Button onClick={clearHistory} disabled={tasks.every((task) => task.status === "running")}>
+        <Button onClick={clearHistory} disabled={tasks.every((task) => isOnlineDownloadActive(task.status))}>
           清空记录
         </Button>
       </div>
       <table className="library-table download-table">
-        <thead><tr><th scope="col">作品</th><th scope="col">状态</th><th scope="col" className="sr-only">操作</th></tr></thead>
+        <thead><tr><th scope="col">作品</th><th scope="col">状态</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
         <tbody>{tasks.map((task) => <DownloadRow key={task.illust_id} task={task} />)}</tbody>
       </table>
     </div>

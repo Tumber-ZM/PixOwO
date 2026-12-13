@@ -54,9 +54,14 @@ export interface OnlineDownloadTask {
   title: string;
   url_square: string;
   is_r18: boolean;
-  status: "running" | "done" | "failed" | "interrupted";
+  status: "waiting" | "running" | "done" | "failed" | "interrupted" | "cancelled";
+  queueId?: number;
   message?: string;
   directory?: string;
+}
+
+export function isOnlineDownloadActive(status: OnlineDownloadTask["status"] | undefined) {
+  return status === "waiting" || status === "running";
 }
 
 /** 本地 / 在线双模式。两面的状态刻意分开，翻转回来后不串。 */
@@ -479,7 +484,7 @@ export const useUi = create<UiState>()(
           ],
         })),
       clearOnlineDownloadHistory: () => set((state) => ({
-        onlineDownloads: state.onlineDownloads.filter((task) => task.status === "running"),
+        onlineDownloads: state.onlineDownloads.filter((task) => isOnlineDownloadActive(task.status)),
       })),
       patchOnlineDownload: (illustId, patch) =>
         set((state) => ({
@@ -604,8 +609,8 @@ export const useUi = create<UiState>()(
         onlineView: state.onlineView,
         onlineRankMode: state.onlineRankMode,
         onlineRankModes: state.onlineRankModes,
-        onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => task.status === "running"
-          ? { ...task, status: "interrupted" }
+        onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => isOnlineDownloadActive(task.status)
+          ? { ...task, status: "interrupted", queueId: undefined }
           : task),
       }),
     },

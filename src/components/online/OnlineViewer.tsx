@@ -13,7 +13,7 @@ import { downloadOnlineIllust, isOnlineIllustDownloaded } from "../../lib/online
 import { matchesOnlineContentFilters } from "../../lib/onlineFilters";
 import { resolveOnlineImage, useOnlineImage, useOnlineUgoira } from "../../lib/onlineImage";
 import { openIllustPage } from "../../lib/pixivWeb";
-import { useUi } from "../../stores/ui";
+import { isOnlineDownloadActive, useUi } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
 import { ViewerFrame } from "../viewer/ViewerFrame";
@@ -332,6 +332,8 @@ export function OnlineViewer() {
   }, [illustId, downloadStatusKey]);
   const checkingDownload = localDownload?.key !== downloadStatusKey;
   const downloaded = !checkingDownload && localDownload.downloaded;
+  const downloadProgressLabel = downloadTask?.status === "waiting" ? "等待中…"
+    : downloadTask?.status === "running" ? "下载中…" : null;
 
   if (!item) return null;
 
@@ -498,9 +500,9 @@ export function OnlineViewer() {
         />
 
         <div className="viewer-inspector-footer">
-          <Button variant="primary" icon={<Download size={16} />} disabled={checkingDownload || downloaded || downloadTask?.status === "running"}
+          <Button variant="primary" icon={<Download size={16} />} disabled={checkingDownload || downloaded || isOnlineDownloadActive(downloadTask?.status)}
             onClick={() => downloadOnlineIllust(item)}>
-            {downloadTask?.status === "running" ? "下载中…" : checkingDownload ? "检查中…" : downloaded ? "已下载" : "下载"}
+            {downloadProgressLabel ?? (checkingDownload ? "检查中…" : downloaded ? "已下载" : "下载")}
           </Button>
           <IconButton label={isBookmarked ? "取消收藏（F）" : "收藏（F）"} active={isBookmarked} disabled={busy}
             onClick={() => void toggleBookmark()}>
