@@ -12,11 +12,12 @@ function coverAspectRatio(item: OnlineIllust) {
 interface OnlineGridProps {
   items: OnlineIllust[];
   onOpen: (item: OnlineIllust) => void;
+  onRemoveHistory?: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
   ranks?: ReadonlyMap<number, number>;
 }
 
-export function OnlineGrid({ items, onOpen, onBookmark, ranks }: OnlineGridProps) {
+export function OnlineGrid({ items, onOpen, onBookmark, onRemoveHistory, ranks }: OnlineGridProps) {
   const layout = useUi((state) => state.onlineLayout ?? state.layout);
 
   // 回调走 ref：卡片 memo 后 props 保持稳定，追加分页不会重渲染已有卡片，
@@ -42,6 +43,7 @@ export function OnlineGrid({ items, onOpen, onBookmark, ranks }: OnlineGridProps
           rank={ranks?.get(item.illust_id)}
           bookmarked={item.is_bookmarked}
           onOpen={openCard}
+          onRemoveHistory={onRemoveHistory}
           onBookmark={bookmarkCard}
         />
       )}

@@ -1,6 +1,7 @@
 import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus } from "lucide-react";
 
+import { useUi } from "../../stores/ui";
 import { Button, IconButton } from "../ui";
 
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
@@ -197,10 +198,29 @@ export function ViewerImage({
     return () => clearTimeout(timer);
   }, [settling]);
 
-  const onWheel = (event: React.WheelEvent<HTMLDivElement>) => {
-    if (!src) return;
-    zoomBy(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
-  };
+  const wheelPages = useUi((state) => state.wheelPages);
+  const lastStep = useRef(-Infinity);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const wheel = (event: WheelEvent) => {
+      // Ctrl + 滚轮在 WebView 中也能缩放整页，只接管预览区域。
+      event.preventDefault();
+      if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+      if (wheelPages === event.ctrlKey) {
+        if (src) zoomBy(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+        return;
+      }
+      // 触控板的惯性事件可能跨越换图，保留上次滚动时间，直到连续事件结束。
+      const elapsed = event.timeStamp - lastStep.current;
+      lastStep.current = event.timeStamp;
+      if (elapsed < 120 || pageCount <= 1) return;
+      const next = pageIndex + Math.sign(event.deltaY);
+      if (next >= 0 && next < pageCount) onPageChange(next);
+    };
+    stage.addEventListener("wheel", wheel, { passive: false });
+    return () => stage.removeEventListener("wheel", wheel);
+  }, [stageRef, src, wheelPages, pageIndex, pageCount, onPageChange]);
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     // 1:1 原尺寸时图片正好贴合，没有可拖动的余量；缩放比不等于 1 就能拖
@@ -249,7 +269,7 @@ export function ViewerImage({
   return (
     <div className="viewer-media">
       <div ref={stageRef} tabIndex={0} role="region" aria-label="作品预览" className="viewer-stage"
-        style={{ gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)" }} onWheel={onWheel} onPointerDown={onPointerDown}
+        style={{ gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)" }} onPointerDown={onPointerDown}
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={reset}>
         {src && webm ? (
           <video key={src} ref={videoRef} autoPlay loop muted playsInline

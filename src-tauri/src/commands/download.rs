@@ -602,16 +602,56 @@ pub fn fail_queue_item(conn: &Connection, pixiv_id: i64, error: &str) -> AppResu
 }
 
 pub(super) struct DownloadOptions<'a> {
+    pub subscription: Option<i64>,
     pub webm: bool,
     pub progress: Option<&'a tauri::ipc::Channel<super::online::OnlineDownloadProgress>>,
 }
 
 impl DownloadOptions<'_> {
     fn report(&self, status: super::online::OnlineDownloadProgress) {
+        if let Some(id) = self.subscription {
+            use super::online::OnlineDownloadProgress::*;
+            super::sub_downloads::phase(id, match &status {
+                Encoding => "encoding",
+                Importing => "importing",
+                _ => "running",
+            });
+        }
         if let Some(channel) = self.progress {
             let _ = channel.send(status);
         }
     }
+}
+
+// 手动与订阅使用不同队列。同一 PID 的并发请求共用本次成功结果，失败时允许下一位重试。
+// 仅保留弱引用，不把已完成作品永久视为已下载。
+type SharedDownload = tokio::sync::Mutex<Option<usize>>;
+
+fn download_slot(id: i64) -> std::sync::Arc<SharedDownload> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex, Weak};
+    static SLOTS: LazyLock<Mutex<HashMap<i64, Weak<SharedDownload>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    let mut slots = SLOTS.lock().unwrap();
+    slots.retain(|_, slot| slot.strong_count() > 0);
+    if let Some(shared) = slots.get(&id).and_then(Weak::upgrade) {
+        return shared;
+    }
+    let shared = Arc::new(SharedDownload::new(None));
+    slots.insert(id, Arc::downgrade(&shared));
+    shared
+}
+
+#[test]
+fn simultaneous_downloads_share_only_the_current_work() {
+    use std::sync::Arc;
+    let slot = download_slot(101);
+    assert!(Arc::ptr_eq(&slot, &download_slot(101)));
+    assert!(!Arc::ptr_eq(&slot, &download_slot(102)));
+    *slot.try_lock().unwrap() = Some(2);
+    assert_eq!(*download_slot(101).try_lock().unwrap(), Some(2));
+    drop(slot);
+    assert_eq!(*download_slot(101).try_lock().unwrap(), None);
 }
 
 /// 下载 → 入库 → 缩略图 → 元数据的完整一段，供订阅检查复用。
@@ -639,6 +679,14 @@ pub(super) async fn fetch_and_import(
         )?;
         return Ok(0);
     }
+    let slot = download_slot(data.pixiv_id);
+    let mut completed = slot.lock().await;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::cancelled());
+    }
+    if let Some(count) = *completed {
+        return Ok(count);
+    }
     let files = download_illust(client, data, source_root, cancel, options).await?;
     options.report(super::online::OnlineDownloadProgress::Importing);
     // 和远端页数核对：缺页时不入库，队列保留重试；已下载的页留在磁盘，下次只补缺页。
@@ -661,6 +709,7 @@ pub(super) async fn fetch_and_import(
     )?;
     // 订阅下载的作品顺手把元数据写全（标题/作者/标签/AI），不用再等一次全局同步
     crate::commands::sync::apply_illust(conn, artwork_id, data)?;
+    *completed = Some(files.len());
     Ok(files.len())
 }
 

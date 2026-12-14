@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use rusqlite::Connection;
 use tauri::{AppHandle, State};
 
-use super::download;
+use super::{download, sub_downloads};
 use super::task::{TaskKind, TaskRegistry, TaskSlot, TaskUpdate};
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -37,7 +37,7 @@ pub struct SubResult {
     pub error: Option<String>,
 }
 
-fn open_library() -> AppResult<db::LibraryConnection> {
+pub(super) fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     let data_dir = paths::data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
@@ -171,13 +171,14 @@ async fn run_checks(
     let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
     let settings = crate::commands::settings::view()?;
-    let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None };
+    let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None, subscription: None };
     let source_root = settings.image_source_dir
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;
     let data_dir = paths::data_dir()?;
 
     let mut conn = open_library()?;
+    sub_downloads::init(&conn)?;
     let mut local_pages = local_page_counts(&conn)?;
     let total = user_ids.len();
     let mut results = Vec::with_capacity(total);
@@ -437,7 +438,7 @@ async fn check_one(
 
     // 2. 入队：本次发现的与上次失败的都在队列里，一起消费
     for item in &collected {
-        download::enqueue(conn, item.pixiv_id)?;
+        sub_downloads::enqueue(conn, item.pixiv_id, *user_id, &result.name, &item.title)?;
     }
     if let Some(error) = auth_error {
         return Err(error);
@@ -508,6 +509,10 @@ async fn check_one(
                 ),
             );
 
+            let _progress = sub_downloads::Progress::start(*pixiv_id);
+            let options = download::DownloadOptions {
+                webm: options.webm, progress: None, subscription: Some(*pixiv_id),
+            };
             match client.illust_detail(*pixiv_id).await {
                 Ok(data) => {
                     // 头像要在入库前判断：apply_illust 会把 profile_image 更新成新地址
@@ -534,7 +539,7 @@ async fn check_one(
                         source_root,
                         &data,
                         &cancel,
-                        options,
+                        &options,
                     )
                     .await
                     {
@@ -542,11 +547,15 @@ async fn check_one(
                             download::complete_queue_item(conn, *pixiv_id)?;
                             // 非公开 / 已删除作品返回 0（已标记隐藏），不算下载成功
                             if imported > 0 {
+                                sub_downloads::finish(conn, *pixiv_id, "done", &format!("{imported} 页已入库"))?;
                                 local_pages.insert(*pixiv_id, data.page_count.max(1));
                                 result.downloaded += 1;
+                            } else {
+                                sub_downloads::finish(conn, *pixiv_id, "failed", "作品已删除或不可见")?;
                             }
                         }
                         Err(error) if error.code == "CANCELLED" => {
+                            sub_downloads::finish(conn, *pixiv_id, "cancelled", "已取消")?;
                             // 用户取消：队列项保持 pending，已下的页留在磁盘，下次接着补，
                             // 也不要记成失败把退避时间推后。
                             result.cancelled = true;
@@ -554,19 +563,25 @@ async fn check_one(
                             break;
                         }
                         Err(error) => {
+                            sub_downloads::finish(conn, *pixiv_id, "failed", &error.message)?;
                             download::fail_queue_item(conn, *pixiv_id, &error.message)?;
                             result.failed += 1;
                             eprintln!("下载作品 {pixiv_id} 失败：{}", error.message);
                         }
                     }
                 }
-                Err(error) if error.code == "AUTH" => return Err(error),
+                Err(error) if error.code == "AUTH" => {
+                    sub_downloads::finish(conn, *pixiv_id, "failed", &error.message)?;
+                    return Err(error);
+                }
                 Err(error) if error.code == "NOT_FOUND" => {
+                    sub_downloads::finish(conn, *pixiv_id, "failed", "作品已删除或不可见")?;
                     // Pixiv 上已删除：移出队列，不再重试
                     download::complete_queue_item(conn, *pixiv_id)?;
                     result.failed += 1;
                 }
                 Err(error) => {
+                    sub_downloads::finish(conn, *pixiv_id, "failed", &error.message)?;
                     download::fail_queue_item(conn, *pixiv_id, &error.message)?;
                     result.failed += 1;
                 }
@@ -640,7 +655,7 @@ async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
     let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
     let settings = crate::commands::settings::view()?;
-    let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None };
+    let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None, subscription: None };
     let source_root = settings.image_source_dir
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;

@@ -18,6 +18,7 @@ export type PreviewQuality = "medium" | "large" | "original";
 export type DetailQuality = "large" | "original";
 
 interface OnlineAuthValue {
+  accountId: string | null;
   /** null = 还在读设置 */
   hasToken: boolean | null;
   error: string | null;
@@ -38,6 +39,7 @@ function asDetailQuality(value: string | undefined): DetailQuality {
 }
 
 const OnlineAuthContext = createContext<OnlineAuthValue>({
+  accountId: null,
   hasToken: null,
   error: null,
   previewQuality: "medium",
@@ -145,8 +147,8 @@ export function OnlineAuthProvider({ children }: { children: ReactNode }) {
   const hasToken = settings?.has_token ?? null;
   const previewQuality = asPreviewQuality(settings?.online_preview_quality);
   const detailQuality = asDetailQuality(settings?.online_detail_quality);
-  const auth = useMemo(() => ({ hasToken, error, previewQuality, detailQuality, refresh }),
-    [hasToken, error, previewQuality, detailQuality, refresh]);
+  const auth = useMemo(() => ({ accountId: accountId ?? null, hasToken, error, previewQuality, detailQuality, refresh }),
+    [accountId, hasToken, error, previewQuality, detailQuality, refresh]);
   const canFilterContent = Boolean(hasToken && accountId);
   const filters = useMemo(() => ({ contentFilters, canFilterContent, savingContentFilters, applyContentFilters }),
     [contentFilters, canFilterContent, savingContentFilters, applyContentFilters]);

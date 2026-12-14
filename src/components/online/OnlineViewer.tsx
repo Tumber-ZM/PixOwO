@@ -8,6 +8,7 @@ import {
   Heart,
 } from "lucide-react";
 
+import { changeHistory } from "../../lib/onlineHistory";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust, isOnlineIllustDownloaded } from "../../lib/onlineDownload";
 import { matchesOnlineContentFilters } from "../../lib/onlineFilters";
@@ -81,7 +82,8 @@ export function OnlineViewer() {
   const onlineBookmarks = useUi((state) => state.onlineBookmarks);
   const setOnlineBookmark = useUi((state) => state.setOnlineBookmark);
   const session = useUi((state) => state.onlineSession);
-  const { detailQuality } = useOnlineAuth();
+  const { detailQuality, accountId } = useOnlineAuth();
+  const record = useUi((s) => s.mode === "online" && !s.pauseHistory && !s.onlineSessionChanging);
   const { contentFilters } = useOnlineContentFilters();
 
   const illustId = item?.illust_id ?? null;
@@ -266,14 +268,17 @@ export function OnlineViewer() {
 
   useEffect(() => {
     if (!item) return undefined;
-    setPage(0);
+    setPage(Math.min(item.history_page ?? 0, Math.max(item.page_count - 1, 0)));
     setBookmarked(item.is_bookmarked);
     setDetailState(null);
     setError(null);
     let cancelled = false;
     call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: item.illust_id })
       .then((value) => {
-        if (!cancelled) setDetailState(value);
+        if (!cancelled) {
+          setPage((current) => Math.min(current, Math.max(value.page_count - 1, 0)));
+          setDetailState(value);
+        }
       })
       .catch((reason: unknown) => {
         if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
@@ -282,6 +287,13 @@ export function OnlineViewer() {
       cancelled = true;
     };
   }, [item]);
+
+  // 只记录实际打开的在线作品，不记录列表预加载和相关推荐请求。
+  useEffect(() => {
+    if (!item || !detail || !accountId || !record) return;
+    void changeHistory(accountId, { kind: "visit", item: { ...item, page_count: detail.page_count,
+      is_r18: item.is_r18 || detail.is_r18, is_bookmarked: isBookmarked }, page });
+  }, [item, detail, accountId, record, page, isBookmarked]);
 
   // 换作品就回详情：评论面板属于「上一件作品」，不跟着带过去
   useEffect(() => {

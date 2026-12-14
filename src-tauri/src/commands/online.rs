@@ -582,7 +582,7 @@ pub async fn online_download(
         &source_root,
         &data,
         &cancel,
-        &download::DownloadOptions { webm: settings.ugoira_webm, progress: Some(&on_progress) },
+        &download::DownloadOptions { webm: settings.ugoira_webm, progress: Some(&on_progress), subscription: None },
     )
     .await?;
 

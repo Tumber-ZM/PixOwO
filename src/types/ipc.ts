@@ -366,6 +366,8 @@ export interface ListQuery {
 
 /** 在线作品卡片 */
 export interface OnlineIllust {
+  history_page?: number;
+  viewed_at?: number;
   illust_id: number;
   title: string;
   url_square: string;

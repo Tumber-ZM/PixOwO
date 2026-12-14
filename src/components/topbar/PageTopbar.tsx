@@ -40,14 +40,14 @@ function RefreshAvatarsButton() {
   );
 }
 
-export function PageTopbar({ view, total, children }: { view: PageSearchKey; total?: number; children?: ReactNode }) {
+export function PageTopbar({ view, total, children, searchPlaceholder }: { view: PageSearchKey; total?: number; children?: ReactNode; searchPlaceholder?: string }) {
   const value = useUi((state) => state.pageSearch[view]);
   const setPageSearch = useUi((state) => state.setPageSearch);
   const { title, search, unit } = PAGES[view];
 
   return (
     <TopbarLayout title={title} count={total === undefined ? undefined : `${total} ${unit}`} search={(
-      <ToolbarSearch value={value} placeholder={search}
+      <ToolbarSearch value={value} placeholder={searchPlaceholder ?? search}
         onChange={(next) => setPageSearch(view, next)} onClear={() => setPageSearch(view, "")} />
     )}>
       {children}

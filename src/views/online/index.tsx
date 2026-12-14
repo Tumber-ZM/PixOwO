@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 
 import type { OnlineViewKey } from "../../stores/ui";
 import { Bookmarks } from "./Bookmarks";
+import { HistoryView } from "./HistoryView";
 import { Downloads } from "./Downloads";
 import { Following } from "./Following";
 import { FollowingUsers } from "./FollowingUsers";
@@ -19,5 +20,6 @@ export const ONLINE_VIEWS: Record<OnlineViewKey, ComponentType> = {
   search: SearchView,
   bookmarks: Bookmarks,
   mine: Mine,
+  history: HistoryView,
   downloads: Downloads,
 };

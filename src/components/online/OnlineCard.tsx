@@ -22,11 +22,12 @@ interface OnlineCardProps {
   onOpen: (item: OnlineIllust) => void;
   onBookmark: (item: OnlineIllust) => void;
   bookmarked: boolean;
+  onRemoveHistory?: (item: OnlineIllust) => void;
 }
 
 const observePreview = createPreviewLoader((illustId) => call<OnlineDetail>(CMD.onlineIllustDetail, { illustId }));
 
-function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked }: OnlineCardProps) {
+function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, onRemoveHistory }: OnlineCardProps) {
   const { previewQuality } = useOnlineAuth();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [tagPicker, setTagPicker] = useState(false);
@@ -55,6 +56,7 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked }: 
 
   const menuItems: MenuItem[] = [
     { label: "打开", onSelect: () => onOpen(item) },
+    ...(onRemoveHistory ? [{ label: "从浏览历史移除", onSelect: () => onRemoveHistory(item) }] : []),
     {
       label: bookmarked ? "取消收藏" : "收藏",
       onSelect: () => onBookmark(item),

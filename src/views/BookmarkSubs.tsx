@@ -7,7 +7,8 @@ import { EmptyState } from "../components/common/EmptyState";
 import { PixivAvatar } from "../components/common/PixivAvatar";
 import { PageTopbar } from "../components/topbar/PageTopbar";
 import { ActionMenu } from "../components/ui/ActionMenu";
-import { Button, Switch } from "../components/ui";
+import { SubscriptionDownloads } from "./SubscriptionDownloads";
+import { Button, SegmentedControl, Switch } from "../components/ui";
 import { useScrollToTop } from "../components/layout/ViewStack";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { taskIpc } from "../lib/ipcTyped";
@@ -28,6 +29,8 @@ function displayName(name: string | null | undefined, id: number): string {
 export function BookmarkSubs() {
   const q = useUi((state) => state.pageSearch.bookmarkSubs);
   const setPageSearch = useUi((state) => state.setPageSearch);
+  const [section, setSection] = useState("subscriptions");
+  const downloads = section === "downloads";
   const [rows, setRows] = useState<BookmarkSub[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -203,11 +206,19 @@ export function BookmarkSubs() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <PageTopbar view="bookmarkSubs" total={!loading && !error ? visibleRows.length : undefined}>
-        <Button variant="primary" onClick={() => setAddOpen(true)} icon={<Plus size={16} />}>添加订阅</Button>
+      <PageTopbar view="bookmarkSubs" total={!downloads && !loading && !error ? visibleRows.length : undefined}
+        searchPlaceholder={downloads ? "搜索作品或订阅来源" : undefined}>
+        {!downloads && <Button variant="primary" onClick={() => setAddOpen(true)} icon={<Plus size={16} />}>添加订阅</Button>}
       </PageTopbar>
       <div className="page-content flex flex-1 flex-col">
-        {error ? (
+        <div className="mb-4 flex">
+          <SegmentedControl value={section} ariaLabel="收藏订阅分区"
+            options={[{ value: "subscriptions", label: "订阅管理" }, { value: "downloads", label: "下载记录" }]}
+            onChange={(value) => { setSection(value); scrollToTop(); }} />
+        </div>
+        {downloads ? (
+          <SubscriptionDownloads key={libraryEpoch + ":" + q} query={q} active={active} />
+        ) : error ? (
           <EmptyState title="加载失败" hint={error}>
             <Button onClick={() => setRefreshKey((key) => key + 1)}>重试</Button>
           </EmptyState>

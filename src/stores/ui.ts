@@ -76,6 +76,7 @@ export type OnlineViewKey =
   | "search"
   | "bookmarks"
   | "mine"
+  | "history"
   | "downloads";
 
 export const SORT_LABELS: Record<SortKey, string> = {
@@ -211,6 +212,10 @@ interface UiState {
     patch: Partial<Omit<OnlineDownloadTask, "illust_id">>,
   ) => void;
 
+  pauseHistory: boolean;
+  setPauseHistory: (value: boolean) => void;
+  wheelPages: boolean;
+  setWheelPages: (enabled: boolean) => void;
   safeMode: boolean;
   safeModePolicy: SafeModePolicy;
   setSafeModePolicy: (policy: SafeModePolicy) => void;
@@ -341,6 +346,10 @@ export const useUi = create<UiState>()(
       onlineSearchEnd: "",
       onlineAuthor: null,
       onlineDownloads: [],
+      pauseHistory: false,
+      setPauseHistory: (pauseHistory) => set({ pauseHistory }),
+      wheelPages: false,
+      setWheelPages: (wheelPages) => set({ wheelPages }),
       safeMode: false,
       safeModePolicy: "all",
       showSpacePreviewHint: true,
@@ -382,6 +391,7 @@ export const useUi = create<UiState>()(
         search: 0,
         bookmarks: 0,
         mine: 0,
+        history: 0,
         downloads: 0,
       },
 
@@ -598,6 +608,8 @@ export const useUi = create<UiState>()(
       partialize: (state) => ({
         sidebarCollapsed: state.sidebarCollapsed,
         theme: state.theme,
+        pauseHistory: state.pauseHistory,
+        wheelPages: state.wheelPages,
         safeMode: state.safeMode,
         safeModePolicy: state.safeModePolicy,
         showSpacePreviewHint: state.showSpacePreviewHint,

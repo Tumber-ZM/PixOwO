@@ -86,6 +86,8 @@ export function BrowseSection({
   onRemoveTag,
   onRemoveUser,
 }: BrowseSectionProps) {
+  const wheelPages = useUi((state) => state.wheelPages);
+  const setWheelPages = useUi((state) => state.setWheelPages);
   const safeMode = useUi((state) => state.safeMode);
   const toggleSafeMode = useUi((state) => state.toggleSafeMode);
   const safeModePolicy = useUi((state) => state.safeModePolicy);
@@ -97,6 +99,17 @@ export function BrowseSection({
 
   return (
     <div className="flex flex-col gap-5">
+      <SectionCard title="查看器">
+        <Field label="鼠标滚轮操作">
+          <SegmentedControl
+            ariaLabel="鼠标滚轮操作"
+            value={wheelPages ? "pages" : "zoom"}
+            options={[{ value: "zoom", label: "缩放图片" }, { value: "pages", label: "翻页" }]}
+            onChange={(value) => setWheelPages(value === "pages")}
+          />
+        </Field>
+        <p className="pb-3 text-micro text-text-2">按住 Ctrl 滚动可{wheelPages ? "缩放图片" : "翻页"}。滚轮翻页只在当前作品内生效。</p>
+      </SectionCard>
       <SectionCard
         title="在线画质"
         description="原图档只建议在大屏和高带宽下用。"

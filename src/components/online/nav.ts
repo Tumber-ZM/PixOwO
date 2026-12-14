@@ -2,6 +2,7 @@ import {
   Activity,
   Bookmark,
   Download,
+  History,
   Search,
   Sparkles,
   TrendingUp,
@@ -21,6 +22,7 @@ export const ONLINE_NAV: ReadonlyArray<{ key: OnlineViewKey; label: string; Icon
   { key: "search", label: "搜索", Icon: Search },
   { key: "bookmarks", label: "我的收藏", Icon: Bookmark },
   { key: "mine", label: "我的主页", Icon: UserRound },
+  { key: "history", label: "浏览历史", Icon: History },
   { key: "downloads", label: "下载队列", Icon: Download },
 ];
 

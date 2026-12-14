@@ -25,6 +25,7 @@ interface OnlineFeedProps {
   feedKey: string;
   load: (cursor?: string) => Promise<OnlinePage>;
   onOpen: (item: OnlineIllust) => void;
+  onRemoveHistory?: (item: OnlineIllust) => void;
   emptyTitle: string;
   emptyHint?: string;
   onClearSearch?: () => void;
@@ -57,6 +58,7 @@ export function OnlineFeed({
   feedKey,
   load,
   onOpen,
+  onRemoveHistory,
   emptyTitle,
   emptyHint,
   onClearSearch,
@@ -307,6 +309,7 @@ export function OnlineFeed({
         <OnlineGrid
           items={visible}
           onOpen={handleOpen}
+          onRemoveHistory={onRemoveHistory}
           onBookmark={toggleBookmark}
           ranks={ranks}
         />
