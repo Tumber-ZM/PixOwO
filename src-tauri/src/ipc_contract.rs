@@ -91,6 +91,9 @@ fn payloads() -> Value {
         duplicates: 1,
         unsupported: 1,
         thumbnails: 8,
+        missing: vec![],
+        unverified: 0,
+        relinked: 0,
         errors: 0,
         cancelled: false,
     };

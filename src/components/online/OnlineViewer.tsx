@@ -49,6 +49,16 @@ function OnlinePageThumbnail({ url, isR18 }: { url: string | undefined; isR18?: 
   return <CoverImage src={image.src} isR18={isR18} onError={image.handleImageError} />;
 }
 
+const DOWNLOAD_LABELS = {
+  idle: "下载",
+  checking: "检查中…",
+  waiting: "等待中…",
+  running: "下载中…",
+  encoding: "转换中…",
+  importing: "入库中",
+  downloaded: "已下载",
+};
+
 /**
  * 在线作品查看器：信息栏 + 大图，翻页、收藏、跳作者。
  *
@@ -332,10 +342,10 @@ export function OnlineViewer() {
   }, [illustId, downloadStatusKey]);
   const checkingDownload = localDownload?.key !== downloadStatusKey;
   const downloaded = !checkingDownload && localDownload.downloaded;
-  const downloadProgressLabel = downloadTask?.status === "waiting" ? "等待中…"
-    : downloadTask?.status === "encoding" ? "转换中…"
-    : downloadTask?.status === "importing" ? "正在入库…"
-    : downloadTask?.status === "running" ? "下载中…" : null;
+  const status = downloadTask?.status;
+  const downloadState = status === "waiting" || status === "encoding" || status === "importing" || status === "running"
+    ? status
+    : checkingDownload ? "checking" : downloaded ? "downloaded" : "idle";
 
   if (!item) return null;
 
@@ -504,7 +514,16 @@ export function OnlineViewer() {
         <div className="viewer-inspector-footer">
           <Button variant="primary" icon={<Download size={16} />} disabled={checkingDownload || downloaded || isOnlineDownloadActive(downloadTask?.status)}
             onClick={() => downloadOnlineIllust(item)}>
-            {downloadProgressLabel ?? (checkingDownload ? "检查中…" : downloaded ? "已下载" : "下载")}
+            {/* 各状态叠在同一格，由最宽的文案撑开按钮。 */}
+            <span className="inline-grid place-items-center whitespace-nowrap">
+              {Object.entries(DOWNLOAD_LABELS).map(([state, label]) => (
+                <span key={state} className="col-start-1 row-start-1"
+                  aria-hidden={state !== downloadState}
+                  style={{ visibility: state === downloadState ? "visible" : "hidden" }}>
+                  {label}
+                </span>
+              ))}
+            </span>
           </Button>
           <IconButton label={isBookmarked ? "取消收藏（F）" : "收藏（F）"} active={isBookmarked} disabled={busy}
             onClick={() => void toggleBookmark()}>

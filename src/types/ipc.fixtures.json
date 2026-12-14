@@ -84,6 +84,9 @@
     "repaired": 3
   },
   "ScanResult": {
+    "missing": [],
+    "unverified": 0,
+    "relinked": 0,
     "cancelled": false,
     "duplicates": 1,
     "errors": 0,

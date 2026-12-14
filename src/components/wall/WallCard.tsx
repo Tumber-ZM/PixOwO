@@ -29,7 +29,6 @@ export function WallCard({
 }: WallCardProps) {
   const grid = layout === "grid";
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
-  const badgeOffset = onSelect ? "left-9" : "left-1.5";
   const meta = (
     <span className="flex items-center gap-2 text-label">
       <span className="truncate-1 flex-1">{author}</span>
@@ -67,7 +66,7 @@ export function WallCard({
           {onImageError ? null : "无缩略图"}
         </span>
       )}
-      <div className={`absolute top-1.5 ${badgeOffset} flex items-start gap-1`}>
+      <div className={`absolute left-1.5 top-1.5 flex items-start gap-1${onSelect ? " wall-selectable-badges" : ""}`}>
         {rank !== undefined && <span className="badge badge-rank tabular-nums" aria-label={`第 ${rank} 位`}>{String(rank).padStart(2, "0")}</span>}
         <BadgeRow {...badges} pages={grid ? undefined : badges.pages} className="gap-1" />
       </div>

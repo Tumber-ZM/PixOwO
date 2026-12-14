@@ -518,6 +518,9 @@ export interface WebLoginResult {
 
 /** `scan_directory` 的返回：一次扫描的汇总（字段与 Rust `ScanReport` 逐字一致）。 */
 export interface ScanResult {
+  missing: { id: number; artwork_id: number; page: number; path: string; total: number }[];
+  unverified: number;
+  relinked: number;
   scanned: number;
   imported: number;
   duplicates: number;

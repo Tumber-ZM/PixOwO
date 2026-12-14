@@ -362,6 +362,7 @@ export function ArtworkList({
       />
       <div
         className="page-content artwork-list-content flex flex-1 flex-col"
+        data-selecting={selected.size > 0 || undefined}
         onContextMenu={(event) => {
           const target = event.target as HTMLElement | null;
           if (target?.closest(".wall-card, .wall-tile")) return;

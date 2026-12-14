@@ -4,6 +4,7 @@ pub mod download;
 pub mod favorites;
 pub mod log;
 pub mod migration;
+mod missing;
 pub mod mute;
 pub mod online;
 pub mod scan;

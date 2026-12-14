@@ -17,7 +17,7 @@ export function ScanDialog() {
   const setScanOpen = useUi((state) => state.setScanOpen);
   const setScanResult = useUi((state) => state.setScanResult);
   const setSettingsOpen = useUi((state) => state.setSettingsOpen);
-  const bumpData = useUi((state) => state.bumpData);
+  const bumpLibrary = useUi((state) => state.bumpLibrary);
 
   const [root, setRoot] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -65,7 +65,7 @@ export function ScanDialog() {
       // 汇总交给结果面板，避免这里用 error 通道传递成功信息
       setScanResult(report);
       // 新入库的作品要让画廊立即重取
-      bumpData();
+      if (report.imported || report.relinked) bumpLibrary();
     } catch (reason: unknown) {
       setError(isAppError(reason) ? reason.message : String(reason));
     }
@@ -88,6 +88,7 @@ export function ScanDialog() {
         {loading ? "读取中…" : root ?? "还没有设置图片目录"}
       </p>
 
+      <p className="mt-3 text-micro text-text-2">扫描会核对已入库的文件。发现缺失时，你可以先查看路径，再决定是否清理记录。</p>
       <div className="mt-3 flex items-center gap-2 text-micro text-text-3">
         <span>目录在设置里维护</span>
         <button

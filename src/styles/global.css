@@ -668,12 +668,21 @@ a {
     border-color var(--dur-hover) var(--ease);
 }
 
-.wall-card:hover .wall-check,
-.wall-tile:hover .wall-check,
-.wall-card:focus-within .wall-check,
-.wall-tile:focus-within .wall-check,
-.wall-check[data-checked="true"] {
-  opacity: 1;
+/* 可多选的卡片让角标和复选框共用左上角。鼠标点击留下的焦点不阻止角标恢复。 */
+.wall-selectable-badges {
+  pointer-events: none;
+  transition: opacity var(--dur-hover) var(--ease);
+}
+
+:is(.wall-card, .wall-tile):is(:hover, :has(:focus-visible), [data-selected="true"]),
+.artwork-list-content[data-selecting="true"] {
+  & .wall-check {
+    opacity: 1;
+  }
+
+  & .wall-selectable-badges {
+    opacity: 0;
+  }
 }
 
 .wall-check[data-checked="true"] {

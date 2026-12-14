@@ -27,6 +27,9 @@ pub struct ScanReport {
     pub thumbnails: usize,
     pub errors: usize,
     pub cancelled: bool,
+    pub missing: Vec<super::missing::MissingFile>,
+    pub unverified: usize,
+    pub relinked: usize,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -166,7 +169,7 @@ fn file_sha256(path: &Path) -> std::io::Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn collect_files(options: &ScanOptions) -> Vec<PathBuf> {
+fn collect_files(options: &ScanOptions, errors: &mut usize) -> Vec<PathBuf> {
     let walker = if options.recursive {
         WalkDir::new(&options.root)
     } else {
@@ -179,7 +182,7 @@ fn collect_files(options: &ScanOptions) -> Vec<PathBuf> {
             !entry.file_type().is_dir()
                 || !entry.file_name().to_string_lossy().starts_with(".pixowo-ugoira-")
         })
-        .filter_map(Result::ok)
+        .filter_map(|entry| entry.map_err(|_| *errors += 1).ok())
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| {
             entry
@@ -407,11 +410,12 @@ where
         )));
     }
 
-    let files = collect_files(options);
+    let mut walk_errors = 0;
+    let files = collect_files(options, &mut walk_errors);
     let total = files.len();
     let thumbnails_dir = data_dir.join("thumbnails");
 
-    let mut report = ScanReport::default();
+    let mut report = ScanReport { errors: walk_errors, ..Default::default() };
     let mut pending: Vec<PendingImage> = Vec::with_capacity(BATCH_SIZE);
 
     for (index, path) in files.iter().enumerate() {
@@ -455,6 +459,11 @@ where
             None => (local_pixiv_id(&hash), 0),
         };
 
+        if super::missing::relink(conn, options, pixiv_id, page, &hash, &display_path)? {
+            report.relinked += 1;
+            emit(&mut on_progress, index, total, &report, "已更新文件位置");
+            continue;
+        }
         let size = thumbnails::probe_size(path);
         let title = path
             .file_stem()
@@ -494,6 +503,12 @@ where
         &mut report,
     );
 
+    report.cancelled |= cancel.load(Ordering::Relaxed);
+    if !report.cancelled {
+        on_progress(ScanProgress { current: total, total, imported: report.imported,
+            message: "核对本地文件…".into() });
+        super::missing::review(conn, options, &files, cancel, &mut report)?;
+    }
     Ok(report)
 }
 

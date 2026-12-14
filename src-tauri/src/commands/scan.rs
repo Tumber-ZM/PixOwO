@@ -111,6 +111,31 @@ pub async fn scan_directory(
     result
 }
 
+/// 仅清理确认过的数据库记录，绝不调用删除源文件的流程。
+#[tauri::command]
+pub async fn clean_missing_images(
+    app: AppHandle,
+    state: State<'_, TaskRegistry>,
+    entries: Vec<super::missing::MissingFile>,
+) -> AppResult<()> {
+    let Some(slot) = state.begin_with_app(TaskKind::Scan, "核对缺失文件…", &app) else {
+        return Err(AppError::invalid("已有扫描任务在运行"));
+    };
+    let cancel = slot.cancel();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let root = default_scan_root()?.ok_or_else(|| AppError::invalid("未设置图片目录"))?;
+        let options = ScanOptions { root: root.into(), recursive: true, generate_thumbnails: true };
+        let conn = db::open(&paths::db_path()?)?;
+        super::missing::cleanup(&conn, &paths::data_dir()?, &options, &entries, &cancel)
+    }).await.map_err(|e| AppError::internal(format!("清理任务异常退出：{e}")))?;
+    match &result {
+        Ok(()) => slot.succeed("已清理缺失记录"),
+        Err(error) if error.code == "CANCELLED" => slot.cancelled("已取消清理"),
+        Err(error) => slot.fail(error.message.clone()),
+    }
+    result
+}
+
 /// 在资源管理器里定位文件，或者直接打开一个目录。
 ///
 /// 文件用 `explorer /select,"path"`：它会打开父目录并选中目标文件。

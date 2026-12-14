@@ -101,7 +101,7 @@ export function Viewer({
       index={index}
       count={artworkIds.length}
       page={page}
-      pageCount={detail?.page_count ?? 1}
+      pageCount={detail?.images.length || 1}
       image={{
         webm: imagePath?.toLowerCase().endsWith(".webm"),
         src: src === failedSrc ? null : src,

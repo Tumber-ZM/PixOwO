@@ -27,6 +27,7 @@ export const CMD = {
   previewBookmarkSub: "preview_bookmark_sub",
   diagnoseBookmarks: "diagnose_bookmarks",
   scanDirectory: "scan_directory",
+  cleanMissingImages: "clean_missing_images",
   cancelTask: "cancel_task",
   taskSnapshot: "task_snapshot",
   openInFolder: "open_in_folder",

@@ -142,6 +142,7 @@ pub fn run() {
             commands::scan::pick_directory,
             commands::scan::pick_file,
             commands::scan::scan_directory,
+            commands::scan::clean_missing_images,
             commands::webm::check_ffmpeg,
             commands::settings::get_settings,
             commands::settings::save_settings,
