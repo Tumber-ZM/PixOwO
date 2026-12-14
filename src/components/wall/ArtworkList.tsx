@@ -22,6 +22,8 @@ import { WallGrid } from "./WallGrid";
 
 const PAGE_SIZE = 60;
 const SEARCH_DEBOUNCE_MS = 300;
+const IMPORT_IDLE_MS = 250;
+const IMPORT_MAX_WAIT_MS = 1500;
 
 interface ArtworkListProps {
   /** 固定筛选：作者页带 author_id、标签页带 tag、收藏夹带 favorite_id */
@@ -110,6 +112,7 @@ export function ArtworkList({
   // 已发起过首屏的查询键：回到同一页不重拉；隐藏期间的改动等回到前台再补
   const loadedKey = useRef<string | null>(null);
   const handledImport = useRef(importEpoch);
+  const pendingSince = useRef<number | null>(null);
   // 侧栏重复点击的刷新信号
   const lastRefresh = useRef(refreshSignal ?? 0);
   const scrollToTop = useScrollToTop();
@@ -140,16 +143,31 @@ export function ArtworkList({
       loadedKey.current = listKey;
       setLoadedPage(0);
       handledImport.current = importEpoch;
+      pendingSince.current = null;
       setRequest({ key: listKey, page: 1, retry: 0 });
       setItems([]);
       setSelected(new Set());
       setTotal(0);
       setTotalPages(1);
-    } else if (!viewer && handledImport.current !== importEpoch) {
-      handledImport.current = importEpoch;
-      setRequest({ key: listKey, page: Math.max(1, loadedPage), retry: 0, replace: true });
     }
-  }, [active, importEpoch, listKey, loadedPage, viewer]);
+  }, [active, importEpoch, listKey]);
+
+  // 合并短时间内的入库通知。持续入库时定期刷新，且不抢占翻页或正在执行的复查。
+  useEffect(() => {
+    if (!active || viewer || handledImport.current === importEpoch) return;
+    const now = performance.now();
+    pendingSince.current ??= now;
+    if (loading || loadingMore || error) return;
+
+    const remaining = IMPORT_MAX_WAIT_MS - (now - pendingSince.current);
+    const timer = setTimeout(() => {
+      if (inFlight.current) return;
+      handledImport.current = importEpoch;
+      pendingSince.current = null;
+      setRequest({ key: listKey, page: Math.max(1, loadedPage), retry: 0, replace: true });
+    }, Math.max(0, Math.min(IMPORT_IDLE_MS, remaining)));
+    return () => clearTimeout(timer);
+  }, [active, viewer, importEpoch, listKey, loadedPage, loading, loadingMore, error]);
 
   // 只在请求对应的查询仍是当前查询时发请求。
   // 注意不要依赖 active：切页离开时已经发出的请求继续结算，切回来也不会重发；
