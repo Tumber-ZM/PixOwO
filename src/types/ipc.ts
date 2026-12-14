@@ -487,7 +487,6 @@ export interface OnlineDownloadReport {
 }
 
 export type OnlineDownloadProgress =
-  | { phase: "waiting"; queue_id: number }
   | { phase: "running" | "encoding" | "importing" };
 
 /** 被屏蔽的 Pixiv 用户 */

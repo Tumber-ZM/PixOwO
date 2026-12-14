@@ -46,6 +46,10 @@ fn resolve(name: &str, dir: Option<&str>) -> Option<Command> {
 
 // 排空管道，限制保留的诊断或首帧大小。超时后回收子进程，避免阻塞扫描队列。
 fn run(command: &mut Command, timeout_secs: u64) -> std::io::Result<std::process::Output> {
+    run_cancellable(command, timeout_secs, None)
+}
+
+fn run_cancellable(command: &mut Command, timeout_secs: u64, stop: Option<&std::sync::atomic::AtomicBool>) -> std::io::Result<std::process::Output> {
     use std::time::{Duration, Instant};
 
     fn capture(mut stream: impl Read, limit: u64) -> std::io::Result<Vec<u8>> {
@@ -68,6 +72,11 @@ fn run(command: &mut Command, timeout_secs: u64) -> std::io::Result<std::process
         let status = loop {
             if let Some(status) = child.try_wait()? {
                 break status;
+            }
+            if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(std::io::Error::from(std::io::ErrorKind::Interrupted));
             }
             if start.elapsed() >= Duration::from_secs(timeout_secs) {
                 let _ = child.kill();
@@ -206,13 +215,16 @@ pub(super) fn first_frame(path: &Path) -> AppResult<image::DynamicImage> {
 }
 
 /// 只将元数据引用的帧写到独立目录，使用本地生成的文件名。
-pub(super) fn encode(zip: &Path, frames: &[UgoiraFrame], work: &Path) -> AppResult<PathBuf> {
+pub(super) fn encode(zip: &Path, frames: &[UgoiraFrame], work: &Path, stop: Option<&std::sync::atomic::AtomicBool>) -> AppResult<PathBuf> {
     let mut command = ffmpeg()?;
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?)?;
     let mut list = std::fs::File::create(work.join("frames.txt"))?;
     writeln!(list, "ffconcat version 1.0")?;
     let mut dimensions = None;
     for (index, frame) in frames.iter().enumerate() {
+        if stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Acquire)) {
+            return Err(AppError::cancelled());
+        }
         let mut bytes = Vec::new();
         archive
             .by_name(&frame.file)?
@@ -243,7 +255,7 @@ pub(super) fn encode(zip: &Path, frames: &[UgoiraFrame], work: &Path) -> AppResu
         }
     }
     drop(list);
-    let output = run(
+    let output = run_cancellable(
         command.current_dir(work).args([
             "-nostdin",
             "-f",
@@ -278,6 +290,7 @@ pub(super) fn encode(zip: &Path, frames: &[UgoiraFrame], work: &Path) -> AppResu
             "video.part",
         ]),
         1800,
+        stop,
     )?;
     let path = work.join("video.part");
     if !output.status.success() || path.metadata()?.len() == 0 {
@@ -345,7 +358,7 @@ mod tests {
             })
             .collect();
         writer.finish().unwrap();
-        let video = encode(&archive, &frames, work.path()).unwrap();
+        let video = encode(&archive, &frames, work.path(), None).unwrap();
         assert_eq!(dimensions(&video), Some((65, 63)));
         let cover = first_frame(&video).unwrap().to_rgb8();
         assert!(cover.get_pixel(0, 0)[0] > 240);

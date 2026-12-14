@@ -11,7 +11,7 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
   });
   t.after(() => server.close());
 
-  const checks = [];
+  const controls = [];
   const downloads = [];
   const storage = new Map();
   globalThis.window = {
@@ -22,17 +22,18 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
     __TAURI_INTERNALS__: {
       transformCallback: () => downloads.length,
       invoke(command, args) {
-        if (command === "online_is_downloaded") {
-          return new Promise((resolve, reject) => checks.push({ id: args.illustId, resolve, reject }));
-        }
         if (command === "online_download") {
           return new Promise((resolve, reject) => {
-            downloads.push({ id: args.illustId, progress: args.onProgress.onmessage, resolve, reject });
+            downloads.push({ token: args.attempt, id: args.illustId, progress: args.onProgress.onmessage, resolve, reject });
           });
         }
-        if (command === "online_cancel_waiting_download") {
-          assert.equal(args.queueId, 42);
-          downloads[1].reject({ code: "CANCELLED", message: "任务已取消" });
+        if (command === "online_control_download") {
+          controls.push(args);
+          if (args.attempt !== null) {
+            const job = downloads.find((row) => row.token === args.attempt);
+            assert.equal(job.id, args.illustId);
+            job.reject({ code: args.action === "pause" ? "PAUSED" : "CANCELLED", message: "停止" });
+          }
           return true;
         }
         throw new Error(command);
@@ -40,49 +41,54 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
     },
   };
   t.after(() => { delete globalThis.window; });
-  const { downloadOnlineIllust, cancelWaitingOnlineDownload } = await server.ssrLoadModule("/src/lib/onlineDownload.ts");
+  const { downloadOnlineIllust, stopDownload, pauseAll, startAll } = await server.ssrLoadModule("/src/lib/onlineDownload.ts");
   const { useUi } = await server.ssrLoadModule("/src/stores/ui.ts");
   const submit = (id) => downloadOnlineIllust({ illust_id: id, title: String(id), url_square: "", is_r18: false });
   const statuses = () => useUi.getState().onlineDownloads.map((row) => row.status);
 
   for (const id of [1, 2, 2, 3]) submit(id);
   await flush();
-  for (const [index, id] of [1, 2, 3].entries()) {
-    assert.equal(checks.length, index + 1);
-    assert.equal(checks[index].id, id);
-    checks[index].resolve(false);
-    await flush();
-    assert.equal(downloads[index].id, id);
-    assert.equal(checks.length, index + 1);
-    downloads[index].progress(index === 0 ? { phase: "running" } : { phase: "waiting", queue_id: 41 + index });
-    await flush();
-  }
-  assert.deepEqual(statuses(), ["running", "waiting", "waiting"]);
-  submit(2);
-  cancelWaitingOnlineDownload(42);
+  assert.deepEqual(downloads.map((d) => d.id), [1]);
+  stopDownload(1, "pause");
+  assert.equal(controls.length, 0);
+  downloads[0].progress({ phase: "running" });
   await flush();
-  assert.equal(checks.length, 3);
+  downloads[0].progress({ phase: "importing" });
   downloads[1].progress({ phase: "running" });
-  assert.deepEqual(statuses(), ["running", "cancelled", "waiting"]);
+  assert.deepEqual(statuses(), ["paused", "running", "waiting"]);
+  submit(1);
+  assert.deepEqual(statuses(), ["waiting", "running", "waiting"]);
+  pauseAll();
+  await flush();
+  assert.deepEqual(statuses(), ["paused", "paused", "paused"]);
   useUi.getState().clearOnlineDownloadHistory();
-  assert.deepEqual(statuses(), ["running", "waiting"]);
-  const saved = JSON.parse(storage.get("pixiv-archive-ui")).state.onlineDownloads;
-  assert.deepEqual(saved.map((row) => row.status), ["interrupted", "interrupted"]);
-  assert.ok(saved.every((row) => row.queueId === undefined));
-
-  downloads[0].resolve({ pages: 1, directory: "A" });
+  startAll();
+  await flush();
+  assert.deepEqual(downloads.map((d) => d.id), [1, 2, 1]);
   downloads[2].progress({ phase: "running" });
+  const saved = () => JSON.parse(storage.get("pixiv-archive-ui")).state.onlineDownloads;
+  assert.deepEqual(saved().map((row) => row.status), ["paused", "paused", "paused"]);
+  stopDownload(2, "cancel");
+  stopDownload(3, "pause");
+  stopDownload(3, "cancel");
+  await flush();
+  assert.deepEqual(statuses(), ["running", "cancelled", "cancelled"]);
+  downloads[2].progress({ phase: "encoding" });
+  stopDownload(1, "pause");
+  assert.equal(saved()[0].status, "interrupted");
+  stopDownload(1, "cancel");
+  await flush();
+  assert.deepEqual(statuses(), ["cancelled", "cancelled", "cancelled"]);
   submit(2);
   submit(4);
   await flush();
-  checks[3].resolve(false);
-  await flush();
   downloads[3].reject({ code: "IO", message: "目录不可用" });
   await flush();
-  assert.equal(checks[4].id, 4);
-  checks[4].resolve(true);
-  downloads[2].resolve({ pages: 1, directory: "C" });
+  assert.equal(downloads[4].id, 4);
+  downloads[4].progress({ phase: "importing" });
+  stopDownload(4, "cancel");
+  downloads[4].resolve({ pages: 1, directory: "C" });
   await flush();
-  assert.deepEqual(downloads.map((task) => task.id), [1, 2, 3, 2]);
-  assert.deepEqual(statuses(), ["done", "done", "failed"]);
+  assert.deepEqual(statuses(), ["cancelled", "cancelled", "failed", "done"]);
+  assert.deepEqual(controls.map((c) => c.action), ["pause", "pause", "cancel", "cancel", "cancel"]);
 });

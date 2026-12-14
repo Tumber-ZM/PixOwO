@@ -8,100 +8,119 @@ export function isOnlineIllustDownloaded(illustId: number) {
   return call<boolean>(CMD.onlineIsDownloaded, { illustId });
 }
 
-export function cancelWaitingOnlineDownload(queueId: number) {
-  void call<boolean>(CMD.onlineCancelWaitingDownload, { queueId }).catch((reason: unknown) => {
-    useUi.getState().pushToast({
-      tone: "error",
-      title: "无法取消等待中的下载",
-      detail: isAppError(reason) ? reason.message : String(reason),
-    });
-  });
-}
-
 type DownloadItem = Pick<OnlineIllust, "illust_id" | "title" | "url_square" | "is_r18">;
+type Action = "pause" | "cancel";
+type Attempt = { id: number; token: number; ready: boolean };
 
-const checking = new Set<number>();
-let previousAdmission = Promise.resolve();
+let active: Attempt | undefined;
+let sequence = Date.now();
+const find = (id: number) => useUi.getState().onlineDownloads.find((task) => task.illust_id === id);
 
 export function downloadOnlineIllust(item: DownloadItem) {
-  const { onlineSession, onlineSessionChanging, onlineDownloads } = useUi.getState();
-  const id = item.illust_id;
-  const existing = onlineDownloads.find((task) => task.illust_id === id);
-  if (onlineSessionChanging || checking.has(id) || isOnlineDownloadActive(existing?.status)) return;
-
-  // 点击时占位，收到后端排队确认就放行下一件，传输期间仍可取消后续任务。
-  checking.add(id);
-  previousAdmission = previousAdmission.then(async () => {
-    try {
-      await startDownload(item, onlineSession);
-    } catch (reason) {
-      useUi.getState().pushToast({
-        tone: "error",
-        title: "无法检查本地下载状态",
-        detail: isAppError(reason) ? reason.message : String(reason),
-      });
-    } finally {
-      checking.delete(id);
-    }
-  });
-}
-
-async function startDownload(
-  item: DownloadItem,
-  session: number,
-) {
-  if (session !== useUi.getState().onlineSession) return;
-  const downloaded = await isOnlineIllustDownloaded(item.illust_id);
-  const { onlineSession, onlineSessionChanging, onlineDownloads, addOnlineDownload, patchOnlineDownload } = useUi.getState();
-  const existing = onlineDownloads.find((task) => task.illust_id === item.illust_id);
-  if (session !== onlineSession || onlineSessionChanging || isOnlineDownloadActive(existing?.status)) return;
-  if (downloaded) {
-    if (existing && existing.status !== "done") {
-      patchOnlineDownload(item.illust_id, { status: "done", message: "已在本地库" });
-    }
-    return;
+  const { onlineSessionChanging, addOnlineDownload, patchOnlineDownload } = useUi.getState();
+  const existing = find(item.illust_id);
+  if (onlineSessionChanging || existing?.control || isOnlineDownloadActive(existing?.status)) return;
+  if (existing?.status === "paused") {
+    patchOnlineDownload(item.illust_id, { status: "waiting" });
+  } else {
+    const { illust_id, title, url_square, is_r18 } = item;
+    addOnlineDownload({ illust_id, title, url_square, is_r18, status: "waiting" });
   }
-
-  addOnlineDownload({
-    illust_id: item.illust_id,
-    title: item.title,
-    url_square: item.url_square,
-    is_r18: item.is_r18,
-    status: "waiting",
-  });
-  await new Promise<void>((admitted) => {
-    void runDownload(item.illust_id, admitted).finally(admitted);
-  });
+  pump();
 }
 
-async function runDownload(illustId: number, admitted: () => void) {
+// 列表顺序就是调度顺序。等待后端结束当前请求后再放行下一件。
+function pump() {
+  if (active) return;
+  const next = useUi.getState().onlineDownloads.find((task) => task.status === "waiting" && !task.control);
+  if (!next) return;
+  active = { id: next.illust_id, token: ++sequence, ready: false };
+  void runDownload(active);
+}
+
+async function sendControl(id: number, action: Action, attempt?: Attempt) {
+  const { patchOnlineDownload, pushToast } = useUi.getState();
+  try {
+    const accepted = await call<boolean>(CMD.onlineControlDownload, {
+      illustId: id, action, attempt: attempt?.token ?? null,
+    });
+    if (attempt && active !== attempt) return;
+    if (!accepted) throw new Error("任务状态已变化");
+    if (!attempt) patchOnlineDownload(id, { status: "cancelled", control: undefined });
+  } catch (reason) {
+    if (attempt && active !== attempt) return;
+    patchOnlineDownload(id, { control: undefined });
+    if (!attempt) pump();
+    pushToast({ tone: "error", title: "无法操作下载任务", detail: isAppError(reason) ? reason.message : String(reason) });
+  }
+}
+
+export function stopDownload(id: number, action: Action) {
+  const task = find(id);
+  if (!task || task.control) return;
+  const canPause = task.status === "waiting" || task.status === "running";
+  if (!canPause && !(action === "cancel" && (task.status === "paused" || task.status === "encoding"))) return;
+  const { patchOnlineDownload } = useUi.getState();
+  if (active?.id === id) {
+    patchOnlineDownload(id, { control: action });
+    if (active.ready) void sendControl(id, action, active);
+  } else if (action === "pause") {
+    patchOnlineDownload(id, { status: "paused" });
+  } else {
+    patchOnlineDownload(id, { control: action });
+    void sendControl(id, action);
+  }
+}
+
+export function pauseAll() {
+  const current = active?.id;
+  useUi.setState(({ onlineDownloads }) => ({
+    onlineDownloads: onlineDownloads.map((task) =>
+      task.illust_id !== current && task.status === "waiting" && !task.control
+        ? { ...task, status: "paused" as const } : task),
+  }));
+  if (current !== undefined) stopDownload(current, "pause");
+}
+
+export function startAll() {
+  if (useUi.getState().onlineSessionChanging) return;
+  useUi.setState(({ onlineDownloads }) => ({
+    onlineDownloads: onlineDownloads.map((task) =>
+      task.status === "paused" && !task.control ? { ...task, status: "waiting" as const } : task),
+  }));
+  pump();
+}
+
+async function runDownload(attempt: Attempt) {
+  const illustId = attempt.id;
   const { patchOnlineDownload, markArtworkImported } = useUi.getState();
-  let settled = false;
   try {
     const onProgress = new Channel<OnlineDownloadProgress>((progress) => {
-      if (settled) return;
-      const queueId = progress.phase === "waiting" ? progress.queue_id : undefined;
-      patchOnlineDownload(illustId, { status: progress.phase, queueId });
-      admitted();
+      if (active !== attempt) return;
+      patchOnlineDownload(illustId, { status: progress.phase });
+      if (!attempt.ready) {
+        attempt.ready = true;
+        const pending = find(illustId)?.control;
+        if (pending) void sendControl(illustId, pending, attempt);
+      }
     });
     const report = await call<OnlineDownloadReport>(CMD.onlineDownload, {
-      illustId,
-      onProgress,
+      illustId, attempt: attempt.token, onProgress,
     });
     patchOnlineDownload(illustId, {
-      status: "done",
-      queueId: undefined,
-      message: `${report.pages} 页已入库`,
-      directory: report.directory,
+      status: "done", control: undefined,
+      message: `${report.pages} 页已入库`, directory: report.directory,
     });
     markArtworkImported();
   } catch (reason) {
+    const code = isAppError(reason) ? reason.code : undefined;
     patchOnlineDownload(illustId, {
-      status: isAppError(reason) && reason.code === "CANCELLED" ? "cancelled" : "failed",
-      queueId: undefined,
+      status: code === "PAUSED" ? "paused" : code === "CANCELLED" ? "cancelled" : "failed",
+      control: undefined,
       message: isAppError(reason) ? reason.message : String(reason),
     });
   } finally {
-    settled = true;
+    active = undefined;
+    pump();
   }
 }

@@ -53,6 +53,7 @@ function OnlinePageThumbnail({ url, isR18 }: { url: string | undefined; isR18?: 
 const DOWNLOAD_LABELS = {
   idle: "下载",
   checking: "检查中…",
+  paused: "继续下载",
   waiting: "等待中…",
   running: "下载中…",
   encoding: "转换中…",
@@ -355,7 +356,7 @@ export function OnlineViewer() {
   const checkingDownload = localDownload?.key !== downloadStatusKey;
   const downloaded = !checkingDownload && localDownload.downloaded;
   const status = downloadTask?.status;
-  const downloadState = status === "waiting" || status === "encoding" || status === "importing" || status === "running"
+  const downloadState = status === "paused" || status === "waiting" || status === "encoding" || status === "importing" || status === "running"
     ? status
     : checkingDownload ? "checking" : downloaded ? "downloaded" : "idle";
 
@@ -524,7 +525,7 @@ export function OnlineViewer() {
         />
 
         <div className="viewer-inspector-footer">
-          <Button variant="primary" icon={<Download size={16} />} disabled={checkingDownload || downloaded || isOnlineDownloadActive(downloadTask?.status)}
+          <Button variant="primary" icon={<Download size={16} />} disabled={!!downloadTask?.control || checkingDownload || downloaded || isOnlineDownloadActive(downloadTask?.status)}
             onClick={() => downloadOnlineIllust(item)}>
             {/* 各状态叠在同一格，由最宽的文案撑开按钮。 */}
             <span className="inline-grid place-items-center whitespace-nowrap">

@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,7 +7,7 @@ use std::time::{Duration, Instant};
 use futures_util::future::{Either, select};
 use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
-use tokio::sync::oneshot;
+use tokio::sync::Notify;
 
 use crate::commands::{download, settings};
 use crate::db;
@@ -30,7 +29,7 @@ const CACHE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
 pub struct OnlineClient {
     api: Mutex<Option<Arc<PixivClient>>>,
     /// 下载入库串行：SQLite 写 + 磁盘缩略图，同一时间只跑一件
-    download: OnlineDownloadQueue,
+    download: Mutex<Option<Arc<Transfer>>>,
     /// 动图合成占用 CPU，一次只生成一件。排队的同一作品可以复用成品。
     ugoira_preview: tokio::sync::Mutex<()>,
     /// 清缓存与发布预览共用这把锁，清除前发出的请求不能回填。
@@ -39,73 +38,84 @@ pub struct OnlineClient {
     cache_writes: AtomicU64,
 }
 
-#[derive(Default)]
-struct OnlineDownloadQueue {
-    slot: tokio::sync::Mutex<()>,
-    next_id: AtomicU64,
-    waiting: Mutex<HashMap<u64, oneshot::Sender<()>>>,
+struct Active<'a>(&'a OnlineClient);
+
+impl Drop for Active<'_> {
+    fn drop(&mut self) {
+        self.0.download.lock().unwrap().take();
+    }
 }
 
-impl OnlineDownloadQueue {
-    async fn start(
-        &self,
-        on_waiting: impl FnOnce(u64),
-    ) -> AppResult<tokio::sync::MutexGuard<'_, ()>> {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (cancel, cancelled) = oneshot::channel();
-        self.waiting
-            .lock()
-            .map_err(|_| AppError::internal("下载队列锁已损坏"))?
-            .insert(id, cancel);
-        let entry = WaitingDownload { queue: self, id };
-        let mut lock = std::pin::pin!(self.slot.lock());
-        // 首次轮询后才确定互斥锁的 FIFO 顺序，此时前端才可提交下一件。
-        let slot = match futures_util::poll!(lock.as_mut()) {
-            std::task::Poll::Ready(slot) => slot,
-            std::task::Poll::Pending => {
-                on_waiting(id);
-                let Either::Right((slot, _)) = select(cancelled, lock).await else {
-                    return Err(AppError::cancelled());
-                };
-                slot
-            }
-        };
-        // 抢到槽位和点击取消可能同时发生，以先移除等待条目的一方为准。
-        if self.take_waiting(id)?.is_none() {
+#[derive(Clone, Copy, PartialEq)]
+enum Phase { Running, Encoding, Importing, Paused, Cancelled, Finished }
+
+pub(super) struct Transfer {
+    id: i64,
+    attempt: u64,
+    phase: Mutex<Phase>,
+    pub stop: Arc<AtomicBool>,
+    wake: Notify,
+    channel: Channel<OnlineDownloadProgress>,
+    pub parts: PathBuf,
+}
+
+impl Transfer {
+    pub fn report(&self, progress: OnlineDownloadProgress) -> AppResult<()> {
+        let mut phase = self.phase.lock().unwrap();
+        if self.stop.load(Ordering::Acquire) {
             return Err(AppError::cancelled());
         }
-        drop(entry);
-        Ok(slot)
-    }
-
-    fn take_waiting(&self, id: u64) -> AppResult<Option<oneshot::Sender<()>>> {
-        let mut waiting = self
-            .waiting
-            .lock()
-            .map_err(|_| AppError::internal("下载队列锁已损坏"))?;
-        Ok(waiting.remove(&id))
-    }
-
-    fn cancel_waiting(&self, id: u64) -> AppResult<bool> {
-        let Some(cancel) = self.take_waiting(id)? else {
-            return Ok(false);
+        *phase = match progress {
+            OnlineDownloadProgress::Running => Phase::Running,
+            OnlineDownloadProgress::Encoding => Phase::Encoding,
+            OnlineDownloadProgress::Importing => Phase::Importing,
         };
-        let _ = cancel.send(());
-        Ok(true)
+        drop(phase);
+        let _ = self.channel.send(progress);
+        Ok(())
+    }
+
+    fn request(&self, action: DownloadAction) -> bool {
+        let mut phase = self.phase.lock().unwrap();
+        let running = *phase == Phase::Running;
+        *phase = match (action, *phase) {
+            (DownloadAction::Pause, Phase::Running) => Phase::Paused,
+            (DownloadAction::Cancel, Phase::Running | Phase::Encoding) => Phase::Cancelled,
+            _ => return false,
+        };
+        self.stop.store(true, Ordering::Release);
+        // 网络等待可直接中断。转换线程需先退出，避免清理仍在使用的文件。
+        if running {
+            self.wake.notify_one();
+        }
+        true
     }
 }
 
-struct WaitingDownload<'a> {
-    queue: &'a OnlineDownloadQueue,
-    id: u64,
+fn parts_dir(id: i64) -> AppResult<PathBuf> {
+    let root = paths::data_dir()?.join("online_parts");
+    let dir = root.join(id.to_string());
+    if root.is_symlink() || dir.is_symlink() {
+        return Err(AppError::invalid("下载临时目录不能是符号链接"));
+    }
+    Ok(dir)
 }
 
-impl Drop for WaitingDownload<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut waiting) = self.queue.waiting.lock() {
-            waiting.remove(&self.id);
+fn discard_parts(dir: &Path) -> AppResult<()> {
+    if !dir.try_exists()? { return Ok(()); }
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let name = name.strip_suffix(".part").unwrap_or(&name);
+        if let Some((hash, "img" | "zip")) = name.split_once('.') {
+            if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && entry.file_type()?.is_file() {
+                std::fs::remove_file(entry.path())?;
+            }
         }
     }
+    let _ = std::fs::remove_dir(dir);
+    Ok(())
 }
 
 fn client(state: &OnlineClient) -> AppResult<Arc<PixivClient>> {
@@ -550,8 +560,43 @@ pub fn online_is_downloaded(illust_id: i64) -> AppResult<bool> {
 pub async fn online_download(
     state: tauri::State<'_, OnlineClient>,
     illust_id: i64,
+    attempt: u64,
     on_progress: Channel<OnlineDownloadProgress>,
 ) -> AppResult<OnlineDownloadReport> {
+    let transfer = Arc::new(Transfer {
+        id: illust_id, attempt, phase: Mutex::new(Phase::Running),
+        stop: Arc::default(), wake: Notify::new(), channel: on_progress,
+        parts: parts_dir(illust_id)?,
+    });
+    {
+        let mut slot = state.download.lock().unwrap();
+        if slot.is_some() { return Err(AppError::invalid("已有作品正在下载")); }
+        *slot = Some(transfer.clone());
+    }
+    let _active = Active(&state);
+    transfer.report(OnlineDownloadProgress::Running)?;
+    let result = {
+        let job = std::pin::pin!(run_download(&state, &transfer));
+        let signal = std::pin::pin!(transfer.wake.notified());
+        match select(signal, job).await {
+            Either::Right((result, _)) => result,
+            Either::Left(_) => Err(AppError::cancelled()),
+        }
+    };
+    let phase = std::mem::replace(&mut *transfer.phase.lock().unwrap(), Phase::Finished);
+    if phase == Phase::Paused {
+        return Err(AppError { code: "PAUSED".into(), message: "下载已暂停".into() });
+    }
+    if let Err(error) = discard_parts(&transfer.parts) {
+        if phase == Phase::Cancelled { return Err(error); }
+        eprintln!("临时文件清理失败：{}", error.message);
+    }
+    if phase == Phase::Cancelled { return Err(AppError::cancelled()); }
+    result
+}
+
+async fn run_download(state: &OnlineClient, transfer: &Transfer) -> AppResult<OnlineDownloadReport> {
+    let illust_id = transfer.id;
     let settings = settings::view()?;
     let source_root = settings.image_source_dir
         .ok_or_else(|| AppError::invalid("还没设置图片目录（设置 → 通用）"))?;
@@ -560,31 +605,20 @@ pub async fn online_download(
         return Err(AppError::invalid("图片目录不存在，请先在设置里重新选择"));
     }
 
-    let client = client(&state)?;
-    let data_dir = paths::data_dir()?;
-
-    // 同一时间只允许一件作品入库：SQLite 写入与缩略图生成都不适合并发
-    let _guard = state
-        .download
-        .start(|queue_id| {
-            let _ = on_progress.send(OnlineDownloadProgress::Waiting { queue_id });
-        })
-        .await?;
-    let _ = on_progress.send(OnlineDownloadProgress::Running);
-
-    let data: IllustData = client.illust_detail(illust_id).await?;
     let mut conn = open_library()?;
-    let cancel = AtomicBool::new(false);
-    let pages = download::fetch_and_import(
-        &client,
-        &mut conn,
-        &data_dir,
-        &source_root,
-        &data,
-        &cancel,
-        &download::DownloadOptions { webm: settings.ugoira_webm, progress: Some(&on_progress), subscription: None },
-    )
-    .await?;
+    let pages = if online_is_downloaded(illust_id)? {
+        conn.query_row(
+            "SELECT MAX(1, COALESCE(page_count, 1)) FROM artworks WHERE pixiv_id = ?1",
+            [illust_id], |row| row.get(0),
+        )?
+    } else {
+        let client = client(state)?;
+        let data: IllustData = client.illust_detail(illust_id).await?;
+        download::fetch_and_import(
+            &client, &mut conn, &paths::data_dir()?, &source_root, &data, &transfer.stop,
+            &download::DownloadOptions { webm: settings.ugoira_webm, progress: Some(transfer), subscription: None },
+        ).await?
+    };
 
     if pages == 0 {
         return Err(AppError::not_found("作品已删除或非公开，无法下载"));
@@ -613,18 +647,31 @@ pub async fn online_download(
 #[derive(serde::Serialize)]
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum OnlineDownloadProgress {
-    Waiting { queue_id: u64 },
     Running,
     Encoding,
     Importing,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DownloadAction { Pause, Cancel }
+
 #[tauri::command]
-pub fn online_cancel_waiting_download(
+pub fn online_control_download(
     state: tauri::State<'_, OnlineClient>,
-    queue_id: u64,
+    illust_id: i64,
+    attempt: Option<u64>,
+    action: DownloadAction,
 ) -> AppResult<bool> {
-    state.download.cancel_waiting(queue_id)
+    let slot = state.download.lock().unwrap();
+    if let Some(active) = slot.as_ref().filter(|t| t.id == illust_id) {
+        return Ok(Some(active.attempt) == attempt && active.request(action));
+    }
+    if attempt.is_none() && matches!(action, DownloadAction::Cancel) {
+        discard_parts(&parts_dir(illust_id)?)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 // ── 图片缓存 ──────────────────────────────────────────────────
@@ -931,37 +978,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cancelling_a_waiting_download_releases_its_place_without_starting_it() {
-        use std::cell::Cell;
-        use std::task::{Context, Waker};
+    fn transfer_controls_respect_phase_boundaries() {
+        for phase in [Phase::Running, Phase::Encoding, Phase::Importing] {
+            let t = Transfer {
+                id: 1, attempt: 1, phase: Mutex::new(phase), stop: Arc::default(),
+                wake: Notify::new(), channel: Channel::new(|_| Ok(())), parts: PathBuf::new(),
+            };
+            assert_eq!(t.request(DownloadAction::Pause), phase == Phase::Running);
+            assert_eq!(t.request(DownloadAction::Cancel), phase == Phase::Encoding);
+            assert_eq!(t.report(OnlineDownloadProgress::Importing).is_ok(), phase == Phase::Importing);
+        }
+    }
 
-        tauri::async_runtime::block_on(async {
-            let queue = OnlineDownloadQueue::default();
-            let first = queue.start(|_| panic!("空闲时应立即开始")).await.unwrap();
-
-            let cancelled_id = Cell::new(0);
-            let mut waiting = std::pin::pin!(queue.start(|id| cancelled_id.set(id)));
-            let next_id = Cell::new(0);
-            let mut next = std::pin::pin!(queue.start(|id| next_id.set(id)));
-            let mut context = Context::from_waker(Waker::noop());
-            assert!(waiting.as_mut().poll(&mut context).is_pending());
-            assert!(next.as_mut().poll(&mut context).is_pending());
-
-            assert!(!queue.cancel_waiting(0).unwrap());
-            assert!(queue.cancel_waiting(cancelled_id.get()).unwrap());
-            let result = tokio::time::timeout(Duration::from_secs(1), waiting).await.unwrap();
-            assert_eq!(result.unwrap_err().code, "CANCELLED");
-            assert!(!queue.cancel_waiting(cancelled_id.get()).unwrap());
-            assert!(next.as_mut().poll(&mut context).is_pending());
-
-            drop(first);
-            let slot = tokio::time::timeout(Duration::from_secs(1), next).await.unwrap().unwrap();
-            assert!(!queue.cancel_waiting(next_id.get()).unwrap());
-            drop(slot);
-
-            let retry = queue.start(|_| panic!("槽位已释放"));
-            assert!(tokio::time::timeout(Duration::from_secs(1), retry).await.unwrap().is_ok());
-        });
+    #[test]
+    fn discard_only_owned_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let part = dir.path().join(format!("{}.img.part", "a".repeat(64)));
+        let other = dir.path().join("subscription.jpg.part");
+        std::fs::write(&part, []).unwrap();
+        std::fs::write(&other, []).unwrap();
+        discard_parts(dir.path()).unwrap();
+        assert!(!part.exists());
+        assert!(other.exists());
     }
 
     #[test]

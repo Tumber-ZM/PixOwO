@@ -1,17 +1,18 @@
-import { Check, CircleAlert, CircleX, Clock, Download, FolderOpen, Loader2 } from "lucide-react";
+import { Check, CircleAlert, CircleX, Clock, Download, FolderOpen, Loader2, Pause, Play, RotateCw, Trash2, X } from "lucide-react";
 
 import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
-import { Button } from "../../components/ui";
+import { Button, IconButton } from "../../components/ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { cancelWaitingOnlineDownload, downloadOnlineIllust } from "../../lib/onlineDownload";
+import { downloadOnlineIllust, pauseAll, startAll, stopDownload } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { isOnlineDownloadActive, useUi, type OnlineDownloadTask } from "../../stores/ui";
 
 const STATUS = {
+  paused: { label: "已暂停", Icon: Pause, color: "text-text-2" },
   waiting: { label: "等待中", Icon: Clock, color: "text-text-2" },
   encoding: { label: "转换中", Icon: Loader2, color: "text-text-2 animate-spin" },
-  importing: { label: "正在入库", Icon: Loader2, color: "text-text-2 animate-spin" },
+  importing: { label: "入库中", Icon: Loader2, color: "text-text-2 animate-spin" },
   running: { label: "下载中", Icon: Loader2, color: "text-text-2 animate-spin" },
   done: { label: "已入库", Icon: Check, color: "text-accent-text" },
   failed: { label: "失败", Icon: CircleAlert, color: "text-danger-text" },
@@ -23,7 +24,12 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
   const image = useOnlineImage(task.url_square);
   const pushToast = useUi((state) => state.pushToast);
   const { label, Icon, color } = STATUS[task.status];
-  const waitingId = task.status === "waiting" ? task.queueId : undefined;
+  const canPause = task.status === "waiting" || task.status === "running";
+  const canCancel = canPause || task.status === "paused" || task.status === "encoding";
+  const retry = task.status === "failed" || task.status === "interrupted" || task.status === "cancelled";
+  const remove = () => useUi.setState(({ onlineDownloads }) => ({
+    onlineDownloads: onlineDownloads.filter((row) => row !== task),
+  }));
 
   const openFolder = (path: string) => {
     void call(CMD.openInFolder, { path }).catch((reason: unknown) => {
@@ -51,12 +57,15 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
         {task.status === "failed" && task.message && <p className="break-words text-label text-text-2">{task.message}</p>}
       </td>
       <td className="text-right">
-        {waitingId !== undefined && (
-          <Button onClick={() => cancelWaitingOnlineDownload(waitingId)}>取消</Button>
-        )}
-        {(task.status === "failed" || task.status === "interrupted" || task.status === "cancelled") && (
-          <Button onClick={() => downloadOnlineIllust(task)}>重试</Button>
-        )}
+        <div className="flex justify-end gap-2">
+          {canPause && <IconButton label="暂停" disabled={!!task.control} onClick={() => stopDownload(task.illust_id, "pause")}><Pause size={16} /></IconButton>}
+          {task.status === "paused" && <IconButton label="开始" disabled={!!task.control} onClick={() => downloadOnlineIllust(task)}><Play size={16} /></IconButton>}
+          {canCancel && <IconButton label="取消下载" disabled={!!task.control} onClick={() => stopDownload(task.illust_id, "cancel")}><X size={16} /></IconButton>}
+          {retry && <>
+            <IconButton label={task.status === "cancelled" ? "重新下载" : "重试"} onClick={() => downloadOnlineIllust(task)}><RotateCw size={16} /></IconButton>
+            <IconButton label="移除记录" onClick={remove}><Trash2 size={16} /></IconButton>
+          </>}
+        </div>
         {task.status === "done" && task.directory && (
           <Button icon={<FolderOpen size={16} />} onClick={() => task.directory && openFolder(task.directory)}>打开文件夹</Button>
         )}
@@ -75,8 +84,10 @@ export function Downloads() {
 
   return (
     <div className="page-content">
-      <div className="mb-3 flex justify-end">
-        <Button onClick={clearHistory} disabled={tasks.every((task) => isOnlineDownloadActive(task.status))}>
+      <div className="mb-3 flex justify-end gap-2">
+        <Button onClick={pauseAll} disabled={!tasks.some((t) => !t.control && (t.status === "waiting" || t.status === "running"))}>全部暂停</Button>
+        <Button onClick={startAll} disabled={!tasks.some((t) => !t.control && t.status === "paused")}>全部开始</Button>
+        <Button onClick={clearHistory} disabled={tasks.every((task) => task.status === "paused" || isOnlineDownloadActive(task.status))}>
           清空记录
         </Button>
       </div>

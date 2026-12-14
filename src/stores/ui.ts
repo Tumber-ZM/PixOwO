@@ -54,8 +54,8 @@ export interface OnlineDownloadTask {
   title: string;
   url_square: string;
   is_r18: boolean;
-  status: "waiting" | "running" | "encoding" | "importing" | "done" | "failed" | "interrupted" | "cancelled";
-  queueId?: number;
+  status: "paused" | "waiting" | "running" | "encoding" | "importing" | "done" | "failed" | "interrupted" | "cancelled";
+  control?: "pause" | "cancel";
   message?: string;
   directory?: string;
 }
@@ -494,7 +494,7 @@ export const useUi = create<UiState>()(
           ],
         })),
       clearOnlineDownloadHistory: () => set((state) => ({
-        onlineDownloads: state.onlineDownloads.filter((task) => isOnlineDownloadActive(task.status)),
+        onlineDownloads: state.onlineDownloads.filter((task) => task.status === "paused" || isOnlineDownloadActive(task.status)),
       })),
       patchOnlineDownload: (illustId, patch) =>
         set((state) => ({
@@ -621,9 +621,12 @@ export const useUi = create<UiState>()(
         onlineView: state.onlineView,
         onlineRankMode: state.onlineRankMode,
         onlineRankModes: state.onlineRankModes,
-        onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => isOnlineDownloadActive(task.status)
-          ? { ...task, status: "interrupted", queueId: undefined }
-          : task),
+        onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => ({
+          ...task,
+          control: undefined,
+          status: task.status === "running" || task.status === "waiting" ? "paused"
+            : isOnlineDownloadActive(task.status) ? "interrupted" : task.status,
+        })),
       }),
     },
   ),

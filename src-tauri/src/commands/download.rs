@@ -128,9 +128,7 @@ async fn download_illust(
                 hash: None,
             })
         } else {
-            client
-                .fetch_image_to(&data.image_urls[*page], dest, Some(cancel))
-                .await
+            options.fetch(client, &data.image_urls[*page], dest, cancel).await
                 .map(|hash| DownloadedFile {
                     path: dest.clone(),
                     page: *page as i64,
@@ -220,21 +218,27 @@ async fn download_ugoira(
 
     std::fs::create_dir_all(&author_root)?;
     let work = tempfile::Builder::new().prefix(".pixowo-ugoira-").tempdir_in(&author_root)?;
-    let zip_path = work.path().join("frames.zip");
-    client.fetch_image_to(&meta.zip_url, &zip_path, Some(cancel)).await?;
+    let zip_path = match options.progress {
+        Some(t) => staged_path(t, &meta.zip_url, "zip")?,
+        None => work.path().join("frames.zip"),
+    };
+    if !zip_path.is_file() {
+        client.fetch_image_to(&meta.zip_url, &zip_path, Some(cancel)).await?;
+    }
 
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::cancelled());
     }
 
-    options.report(super::online::OnlineDownloadProgress::Encoding);
+    options.report(super::online::OnlineDownloadProgress::Encoding)?;
+    let stop = options.progress.map(|t| t.stop.clone());
     let webm = options.webm;
     let (_work, output) = tokio::task::spawn_blocking(move || -> AppResult<_> {
         let output = if webm {
-            super::webm::encode(&zip_path, &meta.frames, work.path())?
+            super::webm::encode(&zip_path, &meta.frames, work.path(), stop.as_deref())?
         } else {
             let output = work.path().join("animation.gif");
-            build_gif_from_zip(&zip_path, &meta.frames, &output, |_| {})?;
+            encode_gif(&zip_path, &meta.frames, &output, |_| {}, stop.as_deref())?;
             output
         };
         Ok((work, output))
@@ -281,8 +285,21 @@ pub(super) fn build_gif_from_zip(
     zip_path: &Path,
     frames: &[crate::net::pixiv::UgoiraFrame],
     dest: &Path,
-    mut on_frame_processed: impl FnMut(usize),
+    on_frame_processed: impl FnMut(usize),
 ) -> AppResult<()> {
+    encode_gif(zip_path, frames, dest, on_frame_processed, None)
+}
+
+fn encode_gif(
+    zip_path: &Path,
+    frames: &[crate::net::pixiv::UgoiraFrame],
+    dest: &Path,
+    mut on_frame_processed: impl FnMut(usize),
+    stop: Option<&AtomicBool>,
+) -> AppResult<()> {
+    if stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return Err(AppError::cancelled());
+    }
     let file = std::fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|error| AppError::internal(format!("动图压缩包无法读取：{error}")))?;
@@ -308,6 +325,9 @@ pub(super) fn build_gif_from_zip(
     on_frame_processed(1);
 
     for (index, item) in frames.iter().enumerate().skip(1) {
+        if stop.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+            return Err(AppError::cancelled());
+        }
         let (frame_width, frame_height, mut pixels, delay) =
             decode_ugoira_frame(&mut archive, item)?;
         if frame_width == width && frame_height == height {
@@ -604,11 +624,34 @@ pub fn fail_queue_item(conn: &Connection, pixiv_id: i64, error: &str) -> AppResu
 pub(super) struct DownloadOptions<'a> {
     pub subscription: Option<i64>,
     pub webm: bool,
-    pub progress: Option<&'a tauri::ipc::Channel<super::online::OnlineDownloadProgress>>,
+    pub progress: Option<&'a super::online::Transfer>,
+}
+
+// 手动下载的断点独立于订阅的 <dest>.part，临时目录由后端按 PID 决定。
+fn staged_path(t: &super::online::Transfer, url: &str, ext: &str) -> AppResult<PathBuf> {
+    std::fs::create_dir_all(&t.parts)?;
+    let hash = Sha256::digest(url.split('?').next().unwrap_or(url).as_bytes());
+    Ok(t.parts.join(format!("{hash:x}.{ext}")))
 }
 
 impl DownloadOptions<'_> {
-    fn report(&self, status: super::online::OnlineDownloadProgress) {
+    async fn fetch(&self, client: &PixivClient, url: &str, dest: &Path, cancel: &AtomicBool) -> AppResult<String> {
+        let Some(t) = self.progress else {
+            return client.fetch_image_to(url, dest, Some(cancel)).await;
+        };
+        let staged = staged_path(t, url, "img")?;
+        let hash = client.fetch_image_to(url, &staged, Some(cancel)).await?;
+        if cancel.load(Ordering::Acquire) { return Err(AppError::cancelled()); }
+        // 数据目录与图库可能跨盘，先复制到目标目录再原子发布。
+        let mut temp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
+        std::io::copy(&mut std::fs::File::open(&staged)?, &mut temp)?;
+        if cancel.load(Ordering::Acquire) { return Err(AppError::cancelled()); }
+        temp.persist_noclobber(dest).map_err(|e| AppError::io(e.error))?;
+        std::fs::remove_file(staged)?;
+        Ok(hash)
+    }
+
+    fn report(&self, status: super::online::OnlineDownloadProgress) -> AppResult<()> {
         if let Some(id) = self.subscription {
             use super::online::OnlineDownloadProgress::*;
             super::sub_downloads::phase(id, match &status {
@@ -617,9 +660,10 @@ impl DownloadOptions<'_> {
                 _ => "running",
             });
         }
-        if let Some(channel) = self.progress {
-            let _ = channel.send(status);
+        if let Some(transfer) = self.progress {
+            transfer.report(status)?;
         }
+        Ok(())
     }
 }
 
@@ -688,7 +732,7 @@ pub(super) async fn fetch_and_import(
         return Ok(count);
     }
     let files = download_illust(client, data, source_root, cancel, options).await?;
-    options.report(super::online::OnlineDownloadProgress::Importing);
+    options.report(super::online::OnlineDownloadProgress::Importing)?;
     // 和远端页数核对：缺页时不入库，队列保留重试；已下载的页留在磁盘，下次只补缺页。
     let expected = data.page_count.max(1) as usize;
     if !data.is_ugoira && files.len() < expected {
