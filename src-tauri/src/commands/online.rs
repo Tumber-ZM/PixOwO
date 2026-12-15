@@ -1,6 +1,6 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,9 @@ use crate::platform::paths;
 
 const API_BASE: &str = "https://app-api.pixiv.net";
 pub(crate) const CACHE_DIR_NAME: &str = "online_cache";
-/// 在线图片缓存上限：超过就按最旧优先删到 80%，避免每张新图都扫一遍目录
-const CACHE_LIMIT_BYTES: u64 = 512 * 1024 * 1024;
+mod cache;
+use cache::{Cache, Kind, Stats};
+use std::collections::HashSet;
 
 /// 在线模式共用一个 PixivClient：token 缓存与连接池都复用，
 /// 否则每张卡片图片都要重新换一次票。
@@ -32,10 +33,7 @@ pub struct OnlineClient {
     download: Mutex<Option<Arc<Transfer>>>,
     /// 动图合成占用 CPU，一次只生成一件。排队的同一作品可以复用成品。
     ugoira_preview: tokio::sync::Mutex<()>,
-    /// 清缓存与发布预览共用这把锁，清除前发出的请求不能回填。
-    preview_cache_epoch: Mutex<u64>,
-    /// 图片缓存写入计数：每 16 张才扫一次目录，别让清理变成新的热点
-    cache_writes: AtomicU64,
+    image_cache: Arc<Mutex<Cache>>,
 }
 
 struct Active<'a>(&'a OnlineClient);
@@ -754,7 +752,7 @@ fn cache_path(dir: &Path, url: &str) -> PathBuf {
         .filter(|ext| matches!(*ext, "jpg" | "jpeg" | "png" | "gif" | "webp"))
         .unwrap_or("jpg");
 
-    dir.join(format!("{}.{}", &key[..32], extension))
+    dir.join(format!("{}{}.{}", Kind::from_url(clean).prefix(), &key[..32], extension))
 }
 
 #[tauri::command]
@@ -773,13 +771,20 @@ pub async fn online_image(
         .map_err(|error| AppError::internal(format!("创建在线图片缓存目录失败：{error}")))?;
 
     let file = cache_path(&dir, &url);
-    if file.is_file() {
-        if cached_file_is_image(&file) {
-            return Ok(file.to_string_lossy().to_string());
+    let kind = Kind::from_url(&url);
+    let epoch = {
+        let mut cache = lock_cache(&state)?;
+        // 旧版只有哈希，首次命中时补充分类，不重新下载。
+        let name = file.file_name().unwrap().to_string_lossy();
+        let old = dir.join(&name[kind.prefix().len()..]);
+        if !file.exists() && old.is_file() && !old.is_symlink() {
+            let _ = std::fs::rename(old, &file);
         }
-        // 旧版本可能把 HTML 错误页缓存成了 .jpg，命中后先删掉重新取。
-        let _ = tokio::fs::remove_file(&file).await;
-    }
+        if !file.is_symlink() && cached_file_is_image(&file) {
+            return Ok(cache.handoff(&file));
+        }
+        cache.epoch(kind)
+    };
 
     let bytes = match client(&state)?.fetch_online_image(&url).await {
         Ok(bytes) => bytes,
@@ -795,18 +800,15 @@ pub async fn online_image(
         eprintln!("online_image rejected non-image body: {url}");
         return Err(AppError::internal("Pixiv 图片响应不是有效图片"));
     }
-    tokio::fs::write(&file, &bytes)
-        .await
-        .map_err(|error| AppError::internal(format!("写入在线图片缓存失败：{error}")))?;
-
-    // 清理放到阻塞线程，别让一次写盘拖住图片返回。
-    // 每 16 张才扫一次目录：缓存上限 512MB，积压一点再清理完全够用。
-    let writes = state.cache_writes.fetch_add(1, Ordering::Relaxed) + 1;
-    if writes % 16 == 0 {
-        let prune_dir = dir.clone();
-        tauri::async_runtime::spawn_blocking(move || prune_cache(&prune_dir, CACHE_LIMIT_BYTES));
-    }
-    Ok(file.to_string_lossy().to_string())
+    // 下载和写临时文件不占用缓存锁。清理期间只会看见完整成品。
+    let temp = tempfile::Builder::new().prefix(".image-").tempfile_in(&dir)?.into_temp_path();
+    tokio::fs::write(&temp, &bytes).await?;
+    let mut cache = lock_cache(&state)?;
+    if cache.epoch(kind) != epoch { return Err(AppError::cancelled()); }
+    let old = file.metadata().map_or(0, |m| m.len());
+    temp.persist(&file).map_err(|e| AppError::io(e.error))?;
+    cache.published(old, bytes.len() as u64);
+    Ok(cache.handoff(&file))
 }
 
 fn cached_preview_is_gif(path: &Path) -> bool {
@@ -820,13 +822,6 @@ fn cached_preview_is_gif(path: &Path) -> bool {
         && file.seek(SeekFrom::End(-1)).is_ok()
         && file.read_exact(&mut trailer).is_ok()
         && trailer == [0x3b]
-}
-
-fn lock_preview_cache(state: &OnlineClient) -> AppResult<MutexGuard<'_, u64>> {
-    state
-        .preview_cache_epoch
-        .lock()
-        .map_err(|_| AppError::internal("动图预览缓存锁已损坏"))
 }
 
 #[derive(serde::Serialize)]
@@ -848,17 +843,17 @@ pub async fn online_ugoira_preview(
         return Err(AppError::invalid("作品 ID 必须是正整数"));
     }
 
-    let epoch = *lock_preview_cache(&state)?;
+    let epoch = lock_cache(&state)?.epoch(Kind::Animation);
     let _guard = state.ugoira_preview.lock().await;
     let dir = online_cache_dir()?;
     let file = dir.join(format!("ugoira-{illust_id}.gif"));
     {
-        let current_epoch = lock_preview_cache(&state)?;
-        if *current_epoch != epoch {
+        let mut cache = lock_cache(&state)?;
+        if cache.epoch(Kind::Animation) != epoch {
             return Err(AppError::cancelled());
         }
-        if !refresh && cached_preview_is_gif(&file) {
-            return Ok(file.to_string_lossy().into_owned());
+        if !refresh && !file.is_symlink() && cached_preview_is_gif(&file) {
+            return Ok(cache.handoff(&file));
         }
     }
 
@@ -897,8 +892,9 @@ pub async fn online_ugoira_preview(
         download::build_gif_from_zip(&archive, &meta.frames, &preview, |processed| {
             send_progress(OnlineUgoiraProgress::Encoding { processed, total }, processed == total);
         })?;
-        if preview.metadata()?.len() > CACHE_LIMIT_BYTES {
-            return Err(AppError::internal("动图预览超过在线缓存容量"));
+        // 单个 GIF 的解码保护独立于磁盘预算，缩小缓存不妨碍查看大图。
+        if preview.metadata()?.len() > 512 * 1024 * 1024 {
+            return Err(AppError::internal("单个动图预览不能超过 512 MB"));
         }
         Ok((work, preview))
     })
@@ -906,101 +902,73 @@ pub async fn online_ugoira_preview(
     .map_err(|error| AppError::internal(format!("动图预览合成任务失败：{error}")))??;
 
     {
-        let current_epoch = lock_preview_cache(&state)?;
-        if *current_epoch != epoch {
+        let mut cache = lock_cache(&state)?;
+        if cache.epoch(Kind::Animation) != epoch {
             return Err(AppError::cancelled());
         }
+        let old = file.metadata().map_or(0, |m| m.len());
+        let new = preview.metadata()?.len();
         std::fs::rename(preview, &file)?;
+        cache.published(old, new);
+        Ok(cache.handoff(&file))
     }
-    // GIF 可能比静态图大得多，写入后就检查一次缓存容量。
-    tauri::async_runtime::spawn_blocking(move || prune_cache(&dir, CACHE_LIMIT_BYTES));
-    Ok(file.to_string_lossy().into_owned())
-}
-
-/// 按最旧优先删到上限的 80%，给下一轮留出余量。
-fn prune_cache(dir: &Path, limit: u64) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = entries
-        .filter_map(|entry| entry.ok())
-        .filter_map(|entry| {
-            let meta = entry.metadata().ok()?;
-            if !meta.is_file() {
-                return None;
-            }
-            Some((meta.modified().ok()?, meta.len(), entry.path()))
-        })
-        .collect();
-
-    let total: u64 = files.iter().map(|(_, size, _)| *size).sum();
-    if total <= limit {
-        return;
-    }
-
-    files.sort_by_key(|(modified, _, _)| *modified);
-    let target = limit / 5 * 4;
-    let mut current = total;
-    for (_, size, path) in files {
-        if current <= target {
-            break;
-        }
-        if std::fs::remove_file(&path).is_ok() {
-            current = current.saturating_sub(size);
-        }
-    }
-}
-
-/// 在线图片缓存的占用情况。
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct OnlineCacheStats {
-    pub bytes: u64,
-    pub files: u64,
 }
 
 fn online_cache_dir() -> AppResult<PathBuf> {
     Ok(paths::data_dir()?.join(CACHE_DIR_NAME))
 }
 
-fn scan_cache(dir: &Path) -> OnlineCacheStats {
-    let mut stats = OnlineCacheStats { bytes: 0, files: 0 };
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return stats;
-    };
-    for entry in entries.flatten() {
-        let Ok(meta) = entry.metadata() else {
-            continue;
+impl OnlineClient {
+    pub(super) fn set_cache_limit(&self, mb: u32) {
+        if let Ok(mut cache) = self.image_cache.lock() {
+            cache.limit = Some(u64::from(mb) * 1024 * 1024);
+        }
+    }
+}
+
+fn lock_cache(state: &OnlineClient) -> AppResult<MutexGuard<'_, Cache>> {
+    state.image_cache.lock().map_err(|_| AppError::internal("图片缓存锁已损坏"))
+}
+
+async fn cache_job<T: Send + 'static>(
+    state: &OnlineClient,
+    job: impl FnOnce(&mut Cache, &Path) -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    let cache = Arc::clone(&state.image_cache);
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = online_cache_dir()?;
+        let mut cache = cache.lock().map_err(|_| AppError::internal("图片缓存锁已损坏"))?;
+        job(&mut cache, &dir)
+    }).await.map_err(|e| AppError::internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub async fn online_cache_maintain(
+    state: tauri::State<'_, OnlineClient>,
+    active: HashSet<String>,
+    touched: Vec<String>,
+) -> AppResult<Vec<String>> {
+    cache_job(&state, move |cache, dir| {
+        let limit = match cache.limit {
+            Some(value) => value,
+            None => *cache.limit.insert(u64::from(settings::view()?.online_cache_mb) * 1024 * 1024),
         };
-        if meta.is_file() {
-            stats.bytes += meta.len();
-            stats.files += 1;
-        }
-    }
-    stats
+        cache.maintain(dir, limit, &active, touched)
+    }).await
 }
 
 #[tauri::command]
-pub fn online_cache_stats() -> AppResult<OnlineCacheStats> {
-    Ok(scan_cache(&online_cache_dir()?))
+pub async fn online_cache_stats(state: tauri::State<'_, OnlineClient>) -> AppResult<Stats> {
+    cache_job(&state, |cache, dir| cache.inspect(dir, false, None, &HashSet::new())).await
 }
 
-/// 清空在线图片缓存。返回清理后的占用（应为 0）。
 #[tauri::command]
-pub fn online_cache_clear(state: tauri::State<'_, OnlineClient>) -> AppResult<OnlineCacheStats> {
-    let dir = online_cache_dir()?;
-    let mut epoch = lock_preview_cache(&state)?;
-    *epoch = epoch.wrapping_add(1);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return Ok(OnlineCacheStats { bytes: 0, files: 0 });
-    };
-    for entry in entries.flatten() {
-        if let Ok(meta) = entry.metadata() {
-            if meta.is_file() {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-    }
-    Ok(scan_cache(&dir))
+pub async fn online_cache_clear(
+    state: tauri::State<'_, OnlineClient>,
+    category: Option<Kind>,
+    active: HashSet<String>,
+) -> AppResult<Stats> {
+    cache_job(&state, move |cache, dir| cache.inspect(dir, true, category, &active)).await
 }
 
 #[cfg(test)]

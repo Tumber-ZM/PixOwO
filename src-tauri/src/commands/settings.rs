@@ -94,6 +94,7 @@ struct SettingsFile {
     online_detail_quality: Option<String>,
     online_concurrency: Option<u32>,
     online_api_delay_ms: Option<u32>,
+    online_cache_mb: Option<u32>,
     theme: Option<String>,
     safe_mode: Option<bool>,
     thumbnail_size: Option<u32>,
@@ -400,6 +401,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
             .online_concurrency
             .unwrap_or(DEFAULT_ONLINE_CONCURRENCY)
             .clamp(1, 8),
+        online_cache_mb: file.online_cache_mb.unwrap_or(512).clamp(64, 65536),
         online_api_delay_ms: file
             .online_api_delay_ms
             .unwrap_or(DEFAULT_ONLINE_API_DELAY_MS)
@@ -641,6 +643,12 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     if let Some(value) = input.online_concurrency {
         file.online_concurrency = Some(value.clamp(1, 8));
     }
+    if let Some(value) = input.online_cache_mb {
+        if !(64..=65536).contains(&value) {
+            return Err(AppError::invalid("在线缓存上限应为 64 至 65536 MB"));
+        }
+        file.online_cache_mb = Some(value);
+    }
     if let Some(value) = input.online_api_delay_ms {
         file.online_api_delay_ms = Some(value.clamp(200, 2000));
     }
@@ -677,7 +685,11 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
 pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppResult<SettingsView> {
     use tauri::Manager;
 
+    let cache_limit = input.online_cache_mb;
     let (file, token_saved) = apply_settings_input(input)?;
+    if let Some(mb) = cache_limit {
+        app.state::<super::online::OnlineClient>().set_cache_limit(mb);
+    }
 
     // 图片目录刚改过时，立刻把它加进 asset 协议白名单，
     // 否则新目录里的原图会显示为空白（缩略图在 data_dir，本来就放行）
@@ -805,6 +817,7 @@ mod tests {
         assert_eq!(view.sync_delay_ms, DEFAULT_SYNC_DELAY_MS);
         assert_eq!(view.image_concurrency, DEFAULT_IMAGE_CONCURRENCY);
         assert_eq!(view.thumbnail_size, DEFAULT_THUMBNAIL_SIZE);
+        assert_eq!(view.online_cache_mb, 512);
         assert_eq!(view.theme, "system");
         assert!(view.check_update_on_start, "更新检查默认开启");
         assert!(!view.online_auto_download_on_bookmark);

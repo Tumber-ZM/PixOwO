@@ -88,6 +88,7 @@ export const CMD = {
   onlineApiCacheClear: "online_api_cache_clear",
   onlineImage: "online_image",
   onlineUgoiraPreview: "online_ugoira_preview",
+  onlineCacheMaintain: "online_cache_maintain",
   onlineCacheStats: "online_cache_stats",
   onlineCacheClear: "online_cache_clear",
   onlineIllustComments: "online_illust_comments",

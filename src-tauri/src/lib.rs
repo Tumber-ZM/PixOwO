@@ -113,6 +113,7 @@ pub fn run() {
             commands::online::online_add_comment,
             commands::online::online_api_cache_clear,
             commands::online::online_bookmarks,
+            commands::online::online_cache_maintain,
             commands::online::online_cache_clear,
             commands::online::online_cache_stats,
             commands::online::online_delete_comment,

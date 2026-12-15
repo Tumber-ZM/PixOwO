@@ -7,7 +7,7 @@ import { Dialog } from "../dialog/Dialog";
 import { Button, IconButton } from "../ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { accountIpc, backupIpc } from "../../lib/ipcTyped";
-import { clearOnlineImageCache } from "../../lib/onlineImage";
+import { clearOnlineImageCache, maintainOnlineCache } from "../../lib/onlineCache";
 import { changeOnlineSession } from "../../lib/onlineSession";
 import { muteTag, muteUser, unmuteTag, unmuteUser } from "../../lib/mute";
 import { useUi, type SettingsSection } from "../../stores/ui";
@@ -16,6 +16,7 @@ import type {
   AppInfo,
   DataSizes,
   OnlineCacheStats,
+  CacheKind,
   SelfBookmarkCheck,
   SettingsInput,
   SettingsView,
@@ -48,6 +49,7 @@ interface SettingsSnapshot {
   detailQuality: string;
   onlineConcurrency: string;
   onlineDelay: string;
+  cacheLimit: string;
   checkOnStart: boolean;
   ugoiraWebm: boolean;
   ffmpegDir: string;
@@ -108,7 +110,9 @@ export function SettingsPanel() {
   const [onlineDelay, setOnlineDelay] = useState("600");
   /** 在线模式收藏后自动下载到本地库 */
   const [autoDownloadOnBookmark, setAutoDownloadOnBookmark] = useState(false);
-  const [cacheBytes, setCacheBytes] = useState<number | null>(null);
+  const [cacheStats, setCacheStats] = useState<OnlineCacheStats | null>(null);
+  const [cacheLimit, setCacheLimit] = useState("512");
+  const [cacheRevision, setCacheRevision] = useState(0);
   const [cacheBusy, setCacheBusy] = useState(false);
 
   // 屏蔽：规则存在后端资料库里，这里只负责增删入口
@@ -151,15 +155,27 @@ export function SettingsPanel() {
     });
   };
 
-  const clearCache = async () => {
+  useEffect(() => {
+    if (!open || tab !== "storage") return;
+    let cancelled = false;
+    setCacheStats(null);
+    call<OnlineCacheStats>(CMD.onlineCacheStats)
+      .then((stats) => { if (!cancelled) setCacheStats(stats); })
+      .catch((reason) => { if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason)); });
+    return () => { cancelled = true; };
+  }, [open, tab, cacheRevision]);
+
+  const clearCache = async (category?: CacheKind) => {
     setCacheBusy(true);
+    setError(null);
     try {
-      const stats = await call<OnlineCacheStats>(CMD.onlineCacheClear);
-      setCacheBytes(stats.bytes);
-      // 前端还拿着已被删掉的本地路径，全部重取一遍
-      clearOnlineImageCache();
+      const stats = await clearOnlineImageCache(category);
+      setCacheStats(stats);
+      const remaining = category ? stats.categories[category]?.files : stats.files;
+      pushToast({ title: remaining ? "已保留使用中的缓存" : "缓存已清理", tone: "info" });
     } catch (reason) {
       setError(isAppError(reason) ? reason.message : String(reason));
+      setCacheRevision((value) => value + 1);
     } finally {
       setCacheBusy(false);
     }
@@ -238,11 +254,7 @@ export function SettingsPanel() {
         setAutoDownloadOnBookmark(view.online_auto_download_on_bookmark);
         setHasWebSession(view.has_web_session);
         setToken("");
-        call<OnlineCacheStats>(CMD.onlineCacheStats)
-          .then((stats) => {
-            if (!cancelled) setCacheBytes(stats.bytes);
-          })
-          .catch(() => undefined);
+        setCacheLimit(String(view.online_cache_mb));
         setError(null);
         setSnapshot({
           dir: dirValue.trim(),
@@ -256,6 +268,7 @@ export function SettingsPanel() {
           detailQuality: view.online_detail_quality,
           onlineConcurrency: String(view.online_concurrency),
           onlineDelay: String(view.online_api_delay_ms),
+          cacheLimit: String(view.online_cache_mb),
           ugoiraWebm: view.ugoira_webm,
           ffmpegDir: view.ffmpeg_dir ?? "",
           checkOnStart: view.check_update_on_start,
@@ -298,6 +311,13 @@ export function SettingsPanel() {
   const saveAll = async (): Promise<boolean> => {
     setBusy(true);
     setError(null);
+    const limit = Number(cacheLimit);
+    if (!Number.isInteger(limit) || limit < 64 || limit > 65536) {
+      setTab("storage");
+      setError("在线缓存上限请输入 64 至 65536 之间的整数（MB）。");
+      setBusy(false);
+      return false;
+    }
     const nextDir = dir.trim();
     const nextDelay = Math.max(0, Math.floor(Number(delay) || 0));
     const nextConcurrency = Math.min(8, Math.max(1, Math.floor(Number(concurrency) || 2)));
@@ -314,6 +334,7 @@ export function SettingsPanel() {
         online_preview_quality: previewQuality,
         online_detail_quality: detailQuality,
         online_concurrency: Math.min(8, Math.max(1, Math.floor(Number(onlineConcurrency) || 4))),
+        online_cache_mb: limit,
         online_api_delay_ms: Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600))),
         check_update_on_start: checkOnStart,
         ugoira_webm: ugoiraWebm,
@@ -327,6 +348,11 @@ export function SettingsPanel() {
       if (nextToken) await changeOnlineSession(save);
       else await save();
 
+      if (cacheLimit !== snapshot?.cacheLimit) {
+        void maintainOnlineCache()
+          .catch(() => setError("已保存上限，暂时无法整理图片缓存。"))
+          .finally(() => setCacheRevision((value) => value + 1));
+      }
       setDir(nextDir);
       setDelay(String(nextDelay));
       setConcurrency(String(nextConcurrency));
@@ -342,6 +368,7 @@ export function SettingsPanel() {
         previewQuality,
         detailQuality,
         onlineConcurrency: String(Math.min(8, Math.max(1, Math.floor(Number(onlineConcurrency) || 4)))),
+        cacheLimit,
         onlineDelay: String(Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600)))),
         checkOnStart,
         ugoiraWebm,
@@ -380,6 +407,7 @@ export function SettingsPanel() {
       detailQuality !== snapshot.detailQuality ||
       onlineConcurrency !== snapshot.onlineConcurrency ||
       onlineDelay !== snapshot.onlineDelay ||
+      cacheLimit !== snapshot.cacheLimit ||
       ugoiraWebm !== snapshot.ugoiraWebm ||
       ffmpegDir !== snapshot.ffmpegDir ||
       checkOnStart !== snapshot.checkOnStart ||
@@ -401,6 +429,7 @@ export function SettingsPanel() {
     setDetailQuality(snapshot.detailQuality);
     setOnlineConcurrency(snapshot.onlineConcurrency);
     setOnlineDelay(snapshot.onlineDelay);
+    setCacheLimit(snapshot.cacheLimit);
     setUgoiraWebm(snapshot.ugoiraWebm);
     setFfmpegDir(snapshot.ffmpegDir);
     setCheckOnStart(snapshot.checkOnStart);
@@ -741,9 +770,11 @@ export function SettingsPanel() {
         return (
           <StorageSection
             sizes={sizes}
-            cacheBytes={cacheBytes}
-            cacheBusy={cacheBusy}
-            onClearCache={() => void clearCache()}
+            cacheStats={cacheStats}
+            cacheLimit={cacheLimit}
+            onCacheLimitChange={setCacheLimit}
+            cacheBusy={cacheBusy || busy}
+            onClearCache={clearCache}
             migrating={migrating}
             migrationNotice={migrationNotice}
             migrationError={migrationError}

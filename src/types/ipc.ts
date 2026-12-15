@@ -286,6 +286,7 @@ export interface SettingsView {
   online_concurrency: number;
   /** 在线 API 请求间隔（毫秒） */
   online_api_delay_ms: number;
+  online_cache_mb: number;
   safe_mode: boolean;
   theme: string;
   check_update_on_start: boolean;
@@ -323,6 +324,7 @@ export interface SettingsInput {
   online_detail_quality?: string;
   online_concurrency?: number;
   online_api_delay_ms?: number;
+  online_cache_mb?: number;
   safe_mode?: boolean;
   theme?: string;
   check_update_on_start?: boolean;
@@ -521,9 +523,11 @@ export interface MuteRules {
 }
 
 /** 在线图片缓存占用 */
+export type CacheKind = "avatar" | "thumbnail" | "preview" | "original" | "animation" | "legacy";
 export interface OnlineCacheStats {
   bytes: number;
   files: number;
+  categories: Partial<Record<CacheKind, { bytes: number; files: number }>>;
 }
 
 /** 网页登录窗口关闭后回传的结果 */

@@ -238,6 +238,7 @@ pub struct SettingsView {
     pub online_concurrency: u32,
     /// 在线 API 请求间隔（毫秒，200–2000）。比同步间隔保守，压风控
     pub online_api_delay_ms: u32,
+    pub online_cache_mb: u32,
     pub safe_mode: bool,
     pub theme: String,
     /// 启动时自动检查更新
@@ -278,6 +279,7 @@ pub struct SettingsInput {
     pub online_detail_quality: Option<String>,
     pub online_concurrency: Option<u32>,
     pub online_api_delay_ms: Option<u32>,
+    pub online_cache_mb: Option<u32>,
     pub safe_mode: Option<bool>,
     pub theme: Option<String>,
     pub check_update_on_start: Option<bool>,
