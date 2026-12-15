@@ -68,7 +68,8 @@ export function OnlineAuthorView({
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center gap-4 px-6 pt-5">
+      {/* 作者信息栏吸顶，滚动浏览作品列表时返回按钮保持可见 */}
+      <div className="sticky top-0 z-10 flex flex-wrap items-center gap-4 border-b border-line bg-paper px-6 py-3">
         {onBack && <PageBackButton onBack={onBack} />}
         <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-subheading text-text-2">
           {avatar ? (

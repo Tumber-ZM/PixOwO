@@ -744,6 +744,8 @@
 
 .viewer-pagination {
   grid-column: 2;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .viewer-zoom {
@@ -757,6 +759,7 @@
   display: grid;
   width: 40px;
   height: 48px;
+  flex: none;
   place-items: center;
   overflow: hidden;
   border: 1px solid var(--viewer-line);
@@ -767,6 +770,20 @@
 
 .viewer-thumbnail[aria-current="page"] {
   border-color: var(--color-accent-text);
+}
+
+.viewer-thumbnail-strip {
+  display: flex;
+  min-width: 0;
+  max-width: min(46vw, 620px);
+  align-items: center;
+  gap: var(--s-1);
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 2px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-switch-track) transparent;
+  overscroll-behavior-x: contain;
 }
 
 .viewer-metadata {
