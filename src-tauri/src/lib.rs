@@ -79,6 +79,7 @@ pub fn run() {
             commands::artworks::get_artwork,
             commands::artworks::get_stats,
             commands::artworks::list_artworks,
+            commands::artworks::refresh_artworks,
             commands::artworks::search_artworks,
             commands::browse::add_bookmark_sub,
             commands::browse::diagnose_bookmarks,

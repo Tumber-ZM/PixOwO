@@ -41,7 +41,7 @@ export function BookmarkSubs() {
   const loadedKey = useRef<string | null>(null);
   const lastRefresh = useRef(refreshSignal);
   const scrollToTop = useScrollToTop();
-  const bumpData = useUi((state) => state.bumpData);
+  const markArtworkImported = useUi((state) => state.markArtworkImported);
   // 整库被替换（恢复备份等）后已访问订阅列表必须重取；普通写操作不再影响列表
   const libraryEpoch = useUi((state) => state.libraryEpoch);
 
@@ -186,7 +186,7 @@ export function BookmarkSubs() {
     try {
       const result = await taskIpc.checkSub(row.pixiv_user_id, full);
       setCheckResult(result);
-      bumpData();
+      if (result.downloaded > 0) markArtworkImported();
       setRefreshKey((key) => key + 1);
     } catch (reason: unknown) {
       setCheckError(isAppError(reason) ? reason.message : String(reason));

@@ -68,7 +68,28 @@ fn map_card(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtworkCard> {
 /// 计数筛选可以先建立命中集合；有排序和数量限制的分页仍用相关 EXISTS，
 /// 让 SQLite 沿排序索引读取，取足一页就停。两条语句共用绑定参数。
 pub fn list_page_with(conn: &Connection, query: &ListQuery) -> AppResult<Page<ArtworkCard>> {
+    read_pages(conn, query, 1)
+}
+
+// query.page 是起始页，返回页码是本批最后一页。普通翻页仍保持原有页大小。
+pub(crate) fn refresh_pages_with(
+    conn: &Connection,
+    query: &ListQuery,
+    page_count: u32,
+) -> AppResult<Page<ArtworkCard>> {
+    let (_, size) = query::page_of(query);
+    if page_count == 0 || page_count > 1800 / size {
+        return Err(AppError::invalid("一次复查最多读取 1800 件作品"));
+    }
+    let tx = conn.unchecked_transaction()?;
+    let result = read_pages(&tx, query, page_count)?;
+    tx.commit()?;
+    Ok(result)
+}
+
+fn read_pages(conn: &Connection, query: &ListQuery, page_count: u32) -> AppResult<Page<ArtworkCard>> {
     let (page, page_size) = query::page_of(query);
+    let limit = page_count * page_size;
     let filter = query::build_filter(query);
 
     let total: i64 = conn.query_row(
@@ -81,12 +102,12 @@ pub fn list_page_with(conn: &Connection, query: &ListQuery) -> AppResult<Page<Ar
 
     let offset = (page as i64 - 1) * page_size as i64;
     let mut bound: Vec<Value> = filter.params.clone();
-    bound.push(Value::Integer(page_size as i64));
+    bound.push(Value::Integer(limit as i64));
     bound.push(Value::Integer(offset));
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), map_card)?;
-    let mut items = Vec::with_capacity(page_size as usize);
+    let mut items = Vec::with_capacity(limit as usize);
     for row in rows {
         items.push(row?);
     }
@@ -100,7 +121,7 @@ pub fn list_page_with(conn: &Connection, query: &ListQuery) -> AppResult<Page<Ar
     Ok(Page {
         items,
         total,
-        page,
+        page: page.saturating_add(page_count - 1).min(total_pages.max(page)),
         page_size,
         total_pages,
     })
@@ -433,6 +454,18 @@ pub fn list_artworks(query: ListQuery) -> AppResult<Page<ArtworkCard>> {
 }
 
 #[tauri::command]
+pub async fn refresh_artworks(query: ListQuery, page_count: u32) -> AppResult<Page<ArtworkCard>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let conn = open_library()?;
+        let mut page = refresh_pages_with(&conn, &query, page_count)?;
+        apply_thumbnail_paths(&mut page);
+        Ok(page)
+    })
+    .await
+    .map_err(|error| AppError::internal(error.to_string()))?
+}
+
+#[tauri::command]
 pub fn search_artworks(query: ListQuery) -> AppResult<Page<ArtworkCard>> {
     let conn = open_library()?;
     let mut page = list_page_with(&conn, &query)?;
@@ -610,6 +643,33 @@ mod tests {
         )
         .unwrap();
         assert!(page3.items.is_empty());
+    }
+
+    #[test]
+    fn refresh_matches_pagination_and_limits_payload() {
+        let conn = fixture();
+        conn.execute("UPDATE artworks SET first_seen = '2026-01-01'", []).unwrap();
+        for sort in ["first_seen", "title", "create_date", "random"] {
+            let mut query = ListQuery {
+                page_size: Some(2), sort: Some(sort.into()), seed: Some(7), ..Default::default()
+            };
+            let batch = refresh_pages_with(&conn, &query, 5).unwrap();
+            assert_eq!((batch.page, batch.total_pages, batch.total), (3, 3, 6));
+            let mut ids = Vec::new();
+            for page in 1..=3 {
+                query.page = Some(page);
+                ids.extend(list_page_with(&conn, &query).unwrap().items.iter().map(|c| c.id));
+            }
+            assert_eq!(batch.items.iter().map(|c| c.id).collect::<Vec<_>>(), ids);
+            let last = refresh_pages_with(&conn, &query, 2).unwrap();
+            assert_eq!(last.items[0].id, ids[4]);
+        }
+        let query = ListQuery { page_size: Some(60), ..Default::default() };
+        assert!(refresh_pages_with(&conn, &query, 0).is_err());
+        assert!(refresh_pages_with(&conn, &query, 31).is_err());
+        let empty = ListQuery { q: Some("no-such-work".into()), ..query };
+        let page = refresh_pages_with(&conn, &empty, 15).unwrap();
+        assert_eq!((page.page, page.total_pages, page.total), (1, 0, 0));
     }
 
     #[test]

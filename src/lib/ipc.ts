@@ -5,6 +5,7 @@ import type { AppError } from "../types/ipc";
 /** command 名唯一真源。T08 用 scripts/check-ipc.mjs 与 Rust 侧求差。 */
 export const CMD = {
   listArtworks: "list_artworks",
+  refreshArtworks: "refresh_artworks",
   searchArtworks: "search_artworks",
   getArtwork: "get_artwork",
   getStats: "get_stats",

@@ -21,6 +21,7 @@ import { SkeletonGrid } from "./SkeletonGrid";
 import { WallGrid } from "./WallGrid";
 
 const PAGE_SIZE = 60;
+const REFRESH_BATCH_PAGES = Math.floor(1800 / PAGE_SIZE);
 const SEARCH_DEBOUNCE_MS = 300;
 const IMPORT_IDLE_MS = 250;
 const IMPORT_MAX_WAIT_MS = 1500;
@@ -186,15 +187,19 @@ export function ArtworkList({
     setLoadingMore(fetchPage > 1 || Boolean(replace));
 
     const fetchPages = async () => {
-      let result = await call<Page<ArtworkCard>>(command, { query: { ...query, page: replace ? 1 : fetchPage } });
-      const incoming = [...result.items];
-      // 保留当前列表，直到已加载的页全部复查完，避免滚动位置随骨架屏归零。
-      if (replace) {
-        for (let next = 2; !cancelled && next <= Math.min(fetchPage, result.total_pages); next += 1) {
-          result = await call<Page<ArtworkCard>>(command, { query: { ...query, page: next } });
-          incoming.push(...result.items);
-        }
-      }
+      const incoming: ArtworkCard[] = [];
+      let next = replace ? 1 : fetchPage;
+      let result: Page<ArtworkCard>;
+      do {
+        const args = { query: { ...query, page: next } };
+        result = replace
+          ? await call<Page<ArtworkCard>>(CMD.refreshArtworks, {
+              ...args, pageCount: Math.min(REFRESH_BATCH_PAGES, fetchPage - next + 1),
+            })
+          : await call<Page<ArtworkCard>>(command, args);
+        incoming.push(...result.items);
+        next = result.page + 1;
+      } while (replace && !cancelled && next <= Math.min(fetchPage, result.total_pages));
       if (cancelled) return;
       setLoadedPage(result.page);
       setItems((previous) => {

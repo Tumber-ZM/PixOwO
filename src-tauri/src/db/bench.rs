@@ -142,7 +142,10 @@ fn synth_db_path() -> PathBuf {
 ///
 /// 复用判据是「作品数对得上」：夹具是纯算术生成的，同一个文件就是同一份数据。
 fn synth_library() -> PathBuf {
-    let path = synth_db_path();
+    synth_library_with_size(synth_db_path(), ARTWORKS)
+}
+
+fn synth_library_with_size(path: PathBuf, count_target: usize) -> PathBuf {
     if path.is_file() {
         if let Ok(conn) = db::open(&path) {
             let count: i64 = conn
@@ -152,7 +155,7 @@ fn synth_library() -> PathBuf {
                     |row| row.get(0),
                 )
                 .unwrap_or(-1);
-            if count == ARTWORKS as i64 {
+            if count == count_target as i64 {
                 return path;
             }
         }
@@ -161,11 +164,11 @@ fn synth_library() -> PathBuf {
         }
     }
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    build_synth_library(&path);
+    build_synth_library(&path, count_target);
     path
 }
 
-fn build_synth_library(path: &Path) {
+fn build_synth_library(path: &Path, count: usize) {
     let started = Instant::now();
     let conn = db::init(path).unwrap();
     // 夹具是派生数据，丢了能重建：关掉 fsync 把建库时间压到秒级
@@ -244,7 +247,7 @@ fn build_synth_library(path: &Path) {
         .prepare("INSERT OR IGNORE INTO favorite_artworks (favorite_id, artwork_id) VALUES (?1, ?2)")
         .unwrap();
 
-    for i in 0..ARTWORKS {
+    for i in 0..count {
         let pixiv_id = 10_000_000 + i as i64 * 3 + 1;
         let title = format!(
             "{} {} #{i}",
@@ -373,7 +376,7 @@ fn build_synth_library(path: &Path) {
     drop(conn);
     eprintln!(
         "[bench] 合成图库建好：{} 作品，用时 {:?}",
-        ARTWORKS,
+        count,
         started.elapsed()
     );
 }
@@ -489,6 +492,67 @@ fn scenarios() -> Vec<(&'static str, ListQuery)> {
 // ---------------------------------------------------------------------------
 // 当前实现的绝对耗时（单进程单次运行，仅供量级参考）
 // ---------------------------------------------------------------------------
+
+#[test]
+#[ignore = "合成库入库刷新对照，手动运行"]
+fn bench_import_refresh() {
+    compare_refresh(&synth_library());
+}
+
+#[test]
+#[ignore = "十万件合成图库，手动运行"]
+fn bench_large_import_refresh() {
+    let path = bench_root().join("synth-library-100k").join("library.db");
+    compare_refresh(&synth_library_with_size(path, 100_000));
+}
+
+fn compare_refresh(path: &Path) {
+    let conn = db::open(path).unwrap();
+    for (label, depth, keyword) in [
+        ("default", 1, None),
+        ("default", 5, None),
+        ("default", 15, None),
+        ("default", 30, None),
+        ("default", 50, None),
+        ("default", 100, None),
+        ("search", 15, Some("猫")),
+    ] {
+        let run = |batch: u32| {
+            let start = Instant::now();
+            let mut query = ListQuery {
+                page_size: Some(60), q: keyword.map(String::from), ..Default::default()
+            };
+            let mut ids = Vec::new();
+            let mut first = 1;
+            loop {
+                query.page = Some(first);
+                let page = if batch == 1 {
+                    artworks::list_page_with(&conn, &query).unwrap()
+                } else {
+                    artworks::refresh_pages_with(&conn, &query, batch.min(depth - first + 1)).unwrap()
+                };
+                ids.extend(page.items.iter().map(|card| card.id));
+                if page.page >= depth.min(page.total_pages) {
+                    return (start.elapsed(), (page.total, ids));
+                }
+                first = page.page + 1;
+            }
+        };
+        let mut old = Vec::new();
+        let mut new = Vec::new();
+        for i in 0..6 {
+            let (a, b) = if i % 2 == 0 { (run(1), run(30)) } else {
+                let b = run(30);
+                (run(1), b)
+            };
+            assert_eq!(a.1, b.1);
+            old.push(a.0);
+            new.push(b.0);
+        }
+        eprintln!("refresh {label} pages={depth} median_us {} -> {}",
+            median(old).0.as_micros(), median(new).0.as_micros());
+    }
+}
 
 #[test]
 #[ignore = "性能基准，手动运行"]

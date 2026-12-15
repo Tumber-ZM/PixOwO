@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Bell,
@@ -40,6 +40,20 @@ export function Sidebar() {
   const setScanOpen = useUi((s) => s.setScanOpen);
   const pushToast = useUi((s) => s.pushToast);
   const statsEpoch = useUi((s) => s.statsEpoch);
+  const importEpoch = useUi((s) => s.artworkImportEpoch);
+  const [statsImport, setStatsImport] = useState(importEpoch);
+  const pendingSince = useRef<number | null>(null);
+  useEffect(() => {
+    if (statsImport === importEpoch) return;
+    const now = performance.now();
+    pendingSince.current ??= now;
+    const remaining = 1500 - (now - pendingSince.current);
+    const timer = window.setTimeout(() => {
+      pendingSince.current = null;
+      setStatsImport(importEpoch);
+    }, Math.max(0, Math.min(250, remaining)));
+    return () => window.clearTimeout(timer);
+  }, [importEpoch, statsImport]);
   const scanResult = useUi((s) => s.scanResult);
 
   // 统计只算 Pixiv 作品：本地文件（pixiv_id < 0）后端 SQL 里已经排除。
@@ -55,7 +69,7 @@ export function Sidebar() {
     return () => {
       cancelled = true;
     };
-  }, [statsEpoch, scanResult]);
+  }, [statsEpoch, scanResult, statsImport]);
 
   const tasks = useUi((s) => s.tasks);
   const bumpData = useUi((s) => s.bumpData);
@@ -125,7 +139,7 @@ export function Sidebar() {
           results.find((row) => row.error)?.error,
         ].filter(Boolean).join("\n"),
       });
-      bumpData();
+      if (downloaded > 0) useUi.getState().markArtworkImported();
     } catch (reason: unknown) {
       setSubError(isAppError(reason) ? reason.message : String(reason));
     } finally {

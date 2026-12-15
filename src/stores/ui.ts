@@ -573,7 +573,6 @@ export const useUi = create<UiState>()(
       bumpData: () => set((state) => ({ statsEpoch: state.statsEpoch + 1 })),
       markArtworkImported: () => set((state) => ({
         artworkImportEpoch: state.artworkImportEpoch + 1,
-        statsEpoch: state.statsEpoch + 1,
       })),
       // 整库替换：所有已访问列表下次进入时重取，避免继续展示旧库内容
       bumpLibrary: () =>
