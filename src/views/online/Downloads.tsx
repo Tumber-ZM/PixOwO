@@ -4,7 +4,7 @@ import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
 import { Button, IconButton } from "../../components/ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { downloadOnlineIllust, pauseAll, startAll, stopDownload } from "../../lib/onlineDownload";
+import { downloadOnlineIllust, pauseAll, startAll, stopDownload, useLiveDownload } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { isOnlineDownloadActive, useUi, type OnlineDownloadTask } from "../../stores/ui";
 
@@ -20,10 +20,48 @@ const STATUS = {
   cancelled: { label: "已取消", Icon: CircleX, color: "text-text-2" },
 };
 
+function formatSpeed(bytes: number) {
+  const unit = bytes >= 1e9 ? 3 : bytes >= 1e6 ? 2 : 1;
+  return (bytes / 1000 ** unit).toFixed(1) + " " + ["", "KB", "MB", "GB"][unit] + "/s";
+}
+
+function DownloadStatus({ task }: { task: OnlineDownloadTask }) {
+  const live = useLiveDownload((state) => state.current?.id === task.illust_id ? state.current : null);
+  const { label, Icon, color } = STATUS[task.status];
+  const paused = task.status === "paused";
+  const running = task.status === "running";
+  const progress = paused ? task.snapshot : running ? live ?? task.snapshot : undefined;
+  if (!progress) {
+    return (
+      <span className="inline-flex items-center gap-2 text-text-2">
+        <Icon size={16} aria-hidden="true" className={color} />
+        <span className={task.status === "failed" ? "text-danger-text" : undefined}>{running ? "准备中" : label}</span>
+      </span>
+    );
+  }
+
+  const { completed, pages, percent } = progress;
+  const title = paused ? "已暂停" : !live ? "准备中" : pages > 1 ? "" : label;
+  return (
+    <div className="max-w-sm text-text-2 tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-x-2">
+        <span>{title}{pages > 1 && ` ${completed} / ${pages} 页`}</span>
+        {running && live && <span className="text-label">{formatSpeed(live.bytes_per_second)}</span>}
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-label">
+        {percent === null && paused
+          ? <div className="h-1 w-full rounded-full bg-surface-2" />
+          : <progress aria-label={paused ? "暂停时进度" : "下载进度"} max={100} value={percent ?? undefined}
+              className="h-1.5 min-w-0 flex-1" style={{ accentColor: paused ? "var(--color-text-2)" : "var(--color-accent)" }} />}
+        {percent !== null && <span>{percent}%</span>}
+      </div>
+    </div>
+  );
+}
+
 function DownloadRow({ task }: { task: OnlineDownloadTask }) {
   const image = useOnlineImage(task.url_square);
   const pushToast = useUi((state) => state.pushToast);
-  const { label, Icon, color } = STATUS[task.status];
   const canPause = task.status === "waiting" || task.status === "running";
   const canCancel = canPause || task.status === "paused" || task.status === "encoding";
   const retry = task.status === "failed" || task.status === "interrupted" || task.status === "cancelled";
@@ -51,9 +89,7 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
         </div>
       </td>
       <td>
-        <span className={`inline-flex items-center gap-2 ${task.status === "failed" ? "text-danger-text" : "text-text-2"}`}>
-          <Icon size={16} aria-hidden="true" className={color} /> {label}
-        </span>
+        <DownloadStatus task={task} />
         {task.status === "failed" && task.message && <p className="break-words text-label text-text-2">{task.message}</p>}
       </td>
       <td className="text-right">

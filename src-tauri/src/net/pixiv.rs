@@ -791,6 +791,17 @@ impl PixivClient {
             .await
     }
 
+    /// 回调依次提供落盘位置、完整长度、本次写入量。续传起点不计入网速。
+    pub async fn fetch_image_with_progress(
+        &self,
+        url: &str,
+        dest: &Path,
+        cancel: &AtomicBool,
+        progress: &mut (dyn FnMut(u64, Option<u64>, u64) + Send),
+    ) -> AppResult<String> {
+        self.fetch_image_to_with(url, dest, Some(cancel), &self.image_permits, Some(progress)).await
+    }
+
     /// 在线动图的 ZIP 也流式落盘，并上报已写入的字节数和完整文件大小。
     pub async fn fetch_online_archive_to(
         &self,
@@ -798,7 +809,7 @@ impl PixivClient {
         dest: &Path,
         progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
     ) -> AppResult<()> {
-        self.fetch_image_to_with(url, dest, None, &self.online_permits, Some(progress))
+        self.fetch_image_to_with(url, dest, None, &self.online_permits, Some(&mut |n, total, _| progress(n, total)))
             .await?;
         Ok(())
     }
@@ -809,7 +820,7 @@ impl PixivClient {
         dest: &Path,
         cancel: Option<&AtomicBool>,
         permits: &Semaphore,
-        mut progress: Option<&mut (dyn FnMut(u64, Option<u64>) + Send)>,
+        mut progress: Option<&mut (dyn FnMut(u64, Option<u64>, u64) + Send)>,
     ) -> AppResult<String> {
         let cancelled = || cancel.is_some_and(|flag| flag.load(Ordering::Relaxed));
         if cancelled() {
@@ -896,7 +907,7 @@ impl PixivClient {
             .map_err(AppError::io)?;
 
             if let Some(report) = progress.as_mut() {
-                report(offset, total);
+                report(offset, total, 0);
             }
             let mut failure: Option<String> = None;
             let mut written = offset;
@@ -924,7 +935,7 @@ impl PixivClient {
                         }
                         written = next;
                         if let Some(report) = progress.as_mut() {
-                            report(written, total);
+                            report(written, total, chunk.len() as u64);
                         }
                     }
                     Ok(None) => break,

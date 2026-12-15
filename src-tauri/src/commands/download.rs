@@ -94,6 +94,9 @@ async fn download_illust(
     let page_count = data.page_count.max(1);
 
     let existing = collect_existing(&dest_dir, &prefix, page_count);
+    if let Some(t) = options.progress {
+        t.meter.lock().unwrap().begin(page_count as usize, existing.len());
+    }
     if existing.len() as i64 == page_count {
         return Ok(existing.into_values().collect());
     }
@@ -128,13 +131,18 @@ async fn download_illust(
                 hash: None,
             })
         } else {
-            options.fetch(client, &data.image_urls[*page], dest, cancel).await
+            options.fetch(client, &data.image_urls[*page], dest, cancel, *page).await
                 .map(|hash| DownloadedFile {
                     path: dest.clone(),
                     page: *page as i64,
                     hash: Some(hash),
                 })
         };
+        if file.is_ok() {
+            if let Some(t) = options.progress {
+                t.meter.lock().unwrap().complete(*page);
+            }
+        }
         file
     });
 
@@ -223,7 +231,12 @@ async fn download_ugoira(
         None => work.path().join("frames.zip"),
     };
     if !zip_path.is_file() {
-        client.fetch_image_to(&meta.zip_url, &zip_path, Some(cancel)).await?;
+        if let Some(t) = options.progress {
+            t.meter.lock().unwrap().begin(1, 0);
+            t.fetch(client, &meta.zip_url, &zip_path, 0).await?;
+        } else {
+            client.fetch_image_to(&meta.zip_url, &zip_path, Some(cancel)).await?;
+        }
     }
 
     if cancel.load(Ordering::Relaxed) {
@@ -635,12 +648,12 @@ fn staged_path(t: &super::online::Transfer, url: &str, ext: &str) -> AppResult<P
 }
 
 impl DownloadOptions<'_> {
-    async fn fetch(&self, client: &PixivClient, url: &str, dest: &Path, cancel: &AtomicBool) -> AppResult<String> {
+    async fn fetch(&self, client: &PixivClient, url: &str, dest: &Path, cancel: &AtomicBool, page: usize) -> AppResult<String> {
         let Some(t) = self.progress else {
             return client.fetch_image_to(url, dest, Some(cancel)).await;
         };
         let staged = staged_path(t, url, "img")?;
-        let hash = client.fetch_image_to(url, &staged, Some(cancel)).await?;
+        let hash = t.fetch(client, url, &staged, page).await?;
         if cancel.load(Ordering::Acquire) { return Err(AppError::cancelled()); }
         // 数据目录与图库可能跨盘，先复制到目标目录再原子发布。
         let mut temp = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;

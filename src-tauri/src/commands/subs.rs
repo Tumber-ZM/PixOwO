@@ -29,7 +29,6 @@ pub struct SubResult {
     pub already_complete: usize,
     pub scope: Vec<String>,
     pub stop_reasons: Vec<String>,
-    pub unchecked_subscriptions: usize,
     /// 快速模式下「整页都已入库」提前停止
     pub caught_up: bool,
     /// 用户点取消后提前结束（前端据此显示「已取消」而不是「检查完成」）
@@ -87,22 +86,57 @@ fn emit(
     );
 }
 
-/// 订阅检查结果的收尾：取消、认证失败、正常完成分别落不同终态。
-fn finish_subs(task: &TaskSlot<'_>, outcome: &AppResult<Vec<SubResult>>) {
+/// 批次取消未必打断某一条订阅，尤其是还没开始或两条之间取消时。
+#[derive(Debug, serde::Serialize)]
+pub struct SubBatch {
+    pub results: Vec<SubResult>,
+    pub cancelled: bool,
+    pub checked: usize,
+    pub interrupted: usize,
+    pub check_failed: usize,
+    pub unchecked_subscriptions: usize,
+}
+
+impl SubBatch {
+    pub(crate) fn new(results: Vec<SubResult>, total: usize, cancelled: bool) -> Self {
+        let interrupted = results.iter().filter(|row| row.cancelled).count();
+        let check_failed = results.iter().filter(|row| !row.cancelled && row.error.is_some()).count();
+        Self {
+            checked: results.len() - interrupted - check_failed,
+            unchecked_subscriptions: total - results.len(),
+            cancelled: cancelled || interrupted > 0,
+            interrupted,
+            check_failed,
+            results,
+        }
+    }
+
+    fn single(mut self, pixiv_user_id: i64) -> AppResult<SubResult> {
+        match self.results.pop() {
+            Some(row) => Ok(row),
+            None if self.cancelled => Ok(SubResult {
+                pixiv_user_id,
+                cancelled: true,
+                ..Default::default()
+            }),
+            None => Err(AppError::internal("检查没有返回结果")),
+        }
+    }
+}
+
+fn finish_subs(task: &TaskSlot<'_>, outcome: &AppResult<SubBatch>) {
     match outcome {
         Err(error) => task.fail(error.message.clone()),
-        Ok(results) => {
+        Ok(batch) => {
+            let results = &batch.results;
             let new_found: usize = results.iter().map(|row| row.new_found).sum();
             let downloaded: usize = results.iter().map(|row| row.downloaded).sum();
             let failed: usize = results.iter().map(|row| row.failed).sum();
-            let check_failed = results.iter().filter(|row| row.error.is_some()).count();
-            let checked = results.iter().filter(|row| row.error.is_none() && !row.cancelled).count();
-            let unchecked = results.last().map_or(0, |row| row.unchecked_subscriptions);
-            let summary = format!("检查成功 {checked} · 检查异常 {check_failed} · 未检查 {unchecked} · 新增 {new_found} · 下载 {downloaded} · 下载失败 {failed}");
-            // 取消可能发生在最后一件之后（循环没来得及再判一次），两处来源都看
-            let cancelled = task.is_cancelled()
-                || results.last().map(|row| row.cancelled).unwrap_or(false);
-            if cancelled {
+            let summary = format!(
+                "检查成功 {} · 检查异常 {} · 取消 {} · 未检查 {} · 新增 {new_found} · 下载 {downloaded} · 下载失败 {failed}",
+                batch.checked, batch.check_failed, batch.interrupted, batch.unchecked_subscriptions
+            );
+            if batch.cancelled {
                 task.cancelled(format!("订阅检查已取消：{summary}"));
             } else if let Some(error) = results.iter().find_map(|row| row.error.as_deref()) {
                 task.fail(format!("订阅检查未完整：{summary} · {error}"));
@@ -110,6 +144,45 @@ fn finish_subs(task: &TaskSlot<'_>, outcome: &AppResult<Vec<SubResult>>) {
                 task.succeed(format!("订阅检查完成：{summary}"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_before_first_check() {
+        let batch = SubBatch::new(vec![], 3, true);
+        assert!(batch.cancelled);
+        assert_eq!((batch.checked, batch.interrupted, batch.unchecked_subscriptions), (0, 0, 3));
+        let row = SubBatch::new(vec![], 1, true).single(42).unwrap();
+        assert!(row.cancelled);
+        assert_eq!(row.pixiv_user_id, 42);
+    }
+
+    #[test]
+    fn cancel_between_checks_preserves_success() {
+        let batch = SubBatch::new(vec![SubResult::default()], 3, true);
+        assert!(batch.cancelled);
+        assert!(!batch.results[0].cancelled);
+        assert_eq!((batch.checked, batch.interrupted, batch.unchecked_subscriptions), (1, 0, 2));
+    }
+
+    #[test]
+    fn cancel_during_second_check_preserves_downloads() {
+        let second = SubResult { cancelled: true, downloaded: 2, ..Default::default() };
+        let batch = SubBatch::new(vec![SubResult::default(), second], 3, true);
+        assert_eq!((batch.checked, batch.interrupted, batch.unchecked_subscriptions), (1, 1, 1));
+        assert_eq!(batch.results[1].downloaded, 2);
+    }
+
+    #[test]
+    fn auth_failure_is_not_cancellation() {
+        let second = SubResult { error: Some("认证失败".into()), ..Default::default() };
+        let batch = SubBatch::new(vec![SubResult::default(), second], 3, false);
+        assert!(!batch.cancelled);
+        assert_eq!((batch.checked, batch.check_failed, batch.unchecked_subscriptions), (1, 1, 1));
     }
 }
 
@@ -126,10 +199,7 @@ pub async fn check_bookmark_sub(
     };
     let outcome = run_checks(&task, vec![pixiv_user_id], full.unwrap_or(false)).await;
     finish_subs(&task, &outcome);
-    let mut results = outcome?;
-    results
-        .pop()
-        .ok_or_else(|| AppError::internal("检查没有返回结果"))
+    outcome?.single(pixiv_user_id)
 }
 
 /// 「订阅更新」：检查所有 `auto_download = 1` 的订阅。
@@ -138,7 +208,7 @@ pub async fn check_all_bookmark_subs(
     app: AppHandle,
     state: State<'_, TaskRegistry>,
     full: Option<bool>,
-) -> AppResult<Vec<SubResult>> {
+) -> AppResult<SubBatch> {
     let ids: Vec<i64> = {
         let conn = open_library()?;
         let mut stmt = conn.prepare(
@@ -167,8 +237,12 @@ async fn run_checks(
     task: &TaskSlot<'_>,
     user_ids: Vec<i64>,
     full: bool,
-) -> AppResult<Vec<SubResult>> {
+) -> AppResult<SubBatch> {
     let cancel = task.cancel();
+    let total = user_ids.len();
+    if task.is_cancelled() {
+        return Ok(SubBatch::new(Vec::new(), total, true));
+    }
     let client = PixivClient::from_settings()?;
     let settings = crate::commands::settings::view()?;
     let options = download::DownloadOptions { webm: settings.ugoira_webm, progress: None, subscription: None };
@@ -180,13 +254,10 @@ async fn run_checks(
     let mut conn = open_library()?;
     sub_downloads::init(&conn)?;
     let mut local_pages = local_page_counts(&conn)?;
-    let total = user_ids.len();
     let mut results = Vec::with_capacity(total);
-    let mut cancelled = false;
 
     for (index, user_id) in user_ids.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            cancelled = true;
             break;
         }
         let mut result = SubResult {
@@ -265,34 +336,27 @@ async fn run_checks(
         }
     }
 
-    // 取消发生在「上一个用户检查完、下一个还没开始」时，最后一个结果也要标出来
-    if cancelled {
-        if let Some(last) = results.last_mut() {
-            last.cancelled = true;
-        }
-    }
-
-    let checked = results.len();
-    let failures = results.iter().filter(|row| row.error.is_some()).count();
-    if let Some(last) = results.last_mut() {
-        last.unchecked_subscriptions = total - checked;
-    }
+    let batch = SubBatch::new(results, total, task.is_cancelled());
+    let processed = batch.results.len();
     emit(
         task,
-        checked,
+        processed,
         total,
-        0,
-        0,
-        &format!("已检查 {checked}/{total} 条 · 检查异常 {failures} 条 · 未检查 {} 条", total - checked),
+        batch.results.iter().map(|row| row.downloaded).sum(),
+        download::queue_len(&conn).unwrap_or_default(),
+        &format!(
+            "已处理 {processed}/{total} 条 · 检查异常 {} 条 · 取消 {} 条 · 未检查 {} 条",
+            batch.check_failed, batch.interrupted, batch.unchecked_subscriptions
+        ),
     );
-    Ok(results)
+    Ok(batch)
 }
 
 fn sub_summary(result: &SubResult, counts: &str) -> String {
-    if let Some(error) = &result.error {
-        format!("检查异常 · {error} · {counts}")
-    } else if result.cancelled {
+    if result.cancelled {
         format!("已取消 · {counts}")
+    } else if let Some(error) = &result.error {
+        format!("检查异常 · {error} · {counts}")
     } else if result.works_read == 0 {
         format!("未读到收藏作品 · {counts}")
     } else {

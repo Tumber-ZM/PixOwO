@@ -57,9 +57,32 @@ pub(super) struct Transfer {
     wake: Notify,
     channel: Channel<OnlineDownloadProgress>,
     pub parts: PathBuf,
+    pub meter: Mutex<super::download_meter::DownloadMeter>,
 }
 
 impl Transfer {
+    pub async fn fetch(&self, client: &PixivClient, url: &str, dest: &Path, page: usize) -> AppResult<String> {
+        client.fetch_image_with_progress(url, dest, &self.stop, &mut |written, total, delta| {
+            self.meter.lock().unwrap().record(page, written, total, delta);
+        }).await
+    }
+
+    fn send_snapshot(&self) {
+        let snapshot = self.meter.lock().unwrap().snapshot(Instant::now());
+        if let Some(snapshot) = snapshot {
+            let _ = self.channel.send(OnlineDownloadProgress::Transfer(snapshot));
+        }
+    }
+
+    async fn monitor(&self) {
+        loop {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if *self.phase.lock().unwrap() == Phase::Running {
+                self.send_snapshot();
+            }
+        }
+    }
+
     pub fn report(&self, progress: OnlineDownloadProgress) -> AppResult<()> {
         let mut phase = self.phase.lock().unwrap();
         if self.stop.load(Ordering::Acquire) {
@@ -67,6 +90,7 @@ impl Transfer {
         }
         *phase = match progress {
             OnlineDownloadProgress::Running => Phase::Running,
+            OnlineDownloadProgress::Transfer(_) => unreachable!("字节进度不改变阶段"),
             OnlineDownloadProgress::Encoding => Phase::Encoding,
             OnlineDownloadProgress::Importing => Phase::Importing,
         };
@@ -566,7 +590,7 @@ pub async fn online_download(
     let transfer = Arc::new(Transfer {
         id: illust_id, attempt, phase: Mutex::new(Phase::Running),
         stop: Arc::default(), wake: Notify::new(), channel: on_progress,
-        parts: parts_dir(illust_id)?,
+        parts: parts_dir(illust_id)?, meter: Mutex::default(),
     });
     {
         let mut slot = state.download.lock().unwrap();
@@ -577,7 +601,11 @@ pub async fn online_download(
     transfer.report(OnlineDownloadProgress::Running)?;
     let result = {
         let job = std::pin::pin!(run_download(&state, &transfer));
-        let signal = std::pin::pin!(transfer.wake.notified());
+        // 与传输共享生命周期，结束或取消后不保留定时任务。
+        let signal = std::pin::pin!(select(
+            Box::pin(transfer.wake.notified()),
+            Box::pin(transfer.monitor()),
+        ));
         match select(signal, job).await {
             Either::Right((result, _)) => result,
             Either::Left(_) => Err(AppError::cancelled()),
@@ -585,6 +613,7 @@ pub async fn online_download(
     };
     let phase = std::mem::replace(&mut *transfer.phase.lock().unwrap(), Phase::Finished);
     if phase == Phase::Paused {
+        transfer.send_snapshot();
         return Err(AppError { code: "PAUSED".into(), message: "下载已暂停".into() });
     }
     if let Err(error) = discard_parts(&transfer.parts) {
@@ -648,6 +677,7 @@ async fn run_download(state: &OnlineClient, transfer: &Transfer) -> AppResult<On
 #[serde(tag = "phase", rename_all = "snake_case")]
 pub enum OnlineDownloadProgress {
     Running,
+    Transfer(super::download_meter::Snapshot),
     Encoding,
     Importing,
 }
@@ -982,7 +1012,7 @@ mod tests {
         for phase in [Phase::Running, Phase::Encoding, Phase::Importing] {
             let t = Transfer {
                 id: 1, attempt: 1, phase: Mutex::new(phase), stop: Arc::default(),
-                wake: Notify::new(), channel: Channel::new(|_| Ok(())), parts: PathBuf::new(),
+                wake: Notify::new(), channel: Channel::new(|_| Ok(())), parts: PathBuf::new(), meter: Mutex::default(),
             };
             assert_eq!(t.request(DownloadAction::Pause), phase == Phase::Running);
             assert_eq!(t.request(DownloadAction::Cancel), phase == Phase::Encoding);

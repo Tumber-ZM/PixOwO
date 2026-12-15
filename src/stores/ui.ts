@@ -56,6 +56,7 @@ export interface OnlineDownloadTask {
   is_r18: boolean;
   status: "paused" | "waiting" | "running" | "encoding" | "importing" | "done" | "failed" | "interrupted" | "cancelled";
   control?: "pause" | "cancel";
+  snapshot?: import("../types/ipc").DownloadSnapshot;
   message?: string;
   directory?: string;
 }

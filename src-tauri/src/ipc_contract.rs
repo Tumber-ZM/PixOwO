@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use crate::commands::migration::{BundleImportReport, DataSizes, RelinkReport};
 use crate::commands::online::OnlineDownloadReport;
 use crate::commands::scanner::ScanReport;
-use crate::commands::subs::{RepairReport, SubResult};
+use crate::commands::subs::{RepairReport, SubBatch, SubResult};
 use crate::commands::sync::SyncReport;
 use crate::commands::task::{TaskKind, TaskProgress, TaskState};
 use crate::commands::web_login::WebLoginResult;
@@ -118,7 +118,6 @@ fn payloads() -> Value {
         already_complete: 12,
         scope: vec!["公开".into()],
         stop_reasons: vec!["公开收藏已到最后一页".into()],
-        unchecked_subscriptions: 0,
         caught_up: true,
         cancelled: false,
         error: None,
@@ -157,6 +156,7 @@ fn payloads() -> Value {
         "BundleImportReport": bundle,
         "ScanResult": scan,
         "SyncReport": sync,
+        "SubBatch": SubBatch::new(vec![sub.clone()], 3, true),
         "SubResult": sub,
         "RepairReport": repair,
         "LegacyImportReport": legacy,

@@ -14,10 +14,11 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
   const controls = [];
   const downloads = [];
   const storage = new Map();
+  let writes = 0;
   globalThis.window = {
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
+      setItem: (key, value) => { writes++; storage.set(key, value); },
     },
     __TAURI_INTERNALS__: {
       transformCallback: () => downloads.length,
@@ -41,7 +42,7 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
     },
   };
   t.after(() => { delete globalThis.window; });
-  const { downloadOnlineIllust, stopDownload, pauseAll, startAll } = await server.ssrLoadModule("/src/lib/onlineDownload.ts");
+  const { downloadOnlineIllust, stopDownload, pauseAll, startAll, useLiveDownload } = await server.ssrLoadModule("/src/lib/onlineDownload.ts");
   const { useUi } = await server.ssrLoadModule("/src/stores/ui.ts");
   const submit = (id) => downloadOnlineIllust({ illust_id: id, title: String(id), url_square: "", is_r18: false });
   const statuses = () => useUi.getState().onlineDownloads.map((row) => row.status);
@@ -56,11 +57,22 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
   downloads[0].progress({ phase: "importing" });
   downloads[1].progress({ phase: "running" });
   assert.deepEqual(statuses(), ["paused", "running", "waiting"]);
+  const before = writes;
+  const snapshot = { pages: 10, completed: 3, percent: 37 };
+  const tick = { ...snapshot, phase: "transfer", bytes_per_second: 102400 };
+  downloads[1].progress(tick);
+  downloads[1].progress({ ...tick, bytes_per_second: 204800 });
+  assert.equal(writes, before, "实时速度不应触发本地持久化");
+  assert.equal(useLiveDownload.getState().current.bytes_per_second, 204800);
   submit(1);
   assert.deepEqual(statuses(), ["waiting", "running", "waiting"]);
   pauseAll();
   await flush();
   assert.deepEqual(statuses(), ["paused", "paused", "paused"]);
+  assert.deepEqual(useUi.getState().onlineDownloads[1].snapshot, snapshot);
+  assert.deepEqual(JSON.parse(storage.get("pixiv-archive-ui")).state.onlineDownloads[1].snapshot, snapshot);
+  downloads[1].progress(tick);
+  assert.equal(useLiveDownload.getState().current, null);
   useUi.getState().clearOnlineDownloadHistory();
   startAll();
   await flush();
@@ -73,6 +85,7 @@ test("下载按点击顺序入队，重复点击和迟到事件不能复活已�
   stopDownload(3, "cancel");
   await flush();
   assert.deepEqual(statuses(), ["running", "cancelled", "cancelled"]);
+  assert.equal(useUi.getState().onlineDownloads[1].snapshot, undefined);
   downloads[2].progress({ phase: "encoding" });
   stopDownload(1, "pause");
   assert.equal(saved()[0].status, "interrupted");

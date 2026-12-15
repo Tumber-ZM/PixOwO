@@ -19,6 +19,7 @@ import type {
   RepairReport,
   ScanDirectoryArgs,
   ScanResult,
+  SubBatch,
   SubResult,
   SyncArtworksArgs,
   SyncMetadataArgs,
@@ -46,7 +47,7 @@ export interface CommandContract {
   [CMD.syncMetadata]: { args: SyncMetadataArgs; result: SyncReport };
   [CMD.syncArtworks]: { args: SyncArtworksArgs; result: SyncReport };
   [CMD.checkBookmarkSub]: { args: CheckBookmarkSubArgs; result: SubResult };
-  [CMD.checkAllBookmarkSubs]: { args: CheckAllBookmarkSubsArgs; result: SubResult[] };
+  [CMD.checkAllBookmarkSubs]: { args: CheckAllBookmarkSubsArgs; result: SubBatch };
   [CMD.repairIncompleteImages]: { args: void; result: RepairReport };
   [CMD.refreshAuthorAvatars]: { args: void; result: number };
   [CMD.regenerateThumbnails]: { args: RegenerateThumbnailsArgs; result: number };

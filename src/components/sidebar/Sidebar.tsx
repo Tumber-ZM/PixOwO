@@ -112,20 +112,17 @@ export function Sidebar() {
     setSubRunning(true);
     setSubError(null);
     try {
-      const results = await taskIpc.checkAllSubs(false);
+      const batch = await taskIpc.checkAllSubs(false);
+      const { results, checked, interrupted, cancelled, check_failed: failed, unchecked_subscriptions: unchecked } = batch;
       const newFound = results.reduce((sum, row) => sum + row.new_found, 0);
       const downloaded = results.reduce((sum, row) => sum + row.downloaded, 0);
-      const failed = results.filter((row) => row.error);
-      const checked = results.filter((row) => !row.error && !row.cancelled).length;
-      const unchecked = results[results.length - 1]?.unchecked_subscriptions ?? 0;
-      const cancelled = results.some((row) => row.cancelled);
       pushToast({
-        tone: failed.length > 0 ? "error" : "info",
-        title: cancelled ? "订阅更新已取消" : failed.length > 0 ? "订阅更新未完整" : "订阅更新完成",
+        tone: failed > 0 ? "error" : "info",
+        title: cancelled ? "订阅更新已取消" : failed > 0 ? "订阅更新未完整" : "订阅更新完成",
         detail: [
-          `检查成功 ${checked} 条 · 异常 ${failed.length} 条 · 未检查 ${unchecked} 条`,
+          `检查成功 ${checked} 条 · 异常 ${failed} 条 · 取消 ${interrupted} 条 · 未检查 ${unchecked} 条`,
           `新增 ${newFound} 件 · 下载 ${downloaded} 件`,
-          failed[0]?.error,
+          results.find((row) => row.error)?.error,
         ].filter(Boolean).join("\n"),
       });
       bumpData();

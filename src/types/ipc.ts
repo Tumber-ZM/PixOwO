@@ -211,6 +211,16 @@ export interface LegacyImportReport {
   backed_up_to: string | null;
 }
 
+/** 批量检查汇总。cancelled 表示整批取消，interrupted 仅统计实际中断的订阅。 */
+export interface SubBatch {
+  results: SubResult[];
+  cancelled: boolean;
+  checked: number;
+  interrupted: number;
+  check_failed: number;
+  unchecked_subscriptions: number;
+}
+
 /** 单个收藏订阅的检查结果。 */
 export interface SubResult {
   pixiv_user_id: number;
@@ -225,7 +235,6 @@ export interface SubResult {
   already_complete: number;
   scope: string[];
   stop_reasons: string[];
-  unchecked_subscriptions: number;
   caught_up: boolean;
   /** 用户点了取消，检查提前结束 */
   cancelled: boolean;
@@ -486,7 +495,14 @@ export interface OnlineDownloadReport {
   directory: string;
 }
 
+export interface DownloadSnapshot {
+  completed: number;
+  pages: number;
+  percent: number | null;
+}
+
 export type OnlineDownloadProgress =
+  | (DownloadSnapshot & { phase: "transfer"; bytes_per_second: number })
   | { phase: "running" | "encoding" | "importing" };
 
 /** 被屏蔽的 Pixiv 用户 */

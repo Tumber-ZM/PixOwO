@@ -84,16 +84,45 @@
     "repaired": 3
   },
   "ScanResult": {
-    "missing": [],
-    "unverified": 0,
-    "relinked": 0,
     "cancelled": false,
     "duplicates": 1,
     "errors": 0,
     "imported": 8,
+    "missing": [],
+    "relinked": 0,
     "scanned": 10,
     "thumbnails": 8,
-    "unsupported": 1
+    "unsupported": 1,
+    "unverified": 0
+  },
+  "SubBatch": {
+    "cancelled": true,
+    "check_failed": 0,
+    "checked": 1,
+    "interrupted": 0,
+    "results": [
+      {
+        "already_complete": 12,
+        "cancelled": false,
+        "caught_up": true,
+        "downloaded": 2,
+        "error": null,
+        "failed": 0,
+        "name": "artist",
+        "new_found": 2,
+        "pages_scanned": 3,
+        "pixiv_user_id": 42,
+        "repaired": 1,
+        "scope": [
+          "公开"
+        ],
+        "stop_reasons": [
+          "公开收藏已到最后一页"
+        ],
+        "works_read": 16
+      }
+    ],
+    "unchecked_subscriptions": 2
   },
   "SubResult": {
     "already_complete": 12,
@@ -113,7 +142,6 @@
     "stop_reasons": [
       "公开收藏已到最后一页"
     ],
-    "unchecked_subscriptions": 0,
     "works_read": 16
   },
   "SyncReport": {

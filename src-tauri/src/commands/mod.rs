@@ -7,6 +7,7 @@ pub mod log;
 pub mod migration;
 mod missing;
 pub mod mute;
+mod download_meter;
 pub mod online;
 pub mod scan;
 pub mod scanner;
