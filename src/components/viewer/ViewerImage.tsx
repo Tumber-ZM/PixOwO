@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, Loader2, Minus, Plus } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { Button, IconButton } from "../ui";
+import { ViewerPageStrip } from "./ViewerPageStrip";
 
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
 export interface ViewerImageHandle {
@@ -262,8 +263,6 @@ export function ViewerImage({
     transition: settling ? "transform var(--dur-overlay) var(--ease)" : "none",
     cursor: scale === 1 ? (webm ? "pointer" : "default") : "grab",
   };
-  const thumbnailStart = Math.max(0, Math.min(pageIndex - 2, pageCount - 5));
-  const thumbnailPages = Array.from({ length: Math.min(pageCount, 5) }, (_, index) => thumbnailStart + index);
   const showSafetyNotice = showPreviewHint && Boolean(src && blocked && !previewing);
 
   return (
@@ -320,24 +319,7 @@ export function ViewerImage({
         </button>
       </div>
       <div className="viewer-bottom">
-        {pageCount > 1 && (
-          <div className="viewer-pagination" aria-label="作品页码">
-            <IconButton label="上一页" onClick={() => onPageChange(pageIndex - 1)} disabled={pageIndex <= 0}>
-              <ChevronLeft size={16} />
-            </IconButton>
-            {thumbnailPages.map((page) => (
-              <button key={page} type="button" className="viewer-thumbnail" aria-label={`第 ${page + 1} 页`}
-                aria-current={page === pageIndex ? "page" : undefined} onClick={() => onPageChange(page)}>
-                <span aria-hidden="true">{page + 1}</span>
-                {thumbnail?.(page)}
-              </button>
-            ))}
-            <IconButton label="下一页" onClick={() => onPageChange(pageIndex + 1)} disabled={pageIndex >= pageCount - 1}>
-              <ChevronRight size={16} />
-            </IconButton>
-            <span className="whitespace-nowrap text-label tabular-nums">{pageIndex + 1} / {pageCount}</span>
-          </div>
-        )}
+        <ViewerPageStrip page={pageIndex} pageCount={pageCount} onPage={onPageChange} thumbnail={thumbnail} />
         <div className="viewer-zoom" aria-label="图片缩放">
           <IconButton label="缩小图片" disabled={!src || scale <= MIN_SCALE} onClick={() => zoomBy(1 / ZOOM_STEP)}>
             <Minus size={16} />
