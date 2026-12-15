@@ -7,13 +7,14 @@ import { EmptyState } from "../components/common/EmptyState";
 import { PixivAvatar } from "../components/common/PixivAvatar";
 import { PageTopbar } from "../components/topbar/PageTopbar";
 import { ActionMenu } from "../components/ui/ActionMenu";
+import { AddSubscriptionDialog } from "./AddSubscriptionDialog";
 import { SubscriptionDownloads } from "./SubscriptionDownloads";
 import { Button, SegmentedControl, Switch } from "../components/ui";
 import { useScrollToTop } from "../components/layout/ViewStack";
 import { CMD, call, isAppError } from "../lib/ipc";
 import { taskIpc } from "../lib/ipcTyped";
 import { useUi } from "../stores/ui";
-import type { BookmarkSub, SubPreview, SubResult } from "../types/ipc";
+import type { BookmarkSub, SubResult } from "../types/ipc";
 
 function formatTime(raw: string | null): string {
   if (!raw) return "从未检查";
@@ -46,10 +47,9 @@ export function BookmarkSubs() {
   const libraryEpoch = useUi((state) => state.libraryEpoch);
 
   const [addOpen, setAddOpen] = useState(false);
-  const [userId, setUserId] = useState("");
-  const [preview, setPreview] = useState<SubPreview | null>(null);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const previewRequestId = useRef(0);
+  const [locateId, setLocateId] = useState<number | null>(null);
+  const locatedRow = useRef<HTMLTableRowElement>(null);
+  const session = useUi((state) => state.onlineSession);
   const [removeTarget, setRemoveTarget] = useState<BookmarkSub | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState<number | null>(null);
@@ -111,47 +111,15 @@ export function BookmarkSubs() {
     };
   }, [requestKey, listKey]);
 
-  const closeAddDialog = () => {
-    previewRequestId.current += 1;
-    setAddOpen(false);
-    setUserId("");
-    setPreview(null);
-    setPreviewError(null);
-  };
-
-  const doPreview = async () => {
-    const requestId = ++previewRequestId.current;
-    const id = Number(userId.trim());
-    setPreview(null);
-    if (!Number.isInteger(id) || id <= 0) {
-      setPreviewError("请输入正的 Pixiv 用户 ID");
-      return;
+  useEffect(() => {
+    if (locateId === null || loading || !active) return;
+    const target = locatedRow.current;
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
     }
-    setPreviewError(null);
-    try {
-      // T08 之前后端返回本地占位（用户名未知、收藏数未知）
-      const data = await call<SubPreview>(CMD.previewBookmarkSub, { pixivUserId: id });
-      if (requestId !== previewRequestId.current) return;
-      setPreview(data);
-    } catch (reason: unknown) {
-      if (requestId !== previewRequestId.current) return;
-      setPreviewError(isAppError(reason) ? reason.message : String(reason));
-    }
-  };
-
-  const subscribe = async () => {
-    const id = Number(userId.trim());
-    setBusy(true);
-    try {
-      await call<BookmarkSub>(CMD.addBookmarkSub, { pixivUserId: id, checkNow: false });
-      closeAddDialog();
-      setRefreshKey((key) => key + 1);
-    } catch (reason: unknown) {
-      setPreviewError(isAppError(reason) ? reason.message : String(reason));
-    } finally {
-      setBusy(false);
-    }
-  };
+    setLocateId(null);
+  }, [locateId, loading, active]);
 
   const toggleAuto = async (row: BookmarkSub) => {
     try {
@@ -239,7 +207,9 @@ export function BookmarkSubs() {
               {visibleRows.map((row) => {
                 const name = displayName(row.name, row.pixiv_user_id);
                 return (
-                  <tr key={row.pixiv_user_id}>
+                  <tr key={row.pixiv_user_id} tabIndex={-1}
+                    ref={locateId === row.pixiv_user_id ? locatedRow : undefined}
+                    className="focus:outline-2 focus:-outline-offset-2 focus:outline-text">
                     <td>
                       <div className="flex min-w-0 items-center gap-3">
                         <PixivAvatar path={row.avatar_path} userId={row.pixiv_user_id} active={active} />
@@ -271,44 +241,20 @@ export function BookmarkSubs() {
         )}
       </div>
 
-      <Dialog
-        open={addOpen}
-        title="订阅收藏"
-        confirmLabel="订阅"
-        busy={busy}
-        confirmDisabled={!preview}
-        onCancel={closeAddDialog}
-        onConfirm={subscribe}
-      >
-        <div className="flex items-end gap-2">
-          <input
-            className="box-input"
-            placeholder="对方 Pixiv 用户 ID"
-            value={userId}
-            onChange={(event) => {
-              previewRequestId.current += 1;
-              setUserId(event.currentTarget.value);
-              setPreview(null);
-              setPreviewError(null);
-            }}
-            autoFocus
-          />
-          <Button className="shrink-0" onClick={doPreview}>
-            查询
-          </Button>
-        </div>
-
-        {preview && (
-          <p className="mt-3 text-micro text-text-2">
-            {preview.name.trim() ? `@${preview.name.trim()}` : `用户 ${preview.pixiv_user_id}`} ·
-            收藏 {preview.total_bookmarks ?? "未知"} 件
-          </p>
-        )}
-        {previewError && <p className="mt-2 text-micro text-danger">{previewError}</p>}
-        {!preview && !previewError && (
-          <p className="mt-2 text-micro text-text-3">先查询确认用户，再订阅。</p>
-        )}
-      </Dialog>
+      {addOpen && (
+        <AddSubscriptionDialog key={libraryEpoch + ":" + session} rows={rows}
+          onClose={() => setAddOpen(false)}
+          onAdded={() => {
+            setAddOpen(false);
+            setRefreshKey((key) => key + 1);
+          }}
+          onLocate={(id) => {
+            setAddOpen(false);
+            if (!visibleRows.some((row) => row.pixiv_user_id === id)) setPageSearch("bookmarkSubs", "");
+            setLocateId(id);
+          }}
+        />
+      )}
 
       <Dialog
         open={removeTarget !== null}

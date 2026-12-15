@@ -142,7 +142,7 @@ fn discard_parts(dir: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn client(state: &OnlineClient) -> AppResult<Arc<PixivClient>> {
+pub(super) fn client(state: &OnlineClient) -> AppResult<Arc<PixivClient>> {
     let mut guard = state
         .api
         .lock()

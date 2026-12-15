@@ -413,26 +413,6 @@ pub fn toggle_sub_auto_with(conn: &Connection, pixiv_user_id: i64) -> AppResult<
     sub_of(conn, pixiv_user_id)
 }
 
-/// 订阅预览：查 Pixiv 用户详情拿昵称。查不到（无 token / 网络失败）就留空，
-/// 前端退回显示「用户 <id>」，不阻塞订阅流程。
-pub async fn preview_sub(pixiv_user_id: i64) -> AppResult<SubPreview> {
-    if pixiv_user_id <= 0 {
-        return Err(AppError::invalid("Pixiv 用户 ID 必须是正整数"));
-    }
-    let name = fetch_sub_name(pixiv_user_id).await.unwrap_or_default();
-    Ok(SubPreview {
-        pixiv_user_id,
-        name,
-        total_bookmarks: None,
-    })
-}
-
-/// 用 `/v1/user/detail` 补昵称。无 token 或网络失败返回 None，调用方静默跳过。
-async fn fetch_sub_name(pixiv_user_id: i64) -> Option<String> {
-    let client = PixivClient::from_settings().ok()?;
-    client.user_name(pixiv_user_id).await.ok().flatten()
-}
-
 fn store_sub_name(conn: &Connection, pixiv_user_id: i64, name: &str) {
     let _ = conn.execute(
         "UPDATE bookmark_subs SET name = ?1 WHERE pixiv_user_id = ?2",
@@ -561,8 +541,23 @@ pub fn toggle_bookmark_sub_auto(pixiv_user_id: i64) -> AppResult<BookmarkSub> {
 }
 
 #[tauri::command]
-pub async fn preview_bookmark_sub(pixiv_user_id: i64) -> AppResult<SubPreview> {
-    preview_sub(pixiv_user_id).await
+pub async fn preview_bookmark_sub(
+    state: tauri::State<'_, super::online::OnlineClient>,
+    pixiv_user_id: i64,
+) -> AppResult<SubPreview> {
+    if pixiv_user_id <= 0 {
+        return Err(AppError::invalid("Pixiv 用户 ID 必须是正整数"));
+    }
+    let result = match super::online::client(&state) {
+        Ok(client) => client.subscription_name(pixiv_user_id).await,
+        Err(error) => Err(error),
+    };
+    // 明确的 404 阻止提交。断网、未登录等情况仍允许手动按 UID 订阅。
+    let name = match result {
+        Err(error) if error.code == "NOT_FOUND" => return Err(error),
+        other => other.ok().flatten().unwrap_or_default(),
+    };
+    Ok(SubPreview { pixiv_user_id, name, total_bookmarks: None })
 }
 
 /// 重新获取所有作者的头像（按 `pixiv_user_id` 调 `/v1/user/detail`）。

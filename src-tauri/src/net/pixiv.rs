@@ -1302,6 +1302,12 @@ impl PixivClient {
             .map_err(|error| AppError::internal(format!("作者信息无法解析：{error}")))
     }
 
+    /// 和头像共用详情缓存。只有返回的 UID 匹配才显示昵称。
+    pub async fn subscription_name(&self, user_id: i64) -> AppResult<Option<String>> {
+        let body = self.online_user_detail_body(user_id).await?;
+        Ok(matching_user_name(&body, user_id))
+    }
+
     /// 取用户头像地址，复用在线作者详情的短期缓存。
     pub async fn user_avatar_url(&self, user_id: i64) -> AppResult<Option<String>> {
         let body = self.online_user_detail_body(user_id).await?;
@@ -1321,6 +1327,14 @@ impl PixivClient {
             .filter(|name| !name.is_empty())
             .map(str::to_string))
     }
+}
+
+fn matching_user_name(body: &Value, user_id: i64) -> Option<String> {
+    if body.pointer("/user/id")?.as_i64()? != user_id {
+        return None;
+    }
+    let name = body.pointer("/user/name")?.as_str()?.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// 换票响应里实际出现了什么字段（只记名字，不含值）。
@@ -1681,6 +1695,16 @@ fn parse_illust(illust: &Value) -> IllustData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subscription_preview_requires_matching_user_and_name() {
+        let body = serde_json::json!({"user": {"id": 72, "name": " Alice "}});
+        assert_eq!(matching_user_name(&body, 72).as_deref(), Some("Alice"));
+        assert_eq!(matching_user_name(&body, 73), None);
+        for user in [serde_json::json!({"name":"Alice"}), serde_json::json!({"id":72,"name":" "})] {
+            assert_eq!(matching_user_name(&serde_json::json!({"user":user}), 72), None);
+        }
+    }
 
     #[test]
     #[ignore = "需要通过系统网络访问 Pixiv，不使用账号凭据"]
