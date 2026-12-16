@@ -56,6 +56,7 @@ export interface CommandContract {
   [CMD.switchAccount]: { args: AccountIdArgs; result: void };
   [CMD.removeAccount]: { args: AccountIdArgs; result: void };
   [CMD.renameAccount]: { args: RenameAccountArgs; result: void };
+  [CMD.refreshWebSession]: { args: AccountIdArgs; result: void };
   [CMD.webLoginStart]: { args: void; result: void };
   // ── 备份 / 数据迁移 ─────────────────────────────
   [CMD.dataSizes]: { args: void; result: DataSizes };
@@ -111,6 +112,7 @@ export const accountIpc = {
   remove: (id: string) => invokeTyped(CMD.removeAccount, { id } satisfies AccountIdArgs),
   rename: (id: string, name: string) =>
     invokeTyped(CMD.renameAccount, { id, name } satisfies RenameAccountArgs),
+  refreshWebSession: (id: string) => invokeTyped(CMD.refreshWebSession, { id } satisfies AccountIdArgs),
   startWebLogin: () => invokeTyped(CMD.webLoginStart),
   /** 网页登录窗口关闭后由后端回传结果。 */
   onWebLoginResult: (handler: (result: WebLoginResult) => void): Promise<UnlistenFn> =>

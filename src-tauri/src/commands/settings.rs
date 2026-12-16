@@ -488,6 +488,39 @@ fn apply_account_refresh(
     changed
 }
 
+/// 登录窗口打开前和写入前都需要确认仍是同一个本地账号。
+pub(super) fn session_owner(id: &str) -> AppResult<Option<i64>> {
+    let _guard = lock_settings_io();
+    let file = read_file()?;
+    let account = active_account(&file)
+        .filter(|a| a.id == id && !a.refresh_token.trim().is_empty())
+        .ok_or_else(|| AppError::invalid("当前账号已变更或尚未登录，请重新选择账号"))?;
+    Ok(account.user_id.filter(|uid| *uid > 0))
+}
+
+fn replace_web_session(
+    file: &mut SettingsFile,
+    id: &str,
+    uid: i64,
+    session: &str,
+) -> AppResult<()> {
+    let account = active_account_mut(file)
+        .filter(|a| a.id == id && a.user_id == Some(uid) && !a.refresh_token.trim().is_empty())
+        .ok_or_else(|| AppError::invalid("当前账号已变更，未更新网页会话"))?;
+    if web_session_user_id(session) != Some(uid) {
+        return Err(AppError::invalid("网页登录账号不匹配，未更新网页会话"));
+    }
+    account.web_session = Some(session.to_owned());
+    Ok(())
+}
+
+pub(super) fn update_web_session(id: &str, uid: i64, session: &str) -> AppResult<()> {
+    let _guard = lock_settings_io();
+    let mut file = read_file()?;
+    replace_web_session(&mut file, id, uid, session)?;
+    write_file(&file)
+}
+
 /// 网页登录成功后一次性写回 refresh token 与网页会话，并成为当前账号。
 ///
 /// 按 `user_id`（有的话）或 `refresh_token` 匹配已有账号：匹配到就更新，
@@ -1153,6 +1186,22 @@ mod tests {
             None => unsafe { std::env::remove_var("PIXIV_ARCHIVE_DATA_DIR") },
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_update_is_scoped_to_the_active_account_and_uid() {
+        let mut file = SettingsFile::default();
+        apply_web_login(&mut file, "first", Some("42_old"), Some(42), None).unwrap();
+        let first = file.active_account_id.clone().unwrap();
+        assert!(replace_web_session(&mut file, &first, 42, "43_wrong").is_err());
+        assert_eq!(current_web_session(&file).as_deref(), Some("42_old"));
+        replace_web_session(&mut file, &first, 42, "42_new").unwrap();
+        assert_eq!(current_web_session(&file).as_deref(), Some("42_new"));
+        assert_eq!(current_token(&file).as_deref(), Some("first"));
+        apply_web_login(&mut file, "second", Some("43_other"), Some(43), None).unwrap();
+        assert!(replace_web_session(&mut file, &first, 42, "42_late").is_err());
+        assert_eq!(current_web_session(&file).as_deref(), Some("43_other"));
+        assert_eq!(file.accounts.as_ref().unwrap()[0].web_session.as_deref(), Some("42_new"));
     }
 
     #[test]

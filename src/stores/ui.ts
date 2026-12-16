@@ -202,6 +202,8 @@ interface UiState {
   clearOnlineAuthor: () => void;
   returnFromOnlineAuthor: () => void;
   /** 切换账号后清空在线列表与查看器：上一账号的数据不能留在界面上 */
+  webSessionBusy: boolean;
+  discoveryRevision: number;
   onlineSession: number;
   onlineSessionChanging: boolean;
   resetOnlineSession: () => void;
@@ -332,7 +334,9 @@ export const useUi = create<UiState>()(
       onlineFeedPagination: null,
       onlineBookmarks: {},
       onlineSourceKey: null,
-      onlineSession: 0,
+      webSessionBusy: false,
+  discoveryRevision: 0,
+  onlineSession: 0,
       onlineSessionChanging: false,
       muteTags: [],
       muteUsers: [],

@@ -2197,20 +2197,29 @@ mod tests {
     }
 
     #[test]
+    fn discovery_distinguishes_empty_results_from_missing_lists() {
+        let url = discovery_request_url("r18", None).unwrap();
+        let parse = |body: serde_json::Value| parse_discovery(&body, &url, "r18", None);
+        assert!(parse(serde_json::json!({"thumbnails":{"illust":[]}})).unwrap().items.is_empty());
+        assert!(parse(serde_json::json!({"unexpected":true})).is_err());
+        assert!(parse(serde_json::json!({"items":[{"unexpected":true}]})).is_err());
+    }
+
+    #[test]
     fn discovery_can_continue_when_pixiv_returns_items_without_a_cursor() {
         let url = discovery_request_url("r18", None).unwrap();
         let first = serde_json::json!({"thumbnails": {"illust": [{"id": "41"}]}});
-        let first_page = parse_discovery(&first, &url, "r18", None);
+        let first_page = parse_discovery(&first, &url, "r18", None).unwrap();
         assert_eq!(first_page.items[0].illust_id, 41);
         assert_eq!(first_page.next.as_deref(), Some("discovery-batch:1"));
         let next_url = discovery_request_url("r18", first_page.next.as_deref()).unwrap();
         assert_eq!(next_url, url);
         let second = serde_json::json!({"thumbnails": {"illust": [{"id": "42"}]}});
-        let second_page = parse_discovery(&second, &next_url, "r18", first_page.next.as_deref());
+        let second_page = parse_discovery(&second, &next_url, "r18", first_page.next.as_deref()).unwrap();
         assert_eq!(second_page.items[0].illust_id, 42);
         assert_eq!(second_page.next.as_deref(), Some("discovery-batch:2"));
         let empty = serde_json::json!({"thumbnails": {"illust": []}});
-        assert!(parse_discovery(&empty, &next_url, "r18", second_page.next.as_deref()).next.is_none());
+        assert!(parse_discovery(&empty, &next_url, "r18", second_page.next.as_deref()).unwrap().next.is_none());
     }
 
     #[test]
@@ -2220,7 +2229,7 @@ mod tests {
             "thumbnails": {"illust": [{"id": "41"}]},
             "next": "/ajax/discovery/artworks?offset=60"
         });
-        let page = parse_discovery(&body, &url, "r18", None);
+        let page = parse_discovery(&body, &url, "r18", None).unwrap();
         let next = discovery_request_url("r18", page.next.as_deref()).unwrap();
         assert_eq!(next.path(), url.path());
         assert_eq!(next.query(), Some("offset=60&mode=r18"));
@@ -2653,9 +2662,7 @@ impl PixivClient {
     /// 明确报错，而不是返回空列表让人以为「没有内容」。
     pub async fn discovery(&self, mode: &str, next: Option<&str>) -> AppResult<OnlinePage> {
         let session = settings::web_session()?.ok_or_else(|| {
-            AppError::invalid(
-                "R18 发现需要网页会话。请在「设置 → 网络与账号」点击「网页登录添加账号」。",
-            )
+            AppError::new("WEB_SESSION_MISSING", "R18 发现需要网页会话，请登录当前 Pixiv 账号。")
         })?;
         let url = discovery_request_url(mode, next)?;
         self.throttle_online().await;
@@ -2676,8 +2683,8 @@ impl PixivClient {
         let status = response.status();
         if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
             return Err(AppError::new(
-                "AUTH",
-                "Pixiv 拒绝了网页会话。请在「设置 → 网络与账号」点击「网页登录添加账号」重新登录。",
+                "WEB_SESSION_REJECTED",
+                "Pixiv 拒绝了发现请求，网页会话可能已失效。请更新网页会话后重试。",
             ));
         }
         if !status.is_success() {
@@ -2697,12 +2704,7 @@ impl PixivClient {
                 .unwrap_or("未知错误");
             return Err(AppError::internal(format!("Pixiv 发现返回错误：{message}")));
         }
-        Ok(parse_discovery(
-            body.get("body").unwrap_or(&Value::Null),
-            &url,
-            mode,
-            next,
-        ))
+        parse_discovery(body.get("body").unwrap_or(&Value::Null), &url, mode, next)
     }
 
     /// 收藏 / 取消收藏（公开收藏）。
@@ -3421,13 +3423,15 @@ fn parse_discovery(
     requested: &reqwest::Url,
     mode: &str,
     cursor: Option<&str>,
-) -> OnlinePage {
-    const POINTERS: [&str; 4] = ["/thumbnails/illust", "/illusts", "/items", "/artworks"];
-    let items: Vec<_> = POINTERS
+) -> AppResult<OnlinePage> {
+    let rows = ["/thumbnails/illust", "/illusts", "/items", "/artworks"]
         .iter()
         .find_map(|pointer| body.pointer(pointer).and_then(Value::as_array))
-        .map(|list| list.iter().filter_map(parse_web_illust).collect())
-        .unwrap_or_default();
+        .ok_or_else(|| AppError::internal("Pixiv 发现响应中缺少作品列表，请稍后重试"))?;
+    let items: Vec<_> = rows.iter().filter_map(parse_web_illust).collect();
+    if !rows.is_empty() && items.is_empty() {
+        return Err(AppError::internal("无法识别 Pixiv 发现返回的作品，请稍后重试"));
+    }
     let next = ["next", "nextUrl", "next_url"]
         .iter()
         .filter_map(|key| body.get(*key).and_then(Value::as_str))
@@ -3444,7 +3448,7 @@ fn parse_discovery(
             let batch = cursor.and_then(discovery_batch_number).unwrap_or(0);
             batch.checked_add(1).map(|next| format!("{DISCOVERY_BATCH_PREFIX}{next}"))
         });
-    OnlinePage { items, next }
+    Ok(OnlinePage { items, next })
 }
 
 fn parse_web_illust(value: &Value) -> Option<OnlineIllust> {

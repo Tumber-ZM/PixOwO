@@ -34,15 +34,20 @@ enum LoginStage {
     Idle,
     WaitingForCallback(String),
     Finishing,
+    UpdatingSession,
 }
 
 impl WebLoginState {
     fn start(&self, verifier: String) -> AppResult<()> {
+        self.reserve(LoginStage::WaitingForCallback(verifier))
+    }
+
+    fn reserve(&self, next: LoginStage) -> AppResult<()> {
         let mut stage = self.stage.lock().unwrap_or_else(|error| error.into_inner());
         if !matches!(*stage, LoginStage::Idle) {
             return Err(AppError::invalid("Pixiv 登录仍在处理中，请稍候"));
         }
-        *stage = LoginStage::WaitingForCallback(verifier);
+        *stage = next;
         Ok(())
     }
 
@@ -109,6 +114,7 @@ pub async fn web_login_start(
         LOGIN_WINDOW_LABEL,
         WebviewUrl::External(url),
     )
+    .incognito(true)
     .title("登录 Pixiv")
     .inner_size(520.0, 760.0)
     .center()
@@ -143,6 +149,40 @@ pub async fn web_login_start(
     });
 
     Ok(())
+}
+
+/// 只建立当前账号的网页会话，不走 App 授权、账号切换及订阅流程。
+#[tauri::command]
+pub async fn refresh_web_session(
+    app: AppHandle,
+    id: String,
+    state: tauri::State<'_, WebLoginState>,
+    online_state: tauri::State<'_, online::OnlineClient>,
+) -> AppResult<()> {
+    state.reserve(LoginStage::UpdatingSession)?;
+    let result = async {
+        // 手动添加的 Token 可能还没有 UID，沿用正常的账号识别流程。
+        if settings::session_owner(&id)?.is_none() {
+            online::client(&online_state)?.self_user().await?;
+        }
+        let uid = settings::session_owner(&id)?
+            .ok_or_else(|| AppError::invalid("无法确认当前账号，请先在设置中检查账号"))?;
+        let url = WEB_SIGN_IN_URL.parse().map_err(|_| AppError::internal("网页登录地址无效"))?;
+        let window = WebviewWindowBuilder::new(&app, "pixiv-session", WebviewUrl::External(url))
+            .incognito(true)
+            .title(format!("更新网页会话 · 请登录 Pixiv UID {uid}"))
+            .inner_size(520.0, 760.0)
+            .center()
+            .build()
+            .map_err(|_| AppError::internal("无法打开 Pixiv 网页登录窗口"))?;
+        let result = wait_for_web_session(&window, uid, WEB_SIGN_IN_WAIT).await
+            .and_then(|value| value.ok_or_else(|| AppError::new("SESSION_TIMEOUT", "网页登录超时，未更新网页会话")))
+            .and_then(|session| settings::update_web_session(&id, uid, &session));
+        let _ = window.close();
+        result
+    }.await;
+    state.reset();
+    result
 }
 
 /// 处理导航目标：只认 Pixiv 的 HTTPS 回调，其余 URL 放行。
@@ -217,9 +257,9 @@ async fn finish_login(app: &AppHandle, code: &str, verifier: &str) -> AppResult<
     let status = if web_session.is_some() {
         "已保存 Token 和网页会话。"
     } else if has_web_session {
-        "已更新 Token，保留此账号已保存的网页会话。"
+        "已更新 Token，网页会话未更新。已保留原会话，可点击「更新网页会话」重试。"
     } else {
-        "已保存 Token。要使用 R18 发现，请重新登录并完成 Pixiv 网页登录。"
+        "已保存 Token。要使用 R18 发现，请点击「更新网页会话」。"
     };
     let identity = tokens.user_id.filter(|id| *id > 0).map(|id| (id, tokens.name));
     let subscription_status = match tokio::time::timeout(
@@ -243,39 +283,41 @@ fn close_login_window(app: &AppHandle) {
 }
 
 async fn capture_web_session(window: &WebviewWindow, user_id: i64) -> Option<String> {
-    if let Some(session) = wait_for_web_session(window, user_id, CALLBACK_SESSION_WAIT).await {
+    if let Some(session) = wait_for_web_session(window, user_id, CALLBACK_SESSION_WAIT).await.ok()? {
         return Some(session);
     }
 
     // App 授权可能只下发 Token。打开 Pixiv 官方网页登录以建立发现接口所用的会话。
     let _ = window.set_title("登录 Pixiv 网页 · 请使用同一账号");
     window.navigate(WEB_SIGN_IN_URL.parse().ok()?).ok()?;
-    wait_for_web_session(window, user_id, WEB_SIGN_IN_WAIT).await
+    wait_for_web_session(window, user_id, WEB_SIGN_IN_WAIT).await.ok().flatten()
 }
 
 async fn wait_for_web_session(
     window: &WebviewWindow,
     user_id: i64,
     wait: Duration,
-) -> Option<String> {
-    let url: Url = pixiv::DISCOVERY_URL.parse().ok()?;
+) -> AppResult<Option<String>> {
+    let url: Url = pixiv::DISCOVERY_URL.parse().map_err(|_| AppError::internal("发现地址无效"))?;
     let deadline = Instant::now() + wait;
     loop {
         let view = window.clone();
         let url = url.clone();
         let cookies = tauri::async_runtime::spawn_blocking(move || view.cookies_for_url(url))
             .await
-            .ok()?
-            .ok()?;
-        let sessions = cookies
-            .iter()
+            .map_err(|_| AppError::internal("读取网页登录状态失败"))?;
+        if window.app_handle().get_webview_window(window.label()).is_none() {
+            return Err(AppError::new("CANCELLED", "登录窗口已关闭，未更新网页会话"));
+        }
+        let cookies = cookies.map_err(|_| AppError::internal("无法读取网页登录状态，请重试"))?;
+        let sessions = cookies.iter()
             .filter(|cookie| cookie.name() == "PHPSESSID")
             .map(|cookie| cookie.value());
-        if let Some(session) = matching_web_session(sessions, user_id) {
-            return Some(session.to_owned());
+        if let Some(session) = matching_web_session(sessions, user_id)? {
+            return Ok(Some(session.to_owned()));
         }
         if Instant::now() >= deadline {
-            return None;
+            return Ok(None);
         }
         tokio::time::sleep(SESSION_POLL).await;
     }
@@ -284,10 +326,20 @@ async fn wait_for_web_session(
 fn matching_web_session<'a>(
     sessions: impl IntoIterator<Item = &'a str>,
     user_id: i64,
-) -> Option<&'a str> {
-    sessions
-        .into_iter()
-        .find(|session| pixiv::web_session_user_id(session) == Some(user_id))
+) -> AppResult<Option<&'a str>> {
+    let mut other = false;
+    for session in sessions {
+        if let Some(owner) = pixiv::web_session_user_id(session) {
+            if owner == user_id {
+                return Ok(Some(session));
+            }
+            other = true;
+        }
+    }
+    if other {
+        return Err(AppError::invalid("网页登录账号不匹配，请使用当前 Pixiv 账号重新登录"));
+    }
+    Ok(None)
 }
 
 fn pkce_pair() -> AppResult<(String, String)> {
@@ -325,18 +377,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_a_reused_cookie_for_the_login_account() {
-        let existing_cookie = "42_fixture-session";
-        let cookies_after_login = [existing_cookie, "43_other-session"];
-        assert_eq!(matching_web_session(cookies_after_login, 42), Some(existing_cookie));
+    fn session_update_and_account_login_are_mutually_exclusive() {
+        let state = WebLoginState::default();
+        state.reserve(LoginStage::UpdatingSession).unwrap();
+        assert!(state.start("verifier".into()).is_err());
+        assert!(!state.cancel_callback());
+        state.reset();
+        state.start("verifier".into()).unwrap();
+        assert!(state.reserve(LoginStage::UpdatingSession).is_err());
     }
 
     #[test]
-    fn ignores_anonymous_and_other_account_cookies() {
-        let sessions = ["anonymous", "41_old-account", "42_", "42_new-account"];
-        assert_eq!(matching_web_session(sessions, 42), Some(sessions[3]));
-        assert_eq!(matching_web_session(sessions, 43), None);
-        assert_eq!(matching_web_session([], 42), None);
+    fn only_accepts_a_session_for_the_expected_owner() {
+        let sessions = ["anonymous", "41_other", "42_", "42_new"];
+        assert_eq!(matching_web_session(sessions, 42).unwrap(), Some(sessions[3]));
+        assert!(matching_web_session(sessions, 43).is_err());
+        assert_eq!(matching_web_session(["anonymous", "42_"], 42).unwrap(), None);
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { Sparkles } from "lucide-react";
 
 import { EmptyState } from "../../components/common/EmptyState";
 import { useTabScroll } from "../../components/layout/ViewStack";
+import { WebSessionButton } from "../../components/online/WebSessionButton";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth, useOnlineContentFilters } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
@@ -18,7 +19,8 @@ import { OnlineEmpty } from "./OnlineEmpty";
  * - R18 发现：网页版 `/discovery?mode=r18` 的 ajax 数据，需要网页会话 cookie。
  */
 export function Recommended() {
-  const { hasToken } = useOnlineAuth();
+  const { hasToken, accountId } = useOnlineAuth();
+  const revision = useUi((state) => state.discoveryRevision);
   const { contentFilters, savingContentFilters, applyContentFilters } = useOnlineContentFilters();
   const openViewer = useUi((state) => state.openOnlineViewer);
   const mode = useUi((state) => state.onlineRecommendedMode);
@@ -44,7 +46,9 @@ export function Recommended() {
       </div>
       <div hidden={mode !== "r18"}>
         <OnlineFeed
+          key={revision}
           feedKey="recommended:r18"
+          sessionAction={<WebSessionButton accountId={accountId} />}
           discovery
           active={active && mode === "r18"}
           blockedView={contentFilters.r18 === "hide" && (
@@ -59,8 +63,8 @@ export function Recommended() {
           refreshSignal={refreshSignal}
           load={(cursor) => call<OnlinePage>(CMD.onlineDiscovery, { mode: "r18", cursor })}
           onOpen={openViewer}
-          emptyTitle="R18 发现没有内容"
-          emptyHint="请确认 Pixiv 账号已开启 R18 显示。需要更新网页会话时，在「设置 → 网络与账号」点击「网页登录添加账号」。"
+          emptyTitle="暂未获取到 R18 作品"
+          emptyHint="请检查 Pixiv 网页端的浏览设置。若最近修改过设置，可更新网页会话后再试。"
         />
       </div>
     </>

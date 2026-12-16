@@ -52,6 +52,7 @@ export const CMD = {
   removeAccount: "remove_account",
   renameAccount: "rename_account",
   webLoginStart: "web_login_start",
+  refreshWebSession: "refresh_web_session",
   syncMetadata: "sync_metadata",
   checkBookmarkSub: "check_bookmark_sub",
   checkAllBookmarkSubs: "check_all_bookmark_subs",

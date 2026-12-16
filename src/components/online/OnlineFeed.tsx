@@ -31,6 +31,7 @@ interface OnlineFeedProps {
   onClearSearch?: () => void;
   bookmarkMin?: number;
   discovery?: boolean;
+  sessionAction?: ReactNode;
   showRanks?: boolean;
   /** 所在分区是否在前台（在线模式 + 当前页）：隐藏时不发请求 */
   active?: boolean;
@@ -64,6 +65,7 @@ export function OnlineFeed({
   onClearSearch,
   bookmarkMin = 0,
   discovery = false,
+  sessionAction,
   showRanks = false,
   active: viewActive = true,
   blockedView,
@@ -112,6 +114,10 @@ export function OnlineFeed({
     lastSignal.current = refreshSignal;
     if (!active) return;
     scrollToTop();
+    if (discovery) {
+      dispatch({ type: "refresh", active: true });
+      return;
+    }
     const token = ++refreshToken.current;
     const visitAtClick = visit.current;
     const targetKey = feedKey;
@@ -124,7 +130,7 @@ export function OnlineFeed({
         if (!activeRef.current || feedKeyRef.current !== targetKey) return;
         dispatch({ type: "refresh", active: true });
       });
-  }, [active, feedKey, refreshSignal, scrollToTop]);
+  }, [active, discovery, feedKey, refreshSignal, scrollToTop]);
 
   // 有在途请求就发起 IPC；请求身份由 reducer 分配，effect 只负责「真的只发一次」
   const started = useRef(0);
@@ -157,11 +163,11 @@ export function OnlineFeed({
   // 再按游标重取；不做定时自动重试，避免首屏失败后反复打接口。
   const retryPage = useCallback(async () => {
     if (!active || feed.pending) return;
-    if (feed.items.length === 0) {
+    if (!discovery && feed.items.length === 0) {
       await call(CMD.onlineResetClient).catch(() => undefined);
     }
     dispatch({ type: "retry", active: true });
-  }, [active, feed.items.length, feed.pending]);
+  }, [active, discovery, feed.items.length, feed.pending]);
 
   const loadMore = useCallback(() => {
     dispatch({ type: "loadMore", active: activeRef.current });
@@ -277,6 +283,7 @@ export function OnlineFeed({
     : undefined;
   const clearContentFilters = () => void applyContentFilters(ONLINE_CONTENT_FILTER_DEFAULTS);
 
+  const sessionError = feed.error?.code === "WEB_SESSION_MISSING" || feed.error?.code === "WEB_SESSION_REJECTED";
   if (blockedView) return <div className="page-content flex min-h-full flex-col">{blockedView}</div>;
   if (!currentFeed) return <div className="page-content"><SkeletonGrid count={12} /></div>;
 
@@ -288,14 +295,23 @@ export function OnlineFeed({
       {visible.length === 0 && firstLoading && <SkeletonGrid count={12} />}
 
       {feed.items.length === 0 && !firstLoading && feed.error && (
-        <EmptyState title="加载失败" hint={feed.error.message}>
-          <Button onClick={() => void retryPage()}>重试</Button>
+        <EmptyState title={sessionError ? "需要更新网页会话" : "加载失败"} hint={feed.error.message}>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button onClick={() => void retryPage()}>重试</Button>
+            {sessionError && sessionAction}
+          </div>
         </EmptyState>
       )}
 
       {visible.length === 0 && !firstLoading && !feed.error && (
         <EmptyState title={filteredEmpty ? "当前没有符合筛选条件的作品" : emptyTitle}
           hint={filteredEmpty ? filterHint : emptyHint}>
+          {!filteredEmpty && sessionAction && (
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={() => dispatch({ type: "refresh", active })}>重新加载</Button>
+              {sessionAction}
+            </div>
+          )}
           {hasContentFilters && !manual && (
             <Button disabled={savingContentFilters} onClick={clearContentFilters}>
               清除内容筛选
@@ -325,6 +341,7 @@ export function OnlineFeed({
               加载更多失败：{feed.error.message}
             </span>
             <Button onClick={() => void retryPage()}>重试</Button>
+            {sessionError && sessionAction}
           </>
         )}
         {!loading && !feed.error && feed.hasMore && feed.next && (

@@ -8,6 +8,7 @@ import { accountIpc } from "../../../lib/ipcTyped";
 import { changeOnlineSession } from "../../../lib/onlineSession";
 import { useUi } from "../../../stores/ui";
 import type { AccountView } from "../../../types/ipc";
+import { WebSessionButton } from "../../online/WebSessionButton";
 import { Button, Field, NumberField, SectionCard, Select } from "../../ui";
 
 const MODE_OPTIONS = [
@@ -83,6 +84,8 @@ export function NetworkSection({
   onOnlineConcurrencyChange,
 }: NetworkSectionProps) {
   const pushToast = useUi((state) => state.pushToast);
+  const updatingSession = useUi((state) => state.webSessionBusy);
+  const current = accounts.find((account) => account.is_active);
   const sessionChanging = useUi((state) => state.onlineSessionChanging);
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
@@ -243,12 +246,16 @@ export function NetworkSection({
 
         <div className="flex flex-wrap items-center gap-2 pt-3">
           <Button
-            disabled={webLoginBusy || busy}
+            disabled={webLoginBusy || busy || updatingSession}
             onClick={onWebLogin}
             title="登录 Pixiv 后保存凭据并切换到该账号"
           >
             {webLoginBusy ? "等待登录…" : "网页登录添加账号"}
           </Button>
+          {current?.has_token && (
+            <WebSessionButton accountId={current.id} disabled={webLoginBusy || busy || accountBusy}
+              onUpdated={onRefreshAccounts} />
+          )}
           <Button
             disabled={selfChecking || busy}
             onClick={onDiagnoseSelf}
@@ -259,8 +266,9 @@ export function NetworkSection({
         </div>
         <p className="mt-2 text-micro text-text-2">
           {hasWebSession
-            ? "当前账号已保存网页会话"
-            : "使用 R18 发现需要网页会话，请点击「网页登录添加账号」。"}
+            ? "当前账号已保存网页会话。修改 Pixiv 浏览设置后，可更新网页会话。"
+            : current?.has_token ? "使用 R18 发现需要网页会话，请点击「更新网页会话」。"
+              : "使用 R18 发现需要网页会话，请点击「网页登录添加账号」。"}
         </p>
         {webLoginMessage && <p className="mt-1 text-micro text-text-2">{webLoginMessage}</p>}
         {selfCheck && <p className="mt-1 break-all text-micro text-text-2">{selfCheck}</p>}

@@ -1,7 +1,7 @@
 {
   "name": "pixowo",
   "private": true,
-  "version": "1.1.5",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "test:refresh": "node --experimental-strip-types scripts/test-refresh.mjs",
     "test:cache": "node scripts/test-online-cache.mjs",
     "test:preview": "node --experimental-strip-types scripts/test-online-preview.mjs",
+    "test:web-session": "node scripts/test-web-session.mjs",
     "test:viewer": "node scripts/test-viewer.mjs",
     "test:manga": "node scripts/test-manga.mjs",
     "test:subscription": "node scripts/test-subscription-preview.mjs",

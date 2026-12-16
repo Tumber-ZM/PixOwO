@@ -157,6 +157,7 @@ pub fn run() {
             commands::settings::remove_account,
             commands::settings::rename_account,
             commands::web_login::web_login_start,
+            commands::web_login::refresh_web_session,
             commands::subs::check_all_bookmark_subs,
             commands::subs::check_bookmark_sub,
             commands::sync::sync_artworks,

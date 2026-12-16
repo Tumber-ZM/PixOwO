@@ -717,7 +717,7 @@ export function SettingsPanel() {
         return (
           <NetworkSection
             accounts={accounts}
-            onRefreshAccounts={() => void loadAccounts()}
+            onRefreshAccounts={() => { setWebLoginMessage(null); void loadAccounts(); }}
             onDialogOpenChange={setAccountDialogOpen}
             token={token}
             onTokenChange={setToken}
