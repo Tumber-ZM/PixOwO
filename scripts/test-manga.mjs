@@ -36,7 +36,7 @@ window.__TAURI_INTERNALS__ = {
     if (cmd === "online_illust_detail") return { ...item, author_name: "A", description: "",
       image_urls: ["first", args.refresh ? "second" : "", "third"], original_urls: ["one", "", "three"] };
     if (cmd === "online_image") return args.url;
-    if (["online_user_illusts", "online_recommended", "online_illust_related"].includes(cmd)) return { items: [], next: null };
+    if (["online_user_illusts", "online_recommended", "online_discovery", "online_illust_related"].includes(cmd)) return { items: [], next: null };
     return null;
   },
 };
@@ -65,8 +65,10 @@ const root = createRoot(find(".view-scroll"));
   useUi.setState({ mode: "online", onlineView: "recommended" });
   root.render(<OnlineAuthProvider><Recommended /><OnlineViewer /></OnlineAuthProvider>);
   await until(() => feed("online_recommended").length, "插画推荐");
-  useUi.getState().setOnlineRecommendedMode("manga");
-  await until(() => feed("online_recommended").some(c => c.manga), "漫画推荐");
+  check(!("manga" in feed("online_recommended")[0]), "插画推荐携带了额外的分类参数");
+  useUi.getState().setOnlineRecommendedMode("r18");
+  await until(() => feed("online_discovery").some(c => c.mode === "r18"), "R18 发现");
+  useUi.getState().setOnlineRecommendedMode("home");
   useUi.getState().openOnlineViewer(item);
   await until(() => button("图片加载失败，重试") && document.body.innerText.includes("第 2 页"), "缺页提示");
   button("图片加载失败，重试").click();

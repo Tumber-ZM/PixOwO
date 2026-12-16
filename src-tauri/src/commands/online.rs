@@ -202,22 +202,18 @@ fn encode_query(value: &str) -> String {
 
 // ── 列表 ──────────────────────────────────────────────────────
 
-fn work_feed_path(author: Option<i64>, manga: bool) -> String {
+fn author_feed_path(id: i64, manga: bool) -> String {
     let kind = if manga { "manga" } else { "illust" };
-    match author {
-        Some(id) => format!("/v1/user/illusts?user_id={id}&type={kind}&filter=for_android"),
-        None => format!("/v1/illust/recommended?content_type={kind}&filter=for_android"),
-    }
+    format!("/v1/user/illusts?user_id={id}&type={kind}&filter=for_android")
 }
 
 #[tauri::command]
 pub async fn online_recommended(
-    manga: Option<bool>,
     state: tauri::State<'_, OnlineClient>,
     cursor: Option<String>,
 ) -> AppResult<OnlinePage> {
     let client = client(&state)?;
-    let url = page_url(&work_feed_path(None, manga.unwrap_or(false)), cursor)?;
+    let url = page_url("/v1/illust/recommended?content_type=illust&filter=for_android", cursor)?;
     client.online_feed(&url).await
 }
 
@@ -414,7 +410,7 @@ pub async fn online_user_illusts(
 ) -> AppResult<OnlinePage> {
     let client = client(&state)?;
     let url = page_url(
-        &work_feed_path(Some(user_id), manga.unwrap_or(false)),
+        &author_feed_path(user_id, manga.unwrap_or(false)),
         cursor,
     )?;
     client.online_feed(&url).await
@@ -1031,12 +1027,10 @@ mod tests {
     }
 
     #[test]
-    fn manga_sources_and_next_pages() {
-        assert!(work_feed_path(None, true).contains("content_type=manga&"));
-        assert!(work_feed_path(Some(27), true).contains("user_id=27&type=manga&"));
-        assert!(work_feed_path(None, false).contains("content_type=illust&"));
-        assert!(work_feed_path(Some(27), false).contains("user_id=27&type=illust&"));
-        let next = format!("{API_BASE}{}&offset=30", work_feed_path(Some(27), true));
+    fn author_sources_and_next_pages() {
+        assert!(author_feed_path(27, true).contains("user_id=27&type=manga&"));
+        assert!(author_feed_path(27, false).contains("user_id=27&type=illust&"));
+        let next = format!("{API_BASE}{}&offset=30", author_feed_path(27, true));
         assert_eq!(page_url("", Some(next.clone())).unwrap(), next);
     }
 

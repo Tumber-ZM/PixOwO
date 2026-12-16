@@ -154,9 +154,9 @@ interface UiState {
   setOnlineBookmark: (illustId: number, bookmarked: boolean) => void;
   setOnlineSourceKey: (key: string) => void;
 
-  /** 推荐来源包括插画、漫画和网页 R18 发现 */
-  onlineRecommendedMode: "home" | "manga" | "r18";
-  setOnlineRecommendedMode: (mode: "home" | "manga" | "r18") => void;
+  /** 推荐来源包括插画推荐和网页 R18 发现 */
+  onlineRecommendedMode: "home" | "r18";
+  setOnlineRecommendedMode: (mode: "home" | "r18") => void;
 
   /** 动态 / 关注列表共用的公开-私密切换 */
   onlineFollowRestrict: "public" | "private";

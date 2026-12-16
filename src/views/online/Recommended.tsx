@@ -12,9 +12,9 @@ import type { OnlinePage } from "../../types/ipc";
 import { OnlineEmpty } from "./OnlineEmpty";
 
 /**
- * 推荐：三种来源，顶栏切换。
+ * 推荐：两种来源，顶栏切换。
  *
- * - 插画推荐、漫画推荐：`/v1/illust/recommended`，App 接口，按账号口味给一页；
+ * - 插画推荐：`/v1/illust/recommended`，App 接口，按账号口味给一页；
  * - R18 发现：网页版 `/discovery?mode=r18` 的 ajax 数据，需要网页会话 cookie。
  */
 export function Recommended() {
@@ -31,19 +31,17 @@ export function Recommended() {
 
   return (
     <>
-      {(["home", "manga"] as const).map((source) => (
-        <div key={source} hidden={mode !== source}>
-          <OnlineFeed
-            feedKey={source === "home" ? "recommended" : "recommended:manga"}
-            active={active && mode === source}
-            refreshSignal={refreshSignal}
-            load={(cursor) => call<OnlinePage>(CMD.onlineRecommended, { cursor, manga: source === "manga" })}
-            onOpen={openViewer}
-            emptyTitle={source === "home" ? "今天没有推荐" : "今天没有漫画推荐"}
-            emptyHint="换个时间再来，或者去排行榜看看。"
-          />
-        </div>
-      ))}
+      <div hidden={mode !== "home"}>
+        <OnlineFeed
+          feedKey="recommended"
+          active={active && mode === "home"}
+          refreshSignal={refreshSignal}
+          load={(cursor) => call<OnlinePage>(CMD.onlineRecommended, { cursor })}
+          onOpen={openViewer}
+          emptyTitle="今天没有推荐"
+          emptyHint="换个时间再来，或者去排行榜看看。"
+        />
+      </div>
       <div hidden={mode !== "r18"}>
         <OnlineFeed
           feedKey="recommended:r18"
