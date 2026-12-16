@@ -440,7 +440,8 @@ export interface OnlineDetail {
   is_ugoira: boolean;
   is_r18: boolean;
   tags: { name: string; translated_name: string | null }[];
-  /** 两组地址都按页码索引，缺失的地址保留空字符串。 */
+  /** 地址按页码索引，缺失的地址保留空字符串。 */
+  thumbnail_urls: string[];
   image_urls: string[];
   /** 每页原图，详情画质选 original 时才用 */
   original_urls: string[];

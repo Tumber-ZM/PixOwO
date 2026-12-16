@@ -11,6 +11,7 @@
     "test:refresh": "node --experimental-strip-types scripts/test-refresh.mjs",
     "test:cache": "node scripts/test-online-cache.mjs",
     "test:preview": "node --experimental-strip-types scripts/test-online-preview.mjs",
+    "test:viewer": "node scripts/test-viewer.mjs",
     "test:manga": "node scripts/test-manga.mjs",
     "test:subscription": "node scripts/test-subscription-preview.mjs",
     "test:wall-scroll": "node scripts/test-wall-scroll.mjs",

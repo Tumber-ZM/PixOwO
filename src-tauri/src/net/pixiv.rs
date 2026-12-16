@@ -1645,6 +1645,21 @@ fn page_urls(illust: &Value) -> (Vec<String>, Vec<String>) {
     }
 }
 
+// 缩略图条只用小图，保留空位，避免仅为导航下载整页原图。
+fn thumbnail_urls(illust: &Value) -> Vec<String> {
+    let Some(pages) = illust.get("meta_pages").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    pages.iter().map(|page| {
+        ["square_medium", "medium"]
+            .iter()
+            .find_map(|key| page.get("image_urls")?.get(*key)?.as_str()
+                .map(str::trim).filter(|url| !url.is_empty()))
+            .unwrap_or_default()
+            .to_owned()
+    }).collect()
+}
+
 fn page_count(illust: &Value) -> i64 {
     let supplied = illust.get("meta_pages").and_then(Value::as_array).map_or(0, Vec::len);
     illust.get("page_count").and_then(Value::as_i64).unwrap_or(1).max(1).max(supplied as i64)
@@ -2025,10 +2040,11 @@ mod tests {
     #[test]
     fn manga_preserves_missing_page_indices() {
         let item = serde_json::json!({"id":7,"type":"manga","meta_pages":[
-            {"image_urls":{"large":"a","original":"A"}}, {},
-            {"image_urls":{"large":"c"}}, {"image_urls":{"original":"D"}}
+            {"image_urls":{"large":"a","original":"A","square_medium":"s"}}, {},
+            {"image_urls":{"large":"c","medium":"m"}}, {"image_urls":{"original":"D"}}
         ]});
         let (preview, original) = page_urls(&item);
+        assert_eq!(thumbnail_urls(&item), ["s", "", "m", ""]);
         assert_eq!(preview, ["a", "", "c", "D"]);
         assert_eq!(original, ["A", "", "", "D"]);
         let data = parse_illust(&item);
@@ -2453,6 +2469,7 @@ pub struct OnlineDetail {
     pub is_ugoira: bool,
     pub is_r18: bool,
     pub tags: Vec<IllustTag>,
+    pub thumbnail_urls: Vec<String>,
     /// 每页 1200px 图；缺 large 时退回原图
     pub image_urls: Vec<String>,
     /// 每页原图。详情画质设为 original 时才用
@@ -3211,6 +3228,7 @@ impl PixivClient {
                 .unwrap_or(0)
                 > 0,
             tags,
+            thumbnail_urls: thumbnail_urls(illust),
             image_urls,
             original_urls,
             total_view: illust.get("total_view").and_then(Value::as_i64).unwrap_or(0),

@@ -45,8 +45,62 @@ interface OpenMeta {
   scroll: RelatedScroll;
 }
 
+function pageUrl(detail: OnlineDetail, page: number, original: boolean) {
+  return (original && detail.original_urls[page]) || detail.image_urls[page] || null;
+}
+
+/** 短篇加载其余所有页，长篇优先沿阅读方向加载三页，再补反向一页。 */
+function useAdjacentPages(detail: OnlineDetail | null, page: number, original: boolean, ready: boolean) {
+  const previous = useRef<{ id: number; page: number; direction: number } | null>(null);
+  const slots = useRef<Array<Promise<unknown> | null>>([null, null]);
+  useEffect(() => {
+    if (!detail || detail.is_ugoira || detail.page_count < 2) {
+      previous.current = null;
+      return;
+    }
+    const last = previous.current;
+    const direction = last?.id === detail.illust_id
+      ? Math.sign(page - last.page) || last.direction
+      : page === detail.page_count - 1 ? -1 : 1;
+    previous.current = { id: detail.illust_id, page, direction };
+    if (!ready) return;
+
+    const offsets = detail.page_count <= 5 ? [1, 2, 3, 4, -1, -2, -3, -4] : [1, 2, 3, -1];
+    const queue = offsets.map((step) => page + step * direction)
+      .filter((index) => index >= 0 && index < detail.page_count)
+      .map((index) => pageUrl(detail, index, original))
+      .filter((url): url is string => Boolean(url));
+
+    // 跨翻页共用两个下载位置。已发出的请求可复用，取消时丢弃未启动的任务。
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      slots.current.forEach(async (pending, index) => {
+        await pending;
+        while (!cancelled) {
+          const url = queue.shift();
+          if (!url) return;
+          const request = resolveOnlineImage(url).catch(() => undefined);
+          slots.current[index] = request;
+          await request;
+        }
+      });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [detail, page, original, ready]);
+}
+
 function OnlinePageThumbnail({ url, isR18 }: { url: string | undefined; isR18?: boolean }) {
-  const image = useOnlineImage(url);
+  // 跳页时只加载停留在缩略图条内的小图。
+  const [ready, setReady] = useState<string>();
+  useEffect(() => {
+    if (!url) return;
+    const timer = window.setTimeout(() => setReady(url), 120);
+    return () => window.clearTimeout(timer);
+  }, [url]);
+  const image = useOnlineImage(ready === url ? url : undefined);
   return <CoverImage src={image.src} isR18={isR18} onError={image.handleImageError} />;
 }
 
@@ -323,7 +377,7 @@ export function OnlineViewer() {
   const pageCount = detail?.page_count ?? item?.page_count ?? 1;
   // 只允许同页回退，缺图时不能拿相邻页或封面代替。
   const currentUrl = detail
-    ? (detailQuality === "original" && detail.original_urls[page]) || detail.image_urls[page] || null
+    ? pageUrl(detail, page, detailQuality === "original")
     : page === 0 ? item?.url_large || null : null;
   const isUgoira = detail?.is_ugoira ?? item?.is_ugoira ?? false;
   const missingPage = !isUgoira && !currentUrl && Boolean(detail || error);
@@ -337,12 +391,8 @@ export function OnlineViewer() {
   // 头像同样要走后端缓存：WebView 直接请求 i.pximg.net 会被 Referer 校验拒绝
   const authorAvatarImage = useOnlineImage(authorAvatar);
 
-  // 预取下一页：翻页时不必再等一轮网络
-  useEffect(() => {
-    if (!detail) return;
-    const upcoming = detail.image_urls[page + 1];
-    if (upcoming) void resolveOnlineImage(upcoming).catch(() => undefined);
-  }, [detail, page]);
+  const online = useUi((state) => state.mode === "online");
+  useAdjacentPages(detail, page, detailQuality === "original", online && Boolean(currentImage.src));
 
   const downloadTask = useUi((state) =>
     state.onlineDownloads.find((task) => task.illust_id === illustId),
@@ -404,7 +454,10 @@ export function OnlineViewer() {
       }}
       mediaStatus={mediaStatus}
       thumbnail={(index) => (
-        <OnlinePageThumbnail url={index === 0 && item.url_square ? item.url_square : detail?.image_urls[index]} isR18={isR18} />
+        <OnlinePageThumbnail
+          url={online ? (index === 0 && item.url_square) || detail?.thumbnail_urls?.[index] : undefined}
+          isR18={isR18}
+        />
       )}
       error={error ?? (missingPage ? `第 ${page + 1} 页缺少图片地址，请重试。` : undefined)}
       pagination={group.kind === "source" ? pagination : undefined}

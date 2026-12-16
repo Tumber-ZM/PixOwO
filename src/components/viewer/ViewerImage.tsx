@@ -1,8 +1,35 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
 import { Button, IconButton } from "../ui";
+
+function PageJump({ page, count, onChange }: { page: number; count: number; onChange: (index: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <form className="viewer-page-jump" onSubmit={(event) => {
+      event.preventDefault();
+      const value = Number(draft);
+      if (draft && Number.isInteger(value)) onChange(Math.max(1, Math.min(value, count)) - 1);
+      event.currentTarget.querySelector("input")?.blur();
+    }}>
+      <input aria-label="跳转到页" title="输入页码并按 Enter 跳转，Esc 取消" inputMode="numeric"
+        value={draft ?? String(page + 1)} style={{ width: Math.max(2, String(count).length) + 1 + "ch" }}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          if (/^\d*$/.test(event.target.value)) setDraft(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={() => setDraft(null)} />
+      <span> / {count}</span>
+    </form>
+  );
+}
 
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
 export interface ViewerImageHandle {
@@ -139,14 +166,36 @@ export function ViewerImage({
     };
   };
 
+  const scaleRef = useRef(1);
   const reset = () => {
+    dragOrigin.current = null;
+    setSettling(false);
+    scaleRef.current = 1;
     setScale(1);
     setOffset({ x: 0, y: 0 });
   };
 
-  /** 按比例缩放，夹在 MIN_SCALE–MAX_SCALE 之间 */
-  const zoomBy = (factor: number) => {
-    setScale((current) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, current * factor)));
+  // 鼠标位置与图片中心都以画布中心为原点。连续滚轮事件可在同一帧内到达。
+  const zoomBy = (factor: number, event?: WheelEvent) => {
+    const current = scaleRef.current;
+    const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, current * factor));
+    if (current === next) return;
+    if (Math.abs(next - 1) < 1e-6) {
+      reset();
+      return;
+    }
+    const box = stageRef.current?.getBoundingClientRect();
+    const x = event && box ? event.clientX - box.left - box.width / 2 : 0;
+    const y = event && box ? event.clientY - box.top - box.height / 2 : 0;
+    const ratio = next / current;
+    dragOrigin.current = null;
+    setSettling(false);
+    scaleRef.current = next;
+    setScale(next);
+    setOffset((old) => ({
+      x: x + (old.x - x) * ratio,
+      y: y + (old.y - y) * ratio,
+    }));
   };
 
   useImperativeHandle(ref, () => ({
@@ -159,22 +208,20 @@ export function ViewerImage({
   }));
 
   // 换图必须复位，否则上一张的缩放会带到下一张
-  useEffect(() => {
-    setScale(1);
-    setOffset({ x: 0, y: 0 });
+  useLayoutEffect(() => {
+    reset();
     metricsRef.current = null;
   }, [src]);
 
-  // 缩放后可能越界，压回边界内。
-  // 必须等一帧：此刻 React 还没把新 transform 写进 DOM，直接量会拿到旧尺寸。
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const metrics = measure();
-      if (!metrics) return;
-      metricsRef.current = metrics;
-      setOffset((current) => clampOffset(current.x, current.y, metrics, 0));
+  // 新 transform 写入后、浏览器绘制前校正边界，避免先越界再跳回。
+  useLayoutEffect(() => {
+    const metrics = measure();
+    if (!metrics) return;
+    metricsRef.current = metrics;
+    setOffset((current) => {
+      const bounded = clampOffset(current.x, current.y, metrics, 0);
+      return bounded.x === current.x && bounded.y === current.y ? current : bounded;
     });
-    return () => cancelAnimationFrame(frame);
   }, [scale]);
 
   // 窗口缩放和检视栏切换都会改变画布尺寸。
@@ -208,7 +255,7 @@ export function ViewerImage({
       event.preventDefault();
       if (!event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
       if (wheelPages === event.ctrlKey) {
-        if (src) zoomBy(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP);
+        if (src) zoomBy(event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP, event);
         return;
       }
       // 触控板的惯性事件可能跨越换图，保留上次滚动时间，直到连续事件结束。
@@ -335,7 +382,7 @@ export function ViewerImage({
             <IconButton label="下一页" onClick={() => onPageChange(pageIndex + 1)} disabled={pageIndex >= pageCount - 1}>
               <ChevronRight size={16} />
             </IconButton>
-            <span className="whitespace-nowrap text-label tabular-nums">{pageIndex + 1} / {pageCount}</span>
+            <PageJump key={pageIndex} page={pageIndex} count={pageCount} onChange={onPageChange} />
           </div>
         )}
         <div className="viewer-zoom" aria-label="图片缩放">
