@@ -30,6 +30,28 @@ const ScrollRegionContext = createContext<ScrollRegion>({
   toTop: () => undefined,
 });
 
+/** 同一视图内切换分类时分别记住位置，跨视图恢复仍由 ViewStack 负责。 */
+export function useTabScroll(tab: string, active: boolean) {
+  const { get } = useContext(ScrollRegionContext);
+  const positions = useRef(new Map<string, number>());
+  const previous = useRef(tab);
+  useLayoutEffect(() => {
+    const element = get();
+    if (!active || !element) return;
+    if (previous.current !== tab) element.scrollTop = positions.current.get(tab) ?? 0;
+    previous.current = tab;
+  }, [active, get, tab]);
+
+  // 首次挂载时父级容器的 ref 在子级布局效果之后才就绪。
+  useEffect(() => {
+    const element = get();
+    if (!active || !element) return;
+    const record = () => positions.current.set(tab, element.scrollTop);
+    element.addEventListener("scroll", record);
+    return () => element.removeEventListener("scroll", record);
+  }, [active, get, tab]);
+}
+
 /** 重复点当前侧栏项、重取首屏后回到顶部 */
 export function useScrollToTop(): ScrollRegion["toTop"] {
   return useContext(ScrollRegionContext).toTop;

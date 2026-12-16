@@ -1,6 +1,7 @@
 /** Pixiv 官方榜单模式。key 直接作为 `/v1/illust/ranking?mode=` 的参数值。 */
 export const RANK_MODES = [
   { key: "day", label: "日榜" },
+  { key: "day_manga", label: "漫画日榜" },
   { key: "day_male", label: "男性向日榜" },
   { key: "day_female", label: "女性向日榜" },
   { key: "week", label: "周榜" },

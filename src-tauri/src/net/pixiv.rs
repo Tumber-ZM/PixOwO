@@ -1600,6 +1600,56 @@ fn registry_proxy() -> Option<String> {
     None
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtworkType {
+    Illust,
+    Manga,
+    Ugoira,
+    Unknown,
+}
+
+fn artwork_type(value: &Value) -> ArtworkType {
+    match value.get("type").and_then(Value::as_str) {
+        Some("manga") => ArtworkType::Manga,
+        Some("illust") => ArtworkType::Illust,
+        Some("ugoira") => ArtworkType::Ugoira,
+        _ => match value.get("illustType").or_else(|| value.get("illust_type"))
+            .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+        {
+            Some(0) => ArtworkType::Illust,
+            Some(1) => ArtworkType::Manga,
+            Some(2) => ArtworkType::Ugoira,
+            _ => ArtworkType::Unknown,
+        },
+    }
+}
+
+// 两组地址按原始页码对齐。空字符串是缺页占位，不能压缩后面的页码。
+fn page_urls(illust: &Value) -> (Vec<String>, Vec<String>) {
+    fn url<'a>(item: &'a Value, path: &str) -> Option<&'a str> {
+        item.pointer(path)?.as_str().map(str::trim).filter(|s| !s.is_empty())
+    }
+    let pair = |item: &Value, single: bool| {
+        let original = if single { url(item, "/meta_single_page/original_image_url") } else { None }
+            .or_else(|| url(item, "/image_urls/original")).unwrap_or_default();
+        let preview = url(item, "/image_urls/large").unwrap_or(original);
+        (preview.to_owned(), original.to_owned())
+    };
+    match illust.get("meta_pages").and_then(Value::as_array) {
+        Some(pages) if !pages.is_empty() => pages.iter().map(|page| pair(page, false)).unzip(),
+        _ => {
+            let (preview, original) = pair(illust, true);
+            (vec![preview], vec![original])
+        }
+    }
+}
+
+fn page_count(illust: &Value) -> i64 {
+    let supplied = illust.get("meta_pages").and_then(Value::as_array).map_or(0, Vec::len);
+    illust.get("page_count").and_then(Value::as_i64).unwrap_or(1).max(1).max(supplied as i64)
+}
+
 fn parse_illust(illust: &Value) -> IllustData {
     let tags = illust
         .get("tags")
@@ -1623,25 +1673,7 @@ fn parse_illust(illust: &Value) -> IllustData {
         })
         .unwrap_or_default();
 
-    // 多页取 meta_pages，单页取 meta_single_page —— 与旧项目一致
-    let image_urls = {
-        let pages = illust.get("meta_pages").and_then(Value::as_array);
-        match pages {
-            Some(items) if !items.is_empty() => items
-                .iter()
-                .filter_map(|item| {
-                    item.pointer("/image_urls/original")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect(),
-            _ => illust
-                .pointer("/meta_single_page/original_image_url")
-                .and_then(Value::as_str)
-                .map(|url| vec![url.to_string()])
-                .unwrap_or_default(),
-        }
-    };
+    let (_, image_urls) = page_urls(illust);
 
     IllustData {
         pixiv_id: illust.get("id").and_then(Value::as_i64).unwrap_or(0),
@@ -1669,10 +1701,7 @@ fn parse_illust(illust: &Value) -> IllustData {
             .get("create_date")
             .and_then(Value::as_str)
             .map(str::to_string),
-        page_count: illust
-            .get("page_count")
-            .and_then(Value::as_i64)
-            .unwrap_or(1),
+        page_count: page_count(illust),
         // 字段缺失时按可见处理，宁可多下也不误杀
         visible: illust
             .get("visible")
@@ -1683,12 +1712,7 @@ fn parse_illust(illust: &Value) -> IllustData {
         ai_type: illust.get("illust_ai_type").and_then(Value::as_i64).unwrap_or(1),
         tags,
         image_urls,
-        is_ugoira: illust
-            .get("illust_type")
-            .and_then(Value::as_i64)
-            .map(|value| value == 2)
-            .unwrap_or(false)
-            || illust.get("type").and_then(Value::as_str) == Some("ugoira"),
+        is_ugoira: artwork_type(illust) == ArtworkType::Ugoira,
     }
 }
 
@@ -1982,6 +2006,34 @@ mod tests {
     fn formats_utc_timestamp_like_pixivpy() {
         assert_eq!(civil_from_unix(0), (1970, 1, 1, 0, 0, 0));
         assert_eq!(civil_from_unix(1_700_000_000), (2023, 11, 14, 22, 13, 20));
+    }
+
+    #[test]
+    fn manga_is_not_inferred_from_page_count() {
+        let page = parse_online_page(&serde_json::json!({"illusts":[
+            {"id":1,"type":"manga","page_count":1},
+            {"id":2,"type":"illust","page_count":8},
+            {"id":3,"type":"ugoira"}, {"id":4,"page_count":20}
+        ]}));
+        let kinds: Vec<_> = page.items.iter().map(|item| item.artwork_type).collect();
+        assert_eq!(kinds, [ArtworkType::Manga, ArtworkType::Illust, ArtworkType::Ugoira, ArtworkType::Unknown]);
+        assert!(page.items[2].is_ugoira);
+        let web = parse_web_illust(&serde_json::json!({"id":"5","illustType":1})).unwrap();
+        assert_eq!(web.artwork_type, ArtworkType::Manga);
+    }
+
+    #[test]
+    fn manga_preserves_missing_page_indices() {
+        let item = serde_json::json!({"id":7,"type":"manga","meta_pages":[
+            {"image_urls":{"large":"a","original":"A"}}, {},
+            {"image_urls":{"large":"c"}}, {"image_urls":{"original":"D"}}
+        ]});
+        let (preview, original) = page_urls(&item);
+        assert_eq!(preview, ["a", "", "c", "D"]);
+        assert_eq!(original, ["A", "", "", "D"]);
+        let data = parse_illust(&item);
+        assert_eq!(data.page_count, 4);
+        assert_eq!(data.image_urls, original);
     }
 
     #[test]
@@ -2286,6 +2338,7 @@ mod tests {
 /// 在线作品卡片
 #[derive(Debug, Clone, Serialize)]
 pub struct OnlineIllust {
+    pub artwork_type: ArtworkType,
     pub illust_id: i64,
     pub title: String,
     /// 方形小图
@@ -2374,6 +2427,7 @@ pub struct OnlineUser {
     pub avatar: Option<String>,
     pub comment: Option<String>,
     pub total_illusts: i64,
+    pub total_manga: Option<i64>,
     pub total_follows: i64,
     pub is_followed: bool,
 }
@@ -2384,6 +2438,7 @@ pub struct OnlineUser {
 /// 原图动辄十几 MB，翻页和图片缓存都扛不住，而查看器不需要那点像素。
 #[derive(Debug, Clone, Serialize)]
 pub struct OnlineDetail {
+    pub artwork_type: ArtworkType,
     pub illust_id: i64,
     pub title: String,
     pub description: String,
@@ -3053,6 +3108,7 @@ impl PixivClient {
                 .get("comment")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            total_manga: value.pointer("/profile/total_manga").and_then(Value::as_i64),
             total_illusts: value
                 .pointer("/profile/total_illusts")
                 .and_then(Value::as_i64)
@@ -3072,50 +3128,19 @@ impl PixivClient {
     }
 
     /// 作品详情：查看器要的多页大图、描述、标签。
-    pub async fn online_detail(&self, illust_id: i64) -> AppResult<OnlineDetail> {
+    pub async fn online_detail(&self, illust_id: i64, refresh: bool) -> AppResult<OnlineDetail> {
         let url = format!("{API_BASE}/v1/illust/detail?illust_id={illust_id}");
+        if refresh {
+            if let Ok(mut cache) = self.api_cache.lock() {
+                cache.remove(&url);
+            }
+        }
         let value = self.api_get_online(&url).await?;
         let illust = value
             .get("illust")
             .ok_or_else(|| AppError::not_found("作品不存在或已删除"))?;
 
-        // 多页取每页的 1200px 图；单页取顶层 large
-        let pages = illust.get("meta_pages").and_then(Value::as_array);
-        let image_urls = match pages {
-            Some(items) if !items.is_empty() => items
-                .iter()
-                .filter_map(|item| {
-                    item.pointer("/image_urls/large")
-                        .or_else(|| item.pointer("/image_urls/original"))
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect(),
-            _ => illust
-                .pointer("/image_urls/large")
-                .or_else(|| illust.pointer("/meta_single_page/original_image_url"))
-                .and_then(Value::as_str)
-                .map(|url| vec![url.to_string()])
-                .unwrap_or_default(),
-        };
-
-        // 原图按需：单页取 meta_single_page，多页取每页 image_urls.original
-        let original_urls = match pages {
-            Some(items) if !items.is_empty() => items
-                .iter()
-                .filter_map(|item| {
-                    item.pointer("/image_urls/original")
-                        .and_then(Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect(),
-            _ => illust
-                .pointer("/meta_single_page/original_image_url")
-                .or_else(|| illust.pointer("/image_urls/original"))
-                .and_then(Value::as_str)
-                .map(|url| vec![url.to_string()])
-                .unwrap_or_default(),
-        };
+        let (image_urls, original_urls) = page_urls(illust);
 
         let tags = illust
             .get("tags")
@@ -3171,14 +3196,15 @@ impl PixivClient {
                 .get("create_date")
                 .and_then(Value::as_str)
                 .map(str::to_string),
-            page_count: illust.get("page_count").and_then(Value::as_i64).unwrap_or(1),
+            page_count: page_count(illust),
             width: illust.get("width").and_then(Value::as_i64),
             height: illust.get("height").and_then(Value::as_i64),
             ai_type: illust
                 .get("illust_ai_type")
                 .and_then(Value::as_i64)
                 .unwrap_or(1),
-            is_ugoira: illust.get("type").and_then(Value::as_str) == Some("ugoira"),
+            artwork_type: artwork_type(illust),
+            is_ugoira: artwork_type(illust) == ArtworkType::Ugoira,
             is_r18: illust
                 .get("x_restrict")
                 .and_then(Value::as_i64)
@@ -3459,8 +3485,8 @@ fn parse_web_illust(value: &Value) -> Option<OnlineIllust> {
             .and_then(Value::as_str)
             .map(str::to_string),
         ai_type: number("aiType").max(1),
-        is_ugoira: value.get("illustType").and_then(Value::as_i64) == Some(2)
-            || value.get("type").and_then(Value::as_str) == Some("ugoira"),
+        artwork_type: artwork_type(value),
+        is_ugoira: artwork_type(value) == ArtworkType::Ugoira,
         is_r18: number("xRestrict") > 0,
         tags,
         total_view: number("viewCount"),
@@ -3656,7 +3682,7 @@ fn parse_online_illust(value: &Value) -> Option<OnlineIllust> {
         .to_owned(),
         width: value.get("width").and_then(Value::as_i64).unwrap_or(0),
         height: value.get("height").and_then(Value::as_i64).unwrap_or(0),
-        page_count: value.get("page_count").and_then(Value::as_i64).unwrap_or(1),
+        page_count: page_count(value),
         user_id: user
             .and_then(|data| data.get("id"))
             .and_then(Value::as_i64)
@@ -3678,7 +3704,8 @@ fn parse_online_illust(value: &Value) -> Option<OnlineIllust> {
             .get("illust_ai_type")
             .and_then(Value::as_i64)
             .unwrap_or(1),
-        is_ugoira: value.get("type").and_then(Value::as_str) == Some("ugoira"),
+        artwork_type: artwork_type(value),
+        is_ugoira: artwork_type(value) == ArtworkType::Ugoira,
         is_r18: value
             .get("x_restrict")
             .and_then(Value::as_i64)

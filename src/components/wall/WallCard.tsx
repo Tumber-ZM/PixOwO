@@ -1,4 +1,4 @@
-import { Check, Layers, RotateCw } from "lucide-react";
+import { BookOpen, Check, Layers, RotateCw } from "lucide-react";
 import { useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 import type { Layout } from "../../stores/ui";
@@ -113,9 +113,9 @@ export function WallCard({
           <div className="mt-1.5">
             <div className="flex items-center justify-between gap-2">
               <p className="truncate-1 text-control-title">{title}</p>
-              {(badges.pages ?? 0) > 1 && (
-                <span className="flex shrink-0 items-center gap-1 text-label text-text-2 tabular-nums" title={`${badges.pages} 页`}>
-                  <Layers size={12} aria-hidden="true" /> {badges.pages}
+              {badges.pages != null && (badges.manga || badges.pages > 1) && (
+                <span className="flex shrink-0 items-center gap-1 text-label text-text-2 tabular-nums" title={`${badges.manga ? "漫画 · " : ""}${badges.pages} 页`}>
+                  {badges.manga ? <BookOpen size={12} aria-label="漫画" /> : <Layers size={12} aria-hidden="true" />} {badges.pages}
                 </span>
               )}
             </div>

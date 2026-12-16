@@ -97,7 +97,7 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
         stats={String(item.total_bookmarks)}
         src={src}
         aspectRatio={ratio}
-        badges={{ r18: item.is_r18, ai: item.ai_type === 2, gif: item.is_ugoira, pages: item.page_count }}
+        badges={{ r18: item.is_r18, ai: item.ai_type === 2, gif: item.is_ugoira, manga: item.artwork_type === "manga", pages: item.page_count }}
         onImageError={handleImageError}
         onRetryImage={imageError ? retry : undefined}
         onOpen={() => onOpen(item)}

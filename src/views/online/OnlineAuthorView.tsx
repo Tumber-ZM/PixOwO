@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { UserCheck, UserPlus } from "lucide-react";
 
 import { PageBackButton } from "../../components/layout/PageBackButton";
-import { useScrollToTop } from "../../components/layout/ViewStack";
+import { useScrollToTop, useTabScroll } from "../../components/layout/ViewStack";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
-import { Button } from "../../components/ui";
+import { Button, SegmentedControl } from "../../components/ui";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { openUserPage } from "../../lib/pixivWeb";
@@ -23,6 +23,8 @@ export function OnlineAuthorView({
   refreshSignal?: number;
   onBack?: () => void;
 }) {
+  const [type, setType] = useState("illust");
+  useTabScroll(type, active);
   const [user, setUser] = useState<OnlineUser | null>(null);
   const [userError, setUserError] = useState<string | null>(null);
   const [followed, setFollowed] = useState(false);
@@ -86,7 +88,7 @@ export function OnlineAuthorView({
           <p className="truncate-1 text-subheading text-text">{user?.name ?? "…"}</p>
           <p className="text-micro text-text-2">
             {user
-              ? `${user.total_illusts} 作品 · ${user.total_follows} 关注`
+              ? `${user.total_illusts} 插画${user.total_manga == null ? "" : " · " + user.total_manga + " 漫画"} · ${user.total_follows} 关注`
               : "正在读取作者信息…"}
           </p>
         </div>
@@ -111,16 +113,24 @@ export function OnlineAuthorView({
       {userError && <p className="mt-2 px-6 text-micro text-danger">{userError}</p>}
       {followError && <p className="mt-2 px-6 text-micro text-danger">{followError}</p>}
 
-      <OnlineFeed
-        key={userId}
-        feedKey={`author:${userId}`}
-        active={active}
-        refreshSignal={refreshSignal}
-        load={(cursor) => call<OnlinePage>(CMD.onlineUserIllusts, { userId, cursor })}
-        onOpen={openViewer}
-        emptyTitle="这位作者还没有公开作品"
-        emptyHint="换一位作者，或者去推荐与排行榜看看。"
-      />
+      <div className="px-6 pt-4">
+        <SegmentedControl ariaLabel="作品类型" value={type}
+          options={[{ value: "illust", label: "插画" }, { value: "manga", label: "漫画" }]}
+          onChange={setType} />
+      </div>
+      {["illust", "manga"].map((source) => (
+        <div key={userId + source} hidden={type !== source}>
+          <OnlineFeed
+            feedKey={`author:${userId}:${source}`}
+            active={active && type === source}
+            refreshSignal={refreshSignal}
+            load={(cursor) => call<OnlinePage>(CMD.onlineUserIllusts, { userId, cursor, manga: source === "manga" })}
+            onOpen={openViewer}
+            emptyTitle={source === "manga" ? "这位作者还没有公开漫画" : "这位作者还没有公开插画"}
+            emptyHint="切换作品类型，或者去推荐与排行榜看看。"
+          />
+        </div>
+      ))}
     </div>
   );
 }

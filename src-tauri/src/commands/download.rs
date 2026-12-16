@@ -66,6 +66,12 @@ pub struct DownloadedFile {
     pub hash: Option<String>,
 }
 
+fn missing_original(urls: &[String], count: i64, existing: &std::collections::BTreeMap<i64, DownloadedFile>) -> Option<i64> {
+    (0..count).find(|page| {
+        !existing.contains_key(page) && urls.get(*page as usize).is_none_or(|url| url.trim().is_empty())
+    })
+}
+
 /// 下载一个作品的全部页。已完整下载过的直接返回已有文件（幂等）。
 ///
 /// 多页之间并发执行，并发上限由 `PixivClient` 的信号量统一控制；
@@ -94,6 +100,9 @@ async fn download_illust(
     let page_count = data.page_count.max(1);
 
     let existing = collect_existing(&dest_dir, &prefix, page_count);
+    if let Some(page) = missing_original(&data.image_urls, page_count, &existing) {
+        return Err(AppError::internal(format!("第 {} 页缺少原图地址，请稍后重试", page + 1)));
+    }
     if let Some(t) = options.progress {
         t.meter.lock().unwrap().begin(page_count as usize, existing.len());
     }
@@ -816,6 +825,16 @@ pub fn regenerate_thumbnails(artwork_ids: Vec<i64>) -> AppResult<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manga_download_checks_gaps_and_resumes_existing_pages() {
+        let urls = ["p0".to_string(), String::new(), "p2".to_string()];
+        let mut existing = std::collections::BTreeMap::new();
+        assert_eq!(missing_original(&urls, 3, &existing), Some(1));
+        existing.insert(1, DownloadedFile { page: 1, path: "p1.png".into(), hash: None });
+        assert_eq!(missing_original(&urls, 3, &existing), None);
+        assert_eq!(missing_original(&urls, 4, &existing), Some(3));
+    }
 
     #[test]
     fn safe_name_strips_illegal_chars() {

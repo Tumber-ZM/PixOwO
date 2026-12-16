@@ -117,14 +117,14 @@ function RankModeMenu() {
   );
 }
 
-/** 推荐页的两种来源切换 */
+/** 推荐页的来源切换 */
 function RecommendModeToggle() {
   const mode = useUi((state) => state.onlineRecommendedMode);
   const setMode = useUi((state) => state.setOnlineRecommendedMode);
 
   return <SegmentedControl ariaLabel="推荐来源" value={mode}
-    options={[{ value: "home", label: "推荐" }, { value: "r18", label: "R18 发现" }]}
-    onChange={(value) => setMode(value === "r18" ? "r18" : "home")} />;
+    options={[{ value: "home", label: "插画推荐" }, { value: "manga", label: "漫画推荐" }, { value: "r18", label: "R18 发现" }]}
+    onChange={(value) => setMode(value === "r18" || value === "manga" ? value : "home")} />;
 }
 
 function FollowRestrictToggle() {

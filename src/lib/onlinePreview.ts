@@ -35,7 +35,7 @@ export function createPreviewLoader(loadDetail: (id: number) => Promise<OnlineDe
         pump();
       }, 400);
       void loadDetail(id).then((detail) => {
-        // 详情解析会跳过缺失的原图，缺页时不能把后续页当作封面。
+        // 仅使用页数完整的原图列表首项，兼容旧版缺页数据。
         return detail.original_urls.length >= detail.page_count ? detail.original_urls[0]?.trim() || "" : "";
       }).catch(() => "").then((url) => {
         running--;

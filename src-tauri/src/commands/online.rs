@@ -202,13 +202,22 @@ fn encode_query(value: &str) -> String {
 
 // ── 列表 ──────────────────────────────────────────────────────
 
+fn work_feed_path(author: Option<i64>, manga: bool) -> String {
+    let kind = if manga { "manga" } else { "illust" };
+    match author {
+        Some(id) => format!("/v1/user/illusts?user_id={id}&type={kind}&filter=for_android"),
+        None => format!("/v1/illust/recommended?content_type={kind}&filter=for_android"),
+    }
+}
+
 #[tauri::command]
 pub async fn online_recommended(
+    manga: Option<bool>,
     state: tauri::State<'_, OnlineClient>,
     cursor: Option<String>,
 ) -> AppResult<OnlinePage> {
     let client = client(&state)?;
-    let url = page_url("/v1/illust/recommended?content_type=illust&filter=for_android", cursor)?;
+    let url = page_url(&work_feed_path(None, manga.unwrap_or(false)), cursor)?;
     client.online_feed(&url).await
 }
 
@@ -238,6 +247,7 @@ pub async fn online_ranking(
     // Pixiv 官方榜单模式；不在白名单里的一律回落到日榜，避免把用户输入拼进 URL
     const RANK_MODES: &[&str] = &[
         "day",
+        "day_manga",
         "day_male",
         "day_female",
         "week",
@@ -397,13 +407,14 @@ pub async fn online_following_users(
 
 #[tauri::command]
 pub async fn online_user_illusts(
+    manga: Option<bool>,
     state: tauri::State<'_, OnlineClient>,
     user_id: i64,
     cursor: Option<String>,
 ) -> AppResult<OnlinePage> {
     let client = client(&state)?;
     let url = page_url(
-        &format!("/v1/user/illusts?user_id={user_id}&type=illust&filter=for_android"),
+        &work_feed_path(Some(user_id), manga.unwrap_or(false)),
         cursor,
     )?;
     client.online_feed(&url).await
@@ -450,10 +461,11 @@ pub async fn online_self(state: tauri::State<'_, OnlineClient>) -> AppResult<Onl
 /// 在线作品详情：多页作品要拿每页的 1200px 大图，列表接口只给首图。
 #[tauri::command]
 pub async fn online_illust_detail(
+    refresh: Option<bool>,
     state: tauri::State<'_, OnlineClient>,
     illust_id: i64,
 ) -> AppResult<OnlineDetail> {
-    client(&state)?.online_detail(illust_id).await
+    client(&state)?.online_detail(illust_id, refresh.unwrap_or(false)).await
 }
 
 /// 一页作品评论。offset 为页偏移（0 起，Pixiv 每页 20 条）。
@@ -1016,6 +1028,16 @@ mod tests {
             safe_cursor(Some("https://app-api.pixiv.net/v1/next".into())).unwrap(),
             Some("https://app-api.pixiv.net/v1/next".to_string())
         );
+    }
+
+    #[test]
+    fn manga_sources_and_next_pages() {
+        assert!(work_feed_path(None, true).contains("content_type=manga&"));
+        assert!(work_feed_path(Some(27), true).contains("user_id=27&type=manga&"));
+        assert!(work_feed_path(None, false).contains("content_type=illust&"));
+        assert!(work_feed_path(Some(27), false).contains("user_id=27&type=illust&"));
+        let next = format!("{API_BASE}{}&offset=30", work_feed_path(Some(27), true));
+        assert_eq!(page_url("", Some(next.clone())).unwrap(), next);
     }
 
     #[test]

@@ -90,6 +90,8 @@ export function OnlineViewer() {
   const illustId = item?.illust_id ?? null;
 
   const [detailState, setDetailState] = useState<OnlineDetail | null>(null);
+  const [detailRetry, setDetailRetry] = useState(0);
+  const refreshDetail = useRef(false);
   const [page, setPage] = useState(0);
   const [bookmarked, setBookmarked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -109,6 +111,7 @@ export function OnlineViewer() {
   // 详情按作品 id 对齐：切作品后旧详情立即失效，迟到响应也进不了新作品的界面
   const detail = detailState?.illust_id === item?.illust_id ? detailState : null;
 
+  const artworkType = detail && detail.artwork_type !== "unknown" ? detail.artwork_type : item?.artwork_type;
   const isBookmarked = item ? (onlineBookmarks[item.illust_id] ?? bookmarked) : false;
 
   // 上一 / 下一作品只在「当前所在的那组」里走：根层是源列表，
@@ -271,10 +274,16 @@ export function OnlineViewer() {
     if (!item) return undefined;
     setPage(Math.min(item.history_page ?? 0, Math.max(item.page_count - 1, 0)));
     setBookmarked(item.is_bookmarked);
+  }, [item]);
+
+  useEffect(() => {
+    if (!item) return;
+    const refresh = refreshDetail.current;
+    refreshDetail.current = false;
     setDetailState(null);
     setError(null);
     let cancelled = false;
-    call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: item.illust_id })
+    call<OnlineDetail>(CMD.onlineIllustDetail, { illustId: item.illust_id, refresh })
       .then((value) => {
         if (!cancelled) {
           setPage((current) => Math.min(current, Math.max(value.page_count - 1, 0)));
@@ -287,14 +296,15 @@ export function OnlineViewer() {
     return () => {
       cancelled = true;
     };
-  }, [item]);
+  }, [item, detailRetry]);
 
   // 只记录实际打开的在线作品，不记录列表预加载和相关推荐请求。
   useEffect(() => {
     if (!item || !detail || !accountId || !record) return;
     void changeHistory(accountId, { kind: "visit", item: { ...item, page_count: detail.page_count,
+      artwork_type: artworkType,
       is_r18: item.is_r18 || detail.is_r18, is_bookmarked: isBookmarked }, page });
-  }, [item, detail, accountId, record, page, isBookmarked]);
+  }, [item, detail, accountId, record, page, isBookmarked, artworkType]);
 
   // 换作品就回详情：评论面板属于「上一件作品」，不跟着带过去
   useEffect(() => {
@@ -311,16 +321,16 @@ export function OnlineViewer() {
   const authorName = detail?.author_name || item?.user_name || "";
   const authorAvatar = detail?.author_avatar ?? item?.user_avatar ?? null;
   const pageCount = detail?.page_count ?? item?.page_count ?? 1;
-  // 原图数组可能缺页：长度对不上就退回 1200px 那组，避免页码错位
-  const urls = detail
-    ? detailQuality === "original" && detail.original_urls.length === detail.image_urls.length
-      ? detail.original_urls
-      : detail.image_urls
-    : item
-      ? [item.url_large]
-      : [];
+  // 只允许同页回退，缺图时不能拿相邻页或封面代替。
+  const currentUrl = detail
+    ? (detailQuality === "original" && detail.original_urls[page]) || detail.image_urls[page] || null
+    : page === 0 ? item?.url_large || null : null;
   const isUgoira = detail?.is_ugoira ?? item?.is_ugoira ?? false;
-  const currentUrl = urls[Math.min(page, Math.max(urls.length - 1, 0))] ?? null;
+  const missingPage = !isUgoira && !currentUrl && Boolean(detail || error);
+  const retryPage = () => {
+    refreshDetail.current = true;
+    setDetailRetry((count) => count + 1);
+  };
   const coverUrl = isUgoira ? item?.url_medium || item?.url_square || currentUrl : currentUrl;
   const currentImage = useOnlineImage(coverUrl);
   const animation = useOnlineUgoira(isUgoira ? illustId : null);
@@ -386,17 +396,17 @@ export function OnlineViewer() {
       image={{
         src,
         isR18,
-        loading: !src && (isUgoira ? animationLoading : Boolean(currentUrl) && !currentImage.error),
+        loading: !src && (isUgoira ? animationLoading : !missingPage && !currentImage.error),
         loadingIndicator: animationLoading ? <OnlineUgoiraProgress key={item.illust_id} illustId={item.illust_id} /> : undefined,
         onError: animation.src ? animation.handleImageError : currentImage.handleImageError,
-        error: isUgoira ? !src && animation.error : currentImage.error,
-        onRetry: isUgoira ? animation.retry : currentImage.retry,
+        error: isUgoira ? !src && animation.error : missingPage || currentImage.error,
+        onRetry: isUgoira ? animation.retry : missingPage ? retryPage : currentImage.retry,
       }}
       mediaStatus={mediaStatus}
       thumbnail={(index) => (
         <OnlinePageThumbnail url={index === 0 && item.url_square ? item.url_square : detail?.image_urls[index]} isR18={isR18} />
       )}
-      error={error ?? undefined}
+      error={error ?? (missingPage ? `第 ${page + 1} 页缺少图片地址，请重试。` : undefined)}
       pagination={group.kind === "source" ? pagination : undefined}
       onClose={close}
       onPage={setPage}
@@ -449,6 +459,7 @@ export function OnlineViewer() {
               r18={isR18}
               ai={item.ai_type === 2}
               gif={isUgoira}
+              manga={artworkType === "manga"}
               pages={pageCount}
             />
           </div>

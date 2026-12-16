@@ -375,8 +375,11 @@ export interface ListQuery {
 
 // ── 在线模式（Pixiv App API 的精简结构）───────────────────────
 
+export type ArtworkType = "illust" | "manga" | "ugoira" | "unknown";
+
 /** 在线作品卡片 */
 export interface OnlineIllust {
+  artwork_type?: ArtworkType; // 旧浏览历史没有类型
   history_page?: number;
   viewed_at?: number;
   illust_id: number;
@@ -415,12 +418,14 @@ export interface OnlineUser {
   avatar: string | null;
   comment: string | null;
   total_illusts: number;
+  total_manga: number | null;
   total_follows: number;
   is_followed: boolean;
 }
 
 /** 在线作品详情：多页作品的每页 1200px 大图靠它拿 */
 export interface OnlineDetail {
+  artwork_type: ArtworkType;
   illust_id: number;
   title: string;
   description: string;
@@ -435,6 +440,7 @@ export interface OnlineDetail {
   is_ugoira: boolean;
   is_r18: boolean;
   tags: { name: string; translated_name: string | null }[];
+  /** 两组地址都按页码索引，缺失的地址保留空字符串。 */
   image_urls: string[];
   /** 每页原图，详情画质选 original 时才用 */
   original_urls: string[];

@@ -1,4 +1,4 @@
-import { Layers } from "lucide-react";
+import { BookOpen, Layers } from "lucide-react";
 
 import { Badge } from "../../ui";
 
@@ -9,13 +9,14 @@ export interface BadgeRowProps {
   webm?: boolean;
   local?: boolean;
   deleted?: boolean;
+  manga?: boolean;
   pages?: number;
   className?: string;
 }
 
 /** 徽章行：本地/在线共用，顺序固定 */
-export function BadgeRow({ r18, ai, gif, webm, local, deleted, pages, className = "gap-1.5" }: BadgeRowProps) {
-  const showPage = (pages ?? 0) > 1;
+export function BadgeRow({ r18, ai, gif, webm, local, deleted, manga, pages, className = "gap-1.5" }: BadgeRowProps) {
+  const showPage = pages != null && (manga || pages > 1);
   if (!r18 && !ai && !gif && !webm && !local && !deleted && !showPage) return null;
   return (
     <div className={`flex flex-wrap ${className}`}>
@@ -27,7 +28,7 @@ export function BadgeRow({ r18, ai, gif, webm, local, deleted, pages, className 
       {deleted && <Badge tone="deleted">已删除</Badge>}
       {showPage && (
         <Badge tone="page">
-          <Layers size={8} />
+          {manga ? <BookOpen size={11} aria-label="漫画" /> : <Layers size={8} />}
           {pages}
         </Badge>
       )}
