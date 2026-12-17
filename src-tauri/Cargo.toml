@@ -18,7 +18,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri = { version = "2", features = ["protocol-asset", "tray-icon", "custom-protocol"] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
@@ -39,16 +39,16 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 gif = "0.13"
 tempfile = "3"
 zeroize = "1"
-# 只开启实际会遇到的图片格式，避免把整棵 codec 树都编译进来（编译时间会翻倍）
+# 鍙紑鍚疄闄呬細閬囧埌鐨勫浘鐗囨牸寮忥紝閬垮厤鎶婃暣妫?codec 鏍戦兘缂栬瘧杩涙潵锛堢紪璇戞椂闂翠細缈诲€嶏級
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 base64 = "0.22"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
-# 本机 MSVC 14.44 编译 bundled SQLite 时，cl.exe 带 `-Z7` 会报
-# D8050（cannot execute 'c1.dll': failed to get command line into debug records）。
-# 关闭 C 侧调试信息即可绕过；Rust 侧符号仍然保留，调试不受影响。
+# 鏈満 MSVC 14.44 缂栬瘧 bundled SQLite 鏃讹紝cl.exe 甯?`-Z7` 浼氭姤
+# D8050锛坈annot execute 'c1.dll': failed to get command line into debug records锛夈€?
+# 鍏抽棴 C 渚ц皟璇曚俊鎭嵆鍙粫杩囷紱Rust 渚х鍙蜂粛鐒朵繚鐣欙紝璋冭瘯涓嶅彈褰卞搷銆?
 [profile.dev]
 debug = false
 
