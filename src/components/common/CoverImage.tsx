@@ -1,8 +1,9 @@
 import { useState } from "react";
 
-export function CoverImage({ src, isR18, onError }: {
+export function CoverImage({ src, isR18, onLoad, onError }: {
   src?: string | null;
   isR18?: boolean;
+  onLoad?: () => void;
   onError?: () => void;
 }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
@@ -13,7 +14,9 @@ export function CoverImage({ src, isR18, onError }: {
   return (
     <img
       className="cover-image"
+      key={src}
       src={src}
+      onLoad={onLoad}
       alt=""
       data-r18={isR18 || undefined}
       loading="lazy"

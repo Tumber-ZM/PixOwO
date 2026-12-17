@@ -13,6 +13,7 @@ interface WallCardProps {
   stats?: ReactNode;
   src: string | null;
   aspectRatio?: number;
+  onImageLoad?: () => void;
   onImageError?: () => void;
   onImageStatus?: (status: "display_failed" | "recovered" | "exhausted", attempt: number) => void;
   onRetryImage?: () => void;
@@ -27,10 +28,11 @@ interface WallCardProps {
 const localRetryDelays = [200, 800];
 let revision = Date.now();
 
-function OnlineThumbnail({ src, r18, style, onError, onStatus }: {
+function OnlineThumbnail({ src, r18, style, onLoad, onError, onStatus }: {
   src: string;
   r18?: boolean;
   style: CSSProperties;
+  onLoad?: () => void;
   onError: () => void;
   onStatus: WallCardProps["onImageStatus"];
 }) {
@@ -56,6 +58,7 @@ function OnlineThumbnail({ src, r18, style, onError, onStatus }: {
         timer.current = undefined;
         currentTarget.style.visibility = "";
         currentTarget.dataset.loaded = "true";
+        onLoad?.();
         if (attempt.index > 0) onStatus?.("recovered", attempt.index);
       }}
       onError={({ currentTarget }) => {
@@ -82,7 +85,7 @@ function OnlineThumbnail({ src, r18, style, onError, onStatus }: {
 }
 
 export function WallCard({
-  cardRef, layout, rank, title, author, stats, src, aspectRatio, onImageError, onImageStatus, onRetryImage,
+  cardRef, layout, rank, title, author, stats, src, aspectRatio, onImageLoad, onImageError, onImageStatus, onRetryImage,
   badges, actions, selected = false, onSelect, onOpen, onContextMenu,
 }: WallCardProps) {
   const grid = layout === "grid";
@@ -102,7 +105,7 @@ export function WallCard({
       {src && src !== failedSrc ? (
         onImageError ? (
           <OnlineThumbnail key={src} src={src} r18={badges.r18} style={imageStyle}
-            onError={onImageError} onStatus={onImageStatus} />
+            onLoad={onImageLoad} onError={onImageError} onStatus={onImageStatus} />
         ) : (
           <img src={src} data-r18={badges.r18 || undefined} alt="" loading="lazy" decoding="async"
             onError={() => setFailedSrc(src)} style={imageStyle} />

@@ -18,7 +18,7 @@ import { useScrollToTop } from "../layout/ViewStack";
 import { Button } from "../ui";
 import { SkeletonGrid } from "../wall/SkeletonGrid";
 import { useOnlineContentFilters } from "./OnlineAuth";
-import { BulkRetryButton } from "./BulkRetryButton";
+import { TileRetryScope } from "./BulkRetryButton";
 import { OnlineGrid } from "./OnlineGrid";
 
 interface OnlineFeedProps {
@@ -323,16 +323,16 @@ export function OnlineFeed({
       )}
 
       {visible.length > 0 && (
-        <OnlineGrid
-          items={visible}
-          onOpen={handleOpen}
-          onRemoveHistory={onRemoveHistory}
-          onBookmark={toggleBookmark}
-          ranks={ranks}
-        />
+        <TileRetryScope active={active}>
+          <OnlineGrid
+            items={visible}
+            onOpen={handleOpen}
+            onRemoveHistory={onRemoveHistory}
+            onBookmark={toggleBookmark}
+            ranks={ranks}
+          />
+        </TileRetryScope>
       )}
-
-      {active && visible.length > 0 && <BulkRetryButton />}
 
       <div ref={sentinelRef} className="flex min-h-10 flex-wrap items-center justify-center gap-2">
         {loading && feed.items.length > 0 && (

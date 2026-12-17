@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 
 import { CoverImage } from "./CoverImage";
 
-export function AuthorCard({ name, userId, avatar, avatarError, covers, count, onOpen }: {
+export function AuthorCard({ name, userId, avatar, avatarLoad, avatarError, covers, count, onOpen }: {
   name: string;
   userId: number;
   avatar?: string | null;
+  avatarLoad?: () => void;
   avatarError?: () => void;
   covers: readonly ReactNode[];
   count?: number;
@@ -22,7 +23,7 @@ export function AuthorCard({ name, userId, avatar, avatarError, covers, count, o
       <div className="author-card-details">
         <span className="author-avatar" aria-hidden="true">
           <span>{Array.from(displayName)[0]?.toUpperCase()}</span>
-          <CoverImage src={avatar} onError={avatarError} />
+          <CoverImage src={avatar} onLoad={avatarLoad} onError={avatarError} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate-1 text-body text-text">{displayName}</p>
