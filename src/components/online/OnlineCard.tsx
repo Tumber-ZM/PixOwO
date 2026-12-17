@@ -2,6 +2,7 @@ import { Bookmark, Download } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
+import { registerFailedTile, useFailedTileAutoRetry } from "../../lib/failedTiles";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { createPreviewLoader, selectPreview } from "../../lib/onlinePreview";
 import { CMD, call, isAppError } from "../../lib/ipc";
@@ -48,6 +49,12 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
   // 卡片复用或切换画质时，旧地址不能触发新一轮图片 IPC。
   const preferred = ready?.source === source ? ready.url : null;
   const { src, error: imageError, retry, handleImageError } = useOnlineImage(preferred, item.illust_id);
+  // issue #7：失败卡有界自动重试 + 注册进批量重试入口
+  useFailedTileAutoRetry(item.illust_id, imageError, src !== null, retry);
+  useEffect(() => {
+    if (!imageError) return undefined;
+    return registerFailedTile(item.illust_id, retry);
+  }, [imageError, item.illust_id, retry]);
   const ratio = item.width > 0 && item.height > 0 ? item.width / item.height : undefined;
 
   const fail = (reason: unknown) => {
