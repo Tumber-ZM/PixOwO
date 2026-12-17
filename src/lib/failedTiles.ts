@@ -12,7 +12,8 @@ import { CMD, call } from "./ipc";
 
 type Entry = { retry: () => void };
 
-const entries = new Map<number, Entry>();
+// 键可以是作品 ID（数字）或封面/头像 URL、`avatar:<uid>` 等字符串键。
+const entries = new Map<number | string, Entry>();
 const listeners = new Set<() => void>();
 let snapshotCount = 0;
 
@@ -21,7 +22,7 @@ function notify() {
   listeners.forEach((listener) => listener());
 }
 
-export function registerFailedTile(id: number, retry: () => void): () => void {
+export function registerFailedTile(id: number | string, retry: () => void): () => void {
   entries.set(id, { retry });
   notify();
   return () => {
@@ -55,7 +56,7 @@ const AUTO_RETRY_DELAYS_MS = [5000, 15000, 45000];
  *   闪回"无错误"，那不算恢复；只有 src 出现才清零计数，上限才生效。
  */
 export function useFailedTileAutoRetry(
-  id: number,
+  id: number | string,
   failed: boolean,
   recovered: boolean,
   retry: () => void,

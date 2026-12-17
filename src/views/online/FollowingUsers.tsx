@@ -4,6 +4,8 @@ import { Users } from "lucide-react";
 import { AuthorCard } from "../../components/common/AuthorCard";
 import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
+import { BulkRetryButton } from "../../components/online/BulkRetryButton";
+import { registerFailedTile, useFailedTileAutoRetry } from "../../lib/failedTiles";
 import { useScrollToTop } from "../../components/layout/ViewStack";
 import { useOnlineAuth, useOnlineContentFilters } from "../../components/online/OnlineAuth";
 import { Button } from "../../components/ui";
@@ -17,6 +19,12 @@ import { OnlineEmpty } from "./OnlineEmpty";
 
 function OnlineCover({ cover }: { cover: OnlineUserCover }) {
   const image = useOnlineImage(cover.url);
+  // 封面失败也进有界自动重试与批量入口，不再只是灰块
+  useFailedTileAutoRetry(cover.url, image.error, image.src !== null, image.retry);
+  useEffect(() => {
+    if (!image.error) return undefined;
+    return registerFailedTile(cover.url, image.retry);
+  }, [image.error, cover.url, image.retry]);
   return <CoverImage src={image.src} isR18={cover.is_r18} onError={image.handleImageError} />;
 }
 
@@ -34,6 +42,12 @@ function FollowingCard({ user, active, onOpen }: { user: OnlineUserBrief; active
     return () => observer.disconnect();
   }, [active, seen]);
   const avatar = useOnlineImage(seen ? user.avatar : null);
+  const avatarKey = `avatar:${user.user_id}`;
+  useFailedTileAutoRetry(avatarKey, avatar.error, avatar.src !== null, avatar.retry);
+  useEffect(() => {
+    if (!avatar.error) return undefined;
+    return registerFailedTile(avatarKey, avatar.retry);
+  }, [avatar.error, avatarKey, avatar.retry]);
   const { contentFilters } = useOnlineContentFilters();
   const covers = seen ? user.covers?.filter((cover) => matchesOnlineContentFilters(cover, contentFilters)).slice(0, 3) : undefined;
 
@@ -169,6 +183,7 @@ export function FollowingUsers() {
 
   return (
     <div className="page-content flex min-h-full flex-col gap-4">
+      {active && <BulkRetryButton />}
       {items.length > 0 && (
         <div className="author-grid">
           {items.map((user) => (
