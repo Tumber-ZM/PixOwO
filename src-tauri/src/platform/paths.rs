@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::error::{AppError, AppResult};
 
@@ -12,45 +13,63 @@ pub const DB_FILE_NAME: &str = "library.db";
 /// 旧项目目录的默认位置（只读来源）。
 pub const DEFAULT_LEGACY_DIR: &str = r"D:\Little Tool\Pixiv-Archive";
 
-fn appdata_base() -> AppResult<PathBuf> {
-    std::env::var_os("APPDATA")
-        .map(PathBuf::from)
-        .ok_or_else(|| AppError::internal("环境变量 APPDATA 缺失，无法定位数据目录"))
+/// WebView 授权、缓存和数据库必须在整个进程内使用同一个根目录。
+/// run() 在创建 WebView 前首次调用，之后不再探测磁盘或重新选择目录。
+pub fn data_dir() -> AppResult<PathBuf> {
+    static ROOT: OnceLock<AppResult<PathBuf>> = OnceLock::new();
+    resolve_once(&ROOT, || {
+        let exe = std::env::current_exe().ok();
+        select_data_dir(
+            std::env::var("PIXIV_ARCHIVE_DATA_DIR").ok().as_deref(),
+            exe.as_deref().and_then(Path::parent),
+            std::env::var_os("APPDATA").map(PathBuf::from),
+        )
+    })
 }
 
-/// 运行时数据目录：便携模式——跟着 exe 走（`<exe 目录>/data`）。
-///
-/// - 环境变量 `PIXIV_ARCHIVE_DATA_DIR` 优先，方便调试/测试；
-/// - exe 同目录可写就用它（绿色版：拷贝整个文件夹即可迁移）；
-/// - 不可写时（例如装在 Program Files）回退 `%APPDATA%\pixiv_archive_desktop`。
-pub fn data_dir() -> AppResult<PathBuf> {
-    if let Ok(value) = std::env::var("PIXIV_ARCHIVE_DATA_DIR") {
-        let path = PathBuf::from(value.trim());
-        if !path.as_os_str().is_empty() {
-            std::fs::create_dir_all(&path)?;
-            return Ok(path);
-        }
-    }
+fn resolve_once(
+    root: &OnceLock<AppResult<PathBuf>>,
+    select: impl FnOnce() -> AppResult<PathBuf>,
+) -> AppResult<PathBuf> {
+    root.get_or_init(select).clone()
+}
 
-    if let Some(dir) = portable_data_dir() {
+fn select_data_dir(
+    configured: Option<&str>,
+    exe_dir: Option<&Path>,
+    appdata: Option<PathBuf>,
+) -> AppResult<PathBuf> {
+    // 显式指定的目录不可用时直接报告错误，避免打开另一个资料库。
+    if let Some(value) = configured.map(str::trim).filter(|s| !s.is_empty()) {
+        let dir = std::path::absolute(value)?;
+        std::fs::create_dir_all(&dir)?;
         return Ok(dir);
     }
 
-    Ok(appdata_base()?.join(APP_DIR_NAME))
+    if let Some(parent) = exe_dir {
+        let dir = parent.join("data");
+        if probe_writable(&dir).is_ok() {
+            return Ok(dir);
+        }
+    }
+
+    let base = appdata
+        .filter(|path| !path.as_os_str().is_empty())
+        .ok_or_else(|| AppError::internal("环境变量 APPDATA 缺失，无法定位数据目录"))?;
+    let dir = std::path::absolute(base.join(APP_DIR_NAME))?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
 }
 
-/// exe 同目录下的 `data/`：能创建且能写入才算可用。
-fn portable_data_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let parent = exe.parent()?;
-    let dir = parent.join("data");
-    std::fs::create_dir_all(&dir).ok()?;
+fn probe_writable(dir: &Path) -> std::io::Result<()> {
+    use std::io::Write;
 
-    // 真的写一下，避免只读目录/权限问题到后面才炸
-    let probe = dir.join(".write-probe");
-    std::fs::write(&probe, b"ok").ok()?;
-    let _ = std::fs::remove_file(&probe);
-    Some(dir)
+    std::fs::create_dir_all(dir)?;
+    // 独占创建临时文件，退出作用域时只清理自身，避免多个启动进程互相干扰。
+    let mut probe = tempfile::Builder::new()
+        .prefix(".write-probe-")
+        .tempfile_in(dir)?;
+    probe.write_all(b"ok")
 }
 
 /// T04 的画廊查询接入后使用。
@@ -115,4 +134,73 @@ pub fn remove_side_files(data_dir: &Path, pixiv_id: i64) -> Vec<PathBuf> {
         }
     }
     removed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn configured_root_has_priority_and_never_silently_falls_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let configured = tmp.path().join("custom");
+        let select = || select_data_dir(configured.to_str(), Some(tmp.path()), None);
+        assert_eq!(select().unwrap(), configured);
+        fs::remove_dir(&configured).unwrap();
+        fs::write(&configured, b"blocked").unwrap();
+        assert!(select().is_err());
+        assert!(!tmp.path().join("data").exists());
+    }
+
+    #[test]
+    fn concurrent_portable_probes_leave_existing_files_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path();
+        let portable = parent.join("data");
+        fs::create_dir(&portable).unwrap();
+        let sentinel = portable.join(".write-probe");
+        fs::write(&sentinel, b"existing").unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..16 {
+                scope.spawn(|| {
+                    let root = select_data_dir(Some(" "), Some(parent), None).unwrap();
+                    assert_eq!(root, portable);
+                });
+            }
+        });
+        assert_eq!(fs::read(sentinel).unwrap(), b"existing");
+        assert_eq!(fs::read_dir(portable).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn unavailable_portable_directory_uses_appdata_at_startup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let fallback = tmp.path().join("roaming");
+        fs::write(tmp.path().join("data"), b"blocked").unwrap();
+        let selected = select_data_dir(None, Some(tmp.path()), Some(fallback.clone())).unwrap();
+        assert_eq!(selected, fallback.join(APP_DIR_NAME));
+        assert!(selected.is_dir());
+        assert!(select_data_dir(None, Some(tmp.path()), None).is_err());
+    }
+
+    #[test]
+    fn runtime_paths_stay_pinned_after_write_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let portable = tmp.path().join("data");
+        let fallback = tmp.path().join("roaming");
+        let root = OnceLock::new();
+        let resolve = || {
+            resolve_once(&root, || {
+                select_data_dir(None, Some(tmp.path()), Some(fallback.clone()))
+            })
+            .unwrap()
+        };
+        assert_eq!(resolve(), portable);
+        fs::remove_dir(&portable).unwrap();
+        fs::write(&portable, b"blocked").unwrap();
+        assert!(fs::create_dir_all(resolve().join("online_cache")).is_err());
+        assert_eq!(resolve(), portable);
+        assert!(!fallback.exists());
+    }
 }

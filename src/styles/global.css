@@ -599,7 +599,7 @@ a {
   height: auto;
 }
 
-/* 在线卡片图片淡入：animation 只播一次，不依赖加载状态 */
+/* 在线卡片等图片实际载入后再淡入。 */
 @keyframes online-tile-fade {
   from {
     opacity: 0;
@@ -609,7 +609,7 @@ a {
   }
 }
 
-.online-tile-img {
+.online-tile-img[data-loaded="true"] {
   animation: online-tile-fade 150ms var(--ease);
 }
 

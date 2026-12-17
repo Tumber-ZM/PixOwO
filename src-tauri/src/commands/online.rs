@@ -735,15 +735,11 @@ fn looks_like_image(bytes: &[u8]) -> bool {
 }
 
 /// 缓存命中时也验一下文件头，旧版本可能把 HTML 错误页缓存成 .jpg。
-fn cached_file_is_image(path: &Path) -> bool {
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return false;
-    };
+fn cached_file_is_image(path: &Path) -> std::io::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
     let mut head = [0u8; 12];
-    let Ok(read) = file.read(&mut head) else {
-        return false;
-    };
-    read >= 4 && looks_like_image(&head[..read])
+    let read = file.read(&mut head)?;
+    Ok(read >= 4 && looks_like_image(&head[..read]))
 }
 
 fn cache_path(dir: &Path, url: &str) -> PathBuf {
@@ -767,6 +763,8 @@ fn cache_path(dir: &Path, url: &str) -> PathBuf {
 pub async fn online_image(
     state: tauri::State<'_, OnlineClient>,
     url: String,
+    thumbnail_id: Option<i64>,
+    manual_retry: Option<bool>,
 ) -> AppResult<String> {
     let url = url.trim().to_string();
     if !is_pixiv_image(&url) {
@@ -778,6 +776,11 @@ pub async fn online_image(
         .await
         .map_err(|error| AppError::internal(format!("创建在线图片缓存目录失败：{error}")))?;
 
+    let report = |level: &str, stage: &str| {
+        if let Some(id) = thumbnail_id {
+            crate::logging::write(level, "thumbnail", &format!("id={id} {stage}"));
+        }
+    };
     let file = cache_path(&dir, &url);
     let kind = Kind::from_url(&url);
     let epoch = {
@@ -788,24 +791,29 @@ pub async fn online_image(
         if !file.exists() && old.is_file() && !old.is_symlink() {
             let _ = std::fs::rename(old, &file);
         }
-        if !file.is_symlink() && cached_file_is_image(&file) {
-            return Ok(cache.handoff(&file));
+        if !file.is_symlink() {
+            match cached_file_is_image(&file) {
+                Ok(true) => {
+                    if manual_retry == Some(true) {
+                        report("INFO", "manual_retry cache=hit");
+                    }
+                    return Ok(cache.handoff(&file));
+                }
+                Ok(false) => report("WARN", "cache_invalid_header"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => report("WARN", "cache_read_failed"),
+            }
         }
         cache.epoch(kind)
     };
 
-    let bytes = match client(&state)?.fetch_online_image(&url).await {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            // 头像/作品图取不回来时打一行日志，能直接区分 403、404 和网络问题
-            #[cfg(debug_assertions)]
-            eprintln!("online_image failed: {url} -> {error}");
-            return Err(error);
-        }
-    };
+    if manual_retry == Some(true) {
+        report("INFO", "manual_retry cache=miss");
+    }
+    let bytes = client(&state)?.fetch_online_image(&url).await
+        .inspect_err(|_| report("WARN", "fetch_failed"))?;
     if !looks_like_image(&bytes) {
-        #[cfg(debug_assertions)]
-        eprintln!("online_image rejected non-image body: {url}");
+        report("WARN", "invalid_image_response");
         return Err(AppError::internal("Pixiv 图片响应不是有效图片"));
     }
     // 下载和写临时文件不占用缓存锁。清理期间只会看见完整成品。
@@ -1113,6 +1121,17 @@ mod tests {
 
         std::fs::write(&gif, b"GIF89a").unwrap();
         assert!(!cached_preview_is_gif(&gif));
+    }
+
+    #[test]
+    fn thumbnail_cache_distinguishes_miss_from_bad_header() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thumbnail.jpg");
+        assert_eq!(cached_file_is_image(&path).unwrap_err().kind(), std::io::ErrorKind::NotFound);
+        std::fs::write(&path, b"<html>error").unwrap();
+        assert!(!cached_file_is_image(&path).unwrap());
+        std::fs::write(&path, b"GIF89a").unwrap();
+        assert!(cached_file_is_image(&path).unwrap());
     }
 
     #[test]

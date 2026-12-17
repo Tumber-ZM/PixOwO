@@ -47,7 +47,7 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
 
   // 卡片复用或切换画质时，旧地址不能触发新一轮图片 IPC。
   const preferred = ready?.source === source ? ready.url : null;
-  const { src, error: imageError, retry, handleImageError } = useOnlineImage(preferred);
+  const { src, error: imageError, retry, handleImageError } = useOnlineImage(preferred, item.illust_id);
   const ratio = item.width > 0 && item.height > 0 ? item.width / item.height : undefined;
 
   const fail = (reason: unknown) => {
@@ -99,6 +99,12 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
         aspectRatio={ratio}
         badges={{ r18: item.is_r18, ai: item.ai_type === 2, gif: item.is_ugoira, manga: item.artwork_type === "manga", pages: item.page_count }}
         onImageError={handleImageError}
+        onImageStatus={(status, attempt) => {
+          void call(CMD.logFrontend, {
+            level: status === "recovered" ? "info" : "warn",
+            message: `thumbnail id=${item.illust_id} ${status} local_retry=${attempt}`,
+          }).catch(() => undefined);
+        }}
         onRetryImage={imageError ? retry : undefined}
         onOpen={() => onOpen(item)}
         onContextMenu={(event) => {

@@ -1,5 +1,5 @@
 import { BookOpen, Check, Layers, RotateCw } from "lucide-react";
-import { useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 import type { Layout } from "../../stores/ui";
 import { BadgeRow, type BadgeRowProps } from "../viewer/info";
@@ -14,6 +14,7 @@ interface WallCardProps {
   src: string | null;
   aspectRatio?: number;
   onImageError?: () => void;
+  onImageStatus?: (status: "display_failed" | "recovered" | "exhausted", attempt: number) => void;
   onRetryImage?: () => void;
   badges: BadgeRowProps;
   actions?: ReactNode;
@@ -23,11 +24,72 @@ interface WallCardProps {
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
 }
 
+const localRetryDelays = [200, 800];
+let revision = Date.now();
+
+function OnlineThumbnail({ src, r18, style, onError, onStatus }: {
+  src: string;
+  r18?: boolean;
+  style: CSSProperties;
+  onError: () => void;
+  onStatus: WallCardProps["onImageStatus"];
+}) {
+  const image = useRef<HTMLImageElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const [attempt, setAttempt] = useState({ index: 0, url: src });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  return (
+    <img
+      key={attempt.index}
+      ref={image}
+      src={attempt.url}
+      data-r18={r18 || undefined}
+      alt=""
+      loading="eager"
+      decoding="async"
+      className="online-tile-img"
+      style={style}
+      onLoad={({ currentTarget }) => {
+        if (image.current !== currentTarget || currentTarget.dataset.loaded) return;
+        window.clearTimeout(timer.current);
+        timer.current = undefined;
+        currentTarget.style.visibility = "";
+        currentTarget.dataset.loaded = "true";
+        if (attempt.index > 0) onStatus?.("recovered", attempt.index);
+      }}
+      onError={({ currentTarget }) => {
+        if (image.current !== currentTarget || currentTarget.dataset.loaded || timer.current !== undefined) return;
+        currentTarget.style.visibility = "hidden";
+        const delay = localRetryDelays[attempt.index];
+        if (delay === undefined) {
+          onStatus?.("exhausted", attempt.index);
+          onError();
+          return;
+        }
+        if (attempt.index === 0) onStatus?.("display_failed", 0);
+        // src 是后端返回的本地资源。先重建节点，再绕过 WebView 的同地址缓存。
+        timer.current = window.setTimeout(() => {
+          timer.current = undefined;
+          if (image.current !== currentTarget || currentTarget.dataset.loaded) return;
+          const index = attempt.index + 1;
+          const url = index === 1 ? src : src + (src.includes("?") ? "&" : "?") + "v=" + ++revision;
+          setAttempt({ index, url });
+        }, delay);
+      }}
+    />
+  );
+}
+
 export function WallCard({
-  cardRef, layout, rank, title, author, stats, src, aspectRatio, onImageError, onRetryImage,
+  cardRef, layout, rank, title, author, stats, src, aspectRatio, onImageError, onImageStatus, onRetryImage,
   badges, actions, selected = false, onSelect, onOpen, onContextMenu,
 }: WallCardProps) {
   const grid = layout === "grid";
+  const imageStyle: CSSProperties = {
+    position: "absolute", inset: 0, width: "100%", height: "100%",
+    objectFit: grid || aspectRatio !== undefined ? "cover" : "contain",
+  };
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const meta = (
     <span className="flex items-center gap-2 text-label">
@@ -38,16 +100,13 @@ export function WallCard({
   const media = (
     <>
       {src && src !== failedSrc ? (
-        <img
-          src={src}
-          data-r18={badges.r18 || undefined}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          onError={onImageError ?? (() => setFailedSrc(src))}
-          className={onImageError ? "online-tile-img" : undefined}
-          style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: grid || aspectRatio !== undefined ? "cover" : "contain" }}
-        />
+        onImageError ? (
+          <OnlineThumbnail key={src} src={src} r18={badges.r18} style={imageStyle}
+            onError={onImageError} onStatus={onImageStatus} />
+        ) : (
+          <img src={src} data-r18={badges.r18 || undefined} alt="" loading="lazy" decoding="async"
+            onError={() => setFailedSrc(src)} style={imageStyle} />
+        )
       ) : onRetryImage ? (
         <button
           type="button"

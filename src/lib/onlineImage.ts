@@ -22,7 +22,7 @@ const inflight = new Map<AssetKey, AssetRequest>();
 const progressListeners = new Set<() => void>();
 let previewVersion = Date.now();
 
-function resolveOnlineAsset(key: AssetKey, refresh = false): Promise<string> {
+function resolveOnlineAsset(key: AssetKey, refresh = false, thumbnailId?: number): Promise<string> {
   const hit = cachedPath(key);
   if (hit) return Promise.resolve(hit);
 
@@ -42,7 +42,7 @@ function resolveOnlineAsset(key: AssetKey, refresh = false): Promise<string> {
         refresh,
         onProgress: new Channel<UgoiraTransferProgress>(reportProgress),
       })
-    : call<string>(CMD.onlineImage, { url: key });
+    : call<string>(CMD.onlineImage, { url: key, thumbnailId, manualRetry: refresh });
   const task: Promise<string> = request
     .then(async (path) => {
       const name = noteAccess(key, path);
@@ -89,7 +89,7 @@ interface AssetResult {
   message: string | null;
 }
 
-function useOnlineAsset(key: AssetKey | null | undefined): OnlineImageState {
+function useOnlineAsset(key: AssetKey | null | undefined, thumbnailId?: number): OnlineImageState {
   const [result, setResult] = useState<AssetResult | null>(() => {
     const hit = key ? cachedPath(key, true) : undefined;
     return key && hit ? { key, src: hit, message: null } : null;
@@ -111,7 +111,7 @@ function useOnlineAsset(key: AssetKey | null | undefined): OnlineImageState {
 
     let cancelled = false;
     setResult(null);
-    resolveOnlineAsset(key, attempt.refreshKey === key)
+    resolveOnlineAsset(key, attempt.refreshKey === key, thumbnailId)
       .then((src) => {
         if (!cancelled) setResult({ key, src, message: null });
       })
@@ -123,7 +123,7 @@ function useOnlineAsset(key: AssetKey | null | undefined): OnlineImageState {
     return () => {
       cancelled = true;
     };
-  }, [key, attempt]);
+  }, [key, attempt, thumbnailId]);
 
   const retry = useCallback(() => {
     if (!key) return;
@@ -149,8 +149,8 @@ function useOnlineAsset(key: AssetKey | null | undefined): OnlineImageState {
   };
 }
 
-export function useOnlineImage(url: string | null | undefined): OnlineImageState {
-  return useOnlineAsset(url);
+export function useOnlineImage(url: string | null | undefined, thumbnailId?: number): OnlineImageState {
+  return useOnlineAsset(url, thumbnailId);
 }
 
 export function useOnlineUgoira(illustId: number | null): OnlineImageState {
