@@ -546,7 +546,7 @@ export function OnlineViewer() {
                   const name =
                     tags.find((tag) => (tag.translated_name ?? tag.name) === label)?.name ?? label;
                   close();
-                  submitOnlineQuery(name);
+                  submitOnlineQuery({ conditions: [{ kind: "tag", name }], keyword: "" });
                 }}
               />
             </section>

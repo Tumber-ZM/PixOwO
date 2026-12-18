@@ -1,3 +1,4 @@
+import { emptySearch, type AuthorMatch, type SearchQuery } from "../lib/onlineSearch";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
@@ -136,7 +137,8 @@ interface UiState {
   mode: AppMode;
   onlineView: OnlineViewKey;
   /** 在线搜索词：回车提交后才写进来 */
-  onlineQuery: string;
+  onlineQuery: SearchQuery;
+  onlineAuthorMatch: AuthorMatch;
   /** 在线查看器当前打开的作品；null = 关闭 */
   onlineViewer: OnlineIllust | null;
   /**
@@ -170,14 +172,15 @@ interface UiState {
   setOnlineRankModes: (modes: string[]) => void;
 
   /** 搜索筛选项：控件在顶栏，结果页只负责显示 */
-  onlineSearchTarget: "partial" | "exact" | "title";
+  onlineSearchTarget: "all" | "partial" | "exact" | "title";
   onlineSearchSort: "date_desc" | "popular_desc" | "date_asc";
   onlineSearchBookmarkMin: string;
   onlineSearchStart: string;
   onlineSearchEnd: string;
   patchOnlineSearch: (
     patch: Partial<{
-      target: "partial" | "exact" | "title";
+      authorMatch: AuthorMatch;
+      target: "all" | "partial" | "exact" | "title";
       sort: "date_desc" | "popular_desc" | "date_asc";
       bookmarkMin: string;
       start: string;
@@ -195,7 +198,7 @@ interface UiState {
   onlineDownloads: OnlineDownloadTask[];
   setMode: (mode: AppMode) => void;
   setOnlineView: (view: OnlineViewKey) => void;
-  submitOnlineQuery: (query: string) => void;
+  submitOnlineQuery: (query: SearchQuery) => void;
   openOnlineViewer: (item: OnlineIllust) => void;
   closeOnlineViewer: () => void;
   openOnlineAuthor: (id: number, name: string) => void;
@@ -328,7 +331,8 @@ export const useUi = create<UiState>()(
       theme: "system",
       mode: "local",
       onlineView: "recommended",
-      onlineQuery: "",
+      onlineQuery: emptySearch,
+      onlineAuthorMatch: "smart",
       onlineViewer: null,
       onlineLists: {},
       onlineFeedPagination: null,
@@ -344,7 +348,7 @@ export const useUi = create<UiState>()(
       onlineFollowRestrict: "public",
       onlineRankMode: "day",
       onlineRankModes: ["day", "week", "month"],
-      onlineSearchTarget: "partial",
+      onlineSearchTarget: "all",
       onlineSearchSort: "date_desc",
       onlineSearchBookmarkMin: "",
       onlineSearchStart: "",
@@ -470,6 +474,7 @@ export const useUi = create<UiState>()(
         }),
       patchOnlineSearch: (patch) =>
         set((state) => ({
+          onlineAuthorMatch: patch.authorMatch ?? state.onlineAuthorMatch,
           onlineSearchTarget: patch.target ?? state.onlineSearchTarget,
           onlineSearchSort: patch.sort ?? state.onlineSearchSort,
           onlineSearchBookmarkMin: patch.bookmarkMin ?? state.onlineSearchBookmarkMin,
@@ -624,6 +629,8 @@ export const useUi = create<UiState>()(
         mode: state.mode,
         onlineView: state.onlineView,
         onlineRankMode: state.onlineRankMode,
+        onlineAuthorMatch: state.onlineAuthorMatch,
+        onlineSearchTarget: state.onlineSearchTarget,
         onlineRankModes: state.onlineRankModes,
         onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => ({
           ...task,

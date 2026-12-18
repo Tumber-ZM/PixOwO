@@ -2127,6 +2127,20 @@ mod tests {
     }
 
     #[test]
+    fn parses_tag_suggestions() {
+        let data = serde_json::json!({"tags": [
+            {"name": "初音ミク", "translated_name": "初音未来"},
+            {"name": "Pix OwO", "translated_name": null},
+            {"name": " "}, {}
+        ]});
+        let tags = parse_tag_suggestions(&data).unwrap();
+        assert_eq!(tags.len(), 2);
+        assert_eq!(tags[0].1.as_deref(), Some("初音未来"));
+        assert_eq!(tags[1], ("Pix OwO".to_owned(), None));
+        assert!(parse_tag_suggestions(&Value::Null).is_err());
+    }
+
+    #[test]
     fn parses_following_user_previews() {
         // `/v1/user/following` 的真实字段是 user_previews，不是 users
         let value: Value = serde_json::from_str(
@@ -3082,7 +3096,16 @@ impl PixivClient {
                 "{API_BASE}/v1/user/following?user_id={user_id}&restrict={restrict}&filter=for_android"
             )
         });
-        let value = self.api_get_online(&url).await?;
+        self.user_page(&url).await
+    }
+
+    pub async fn tag_suggestions(&self, url: &str) -> AppResult<Vec<(String, Option<String>)>> {
+        let value = self.api_get_online(url).await?;
+        parse_tag_suggestions(&value)
+    }
+
+    pub async fn user_page(&self, url: &str) -> AppResult<OnlineUserPage> {
+        let value = self.api_get_online(url).await?;
         // `/v1/user/following` 的响应字段是 `user_previews`（每项含 user / illusts），
         // 不是 `users`。两者都兼容，避免 Pixiv 改版或旧缓存响应差异。
         let items = value
@@ -3308,6 +3331,24 @@ impl PixivClient {
         };
         self.online_feed(&url).await
     }
+}
+
+fn parse_tag_suggestions(value: &Value) -> AppResult<Vec<(String, Option<String>)>> {
+    let tags = value["tags"]
+        .as_array()
+        .ok_or_else(|| AppError::invalid("标签候选响应格式异常"))?;
+    Ok(tags
+        .iter()
+        .filter_map(|tag| {
+            let name = tag["name"].as_str()?.trim();
+            if name.is_empty() {
+                return None;
+            }
+            let translation = tag["translated_name"].as_str().map(str::to_owned);
+            Some((name.to_owned(), translation))
+        })
+        .take(8)
+        .collect())
 }
 
 /// 同时接受关注预览与扁平用户。封面随当前页返回。

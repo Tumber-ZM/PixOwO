@@ -31,6 +31,7 @@ interface OnlineFeedProps {
   emptyHint?: string;
   onClearSearch?: () => void;
   bookmarkMin?: number;
+  searchFilter?: (item: OnlineIllust) => boolean;
   discovery?: boolean;
   sessionAction?: ReactNode;
   showRanks?: boolean;
@@ -65,6 +66,7 @@ export function OnlineFeed({
   emptyHint,
   onClearSearch,
   bookmarkMin = 0,
+  searchFilter,
   discovery = false,
   sessionAction,
   showRanks = false,
@@ -180,10 +182,10 @@ export function OnlineFeed({
   const { items, lastBatchStart, hasMore, loaded, repeatedBatch } = feed;
   const { items: matchingItems, manual } = useMemo(() => visibleFeedItems(
     { items, lastBatchStart, hasMore, loaded, repeatedBatch },
-    (item) => matchesOnlineContentFilters(item, contentFilters) && !isOnlineIllustMuted(item, muteTags, muteUsers),
-    hasContentFilters,
+    (item) => (!searchFilter || searchFilter(item)) && matchesOnlineContentFilters(item, contentFilters) && !isOnlineIllustMuted(item, muteTags, muteUsers),
+    hasContentFilters || Boolean(searchFilter) || feedKey.startsWith("search:"),
     bookmarkMin,
-  ), [bookmarkMin, items, lastBatchStart, hasMore, loaded, repeatedBatch, contentFilters, muteTags, muteUsers, hasContentFilters]);
+  ), [feedKey, searchFilter, bookmarkMin, items, lastBatchStart, hasMore, loaded, repeatedBatch, contentFilters, muteTags, muteUsers, hasContentFilters]);
   const visible = useMemo(() => matchingItems.map((item) => {
     const bookmarked = onlineBookmarks[item.illust_id];
     return bookmarked === undefined ? item : { ...item, is_bookmarked: bookmarked };
@@ -277,7 +279,7 @@ export function OnlineFeed({
   // 首屏请求由 effect 发起：在它真正开始前（loaded=false）也按加载中显示，
   // 避免刚切到该分区时闪一下空状态。
   const firstLoading = feed.loadingFirst || (!feed.loaded && !feed.error);
-  const hasFilters = hasContentFilters || bookmarkMin > 0;
+  const hasFilters = Boolean(searchFilter) || hasContentFilters || bookmarkMin > 0;
   const filteredEmpty = hasFilters && feed.items.length > 0;
   const filterHint = bookmarkMin > 0 && !visible.length
     ? `收藏量下限为 ${bookmarkMin}。${manual ? "可以继续加载下一批，或在顶栏调整筛选条件。" : "可以在顶栏调整筛选条件。"}`
@@ -306,7 +308,7 @@ export function OnlineFeed({
 
       {visible.length === 0 && !firstLoading && !feed.error && (
         <EmptyState title={filteredEmpty ? "当前没有符合筛选条件的作品" : emptyTitle}
-          hint={filteredEmpty ? filterHint : emptyHint}>
+          hint={filteredEmpty ? filterHint ?? (manual ? "本批没有匹配作品，可以继续加载下一批。" : emptyHint) : emptyHint}>
           {!filteredEmpty && sessionAction && (
             <div className="flex flex-wrap justify-center gap-2">
               <Button onClick={() => dispatch({ type: "refresh", active })}>重新加载</Button>

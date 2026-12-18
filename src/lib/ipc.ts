@@ -71,6 +71,8 @@ export const CMD = {
   onlineDiscovery: "online_discovery",
   onlineRanking: "online_ranking",
   onlineSearch: "online_search",
+  onlineSearchUsers: "online_search_users",
+  onlineTagSuggestions: "online_tag_suggestions",
   onlineFollowing: "online_following",
   onlineBookmarks: "online_bookmarks",
   onlineDownload: "online_download",

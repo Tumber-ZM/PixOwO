@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ChevronDown, Hash, ListFilter, SlidersHorizontal } from "lucide-react";
 
 import { ONLINE_CONTENT_FILTER_DEFAULTS } from "../../lib/onlineFilters";
@@ -6,7 +6,8 @@ import { TRI_LABELS, useUi } from "../../stores/ui";
 import type { OnlineContentFilters } from "../../types/ipc";
 import { Dialog } from "../dialog/Dialog";
 import { LayoutToggle } from "../topbar/LayoutToggle";
-import { ToolbarSearch, TopbarLayout } from "../topbar/TopbarLayout";
+import { OnlineSearchBox } from "./OnlineSearchBox";
+import { TopbarLayout } from "../topbar/TopbarLayout";
 import { Button, Dropdown, IconButton, SegmentedControl, TriButton } from "../ui";
 import { IdLookup } from "./IdLookup";
 import { ONLINE_LABELS } from "./nav";
@@ -14,6 +15,7 @@ import { useOnlineContentFilters } from "./OnlineAuth";
 import { RANK_MODES } from "./rankModes";
 
 const TARGETS = [
+  { key: "all", label: "综合" },
   { key: "partial", label: "标签·部分" },
   { key: "exact", label: "标签·精确" },
   { key: "title", label: "标题/简介" },
@@ -142,7 +144,7 @@ function filterLabel(text: string) {
 
 type SearchDraft = Required<Parameters<ReturnType<typeof useUi.getState>["patchOnlineSearch"]>[0]>;
 
-const SEARCH_DEFAULTS: SearchDraft = { target: "partial", sort: "date_desc", bookmarkMin: "", start: "", end: "" };
+const SEARCH_DEFAULTS: SearchDraft = { target: "all", authorMatch: "smart", sort: "date_desc", bookmarkMin: "", start: "", end: "" };
 const DATE_DAYS = { week: 7, month: 30, year: 365 } as const;
 const CONTENT_FILTER_FIELDS = [
   { key: "r18", label: "R18（含 R18G）" },
@@ -152,6 +154,8 @@ const CONTENT_FILTER_FIELDS = [
 function OnlineFilters({ includeSearch = false }: { includeSearch?: boolean }) {
   const id = useId();
   const panel = useRef<HTMLDivElement>(null);
+  const byAuthor = useUi((s) => s.onlineQuery.conditions.some((c) => c.kind === "author"));
+  const authorMatch = useUi((state) => state.onlineAuthorMatch);
   const target = useUi((state) => state.onlineSearchTarget);
   const sort = useUi((state) => state.onlineSearchSort);
   const bookmarkMin = useUi((state) => state.onlineSearchBookmarkMin);
@@ -164,7 +168,7 @@ function OnlineFilters({ includeSearch = false }: { includeSearch?: boolean }) {
   const [customDate, setCustomDate] = useState(false);
   const preset = datePresetOf(draft.start, draft.end) ?? "custom";
   const dateError = includeSearch && Boolean(draft.start && draft.end && draft.start > draft.end);
-  const searchCount = Number(target !== "partial") + Number(sort !== "date_desc") + Number(Boolean(bookmarkMin)) + Number(Boolean(start || end));
+  const searchCount = Number(target !== "all") + Number(authorMatch !== "smart") + Number(!byAuthor && sort !== "date_desc") + Number(Boolean(bookmarkMin)) + Number(Boolean(start || end));
   const contentCount = Number(contentFilters.r18 !== "all") + Number(contentFilters.ai !== "all");
   const count = (includeSearch ? searchCount : 0) + (canFilterContent ? contentCount : 0);
 
@@ -175,7 +179,7 @@ function OnlineFilters({ includeSearch = false }: { includeSearch?: boolean }) {
   return (
     <>
       <TriButton className="toolbar-button" active={count > 0} popoverTarget={id} onClick={() => {
-        setDraft({ target, sort, bookmarkMin, start, end });
+        setDraft({ target, authorMatch, sort, bookmarkMin, start, end });
         setContentDraft(contentFilters);
         setCustomDate(false);
       }}>
@@ -207,13 +211,20 @@ function OnlineFilters({ includeSearch = false }: { includeSearch?: boolean }) {
             )}
             {includeSearch && (
               <>
-                <label className="artwork-filter-row">搜索范围
+                <label className="artwork-filter-row">普通关键词范围
                   <select className="box-input" value={draft.target} onChange={(event) => update({ target: event.currentTarget.value as SearchDraft["target"] })}>
                     {TARGETS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
                   </select>
                 </label>
+                <label className="artwork-filter-row">作者匹配
+                  <select className="box-input" value={draft.authorMatch} onChange={(event) => update({ authorMatch: event.currentTarget.value as SearchDraft["authorMatch"] })}>
+                    <option value="smart">智能匹配</option>
+                    <option value="exact">精确匹配</option>
+                    <option value="fuzzy">模糊匹配</option>
+                  </select>
+                </label>
                 <label className="artwork-filter-row">排序
-                  <select className="box-input" value={draft.sort} onChange={(event) => update({ sort: event.currentTarget.value as SearchDraft["sort"] })}>
+                  <select className="box-input" disabled={byAuthor} value={byAuthor ? "date_desc" : draft.sort} onChange={(event) => update({ sort: event.currentTarget.value as SearchDraft["sort"] })}>
                     {SORTS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
                   </select>
                 </label>
@@ -263,25 +274,13 @@ function OnlineFilters({ includeSearch = false }: { includeSearch?: boolean }) {
 
 export function OnlineTopbar() {
   const formId = useId();
-  const query = useUi((state) => state.onlineQuery);
   const view = useUi((state) => state.onlineView);
-  const submitOnlineQuery = useUi((state) => state.submitOnlineQuery);
-  const [draft, setDraft] = useState(query);
   const [lookup, setLookup] = useState(false);
 
-  useEffect(() => setDraft(query), [query]);
 
   return (
     <TopbarLayout title={ONLINE_LABELS[view]} search={view === "search" && (
-      <form id={formId} className="toolbar-search-form" onSubmit={(event) => {
-        event.preventDefault();
-        submitOnlineQuery(draft.trim());
-      }}>
-        <ToolbarSearch value={draft} onChange={setDraft} placeholder="搜索 Pixiv 作品或标签" onClear={() => {
-          setDraft("");
-          submitOnlineQuery("");
-        }} />
-      </form>
+      <OnlineSearchBox formId={formId} />
     )}>
       {view === "search" && (
         <>

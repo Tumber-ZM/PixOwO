@@ -293,6 +293,37 @@ fn bookmark_query_params(min: i64) -> Vec<(&'static str, String)> {
 }
 
 #[tauri::command]
+pub async fn online_search_users(
+    state: tauri::State<'_, OnlineClient>,
+    word: String,
+    cursor: Option<String>,
+) -> AppResult<OnlineUserPage> {
+    let word = word.trim();
+    if word.is_empty() {
+        return Err(AppError::invalid("请输入作者名"));
+    }
+    let path = format!("/v1/search/user?word={}&filter=for_android", encode_query(word));
+    let url = page_url(&path, cursor)?;
+    client(&state)?.user_page(&url).await
+}
+
+#[tauri::command]
+pub async fn online_tag_suggestions(
+    state: tauri::State<'_, OnlineClient>,
+    word: String,
+) -> AppResult<Vec<(String, Option<String>)>> {
+    let word = word.trim();
+    if word.is_empty() {
+        return Ok(Vec::new());
+    }
+    let url = format!(
+        "{API_BASE}/v2/search/autocomplete?word={}&merge_plain_keyword_results=true&include_translated_tag_results=true",
+        encode_query(word)
+    );
+    client(&state)?.tag_suggestions(&url).await
+}
+
+#[tauri::command]
 pub async fn online_search(
     state: tauri::State<'_, OnlineClient>,
     word: String,

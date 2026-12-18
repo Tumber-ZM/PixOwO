@@ -133,6 +133,8 @@ pub fn run() {
             commands::online::online_recommended,
             commands::online::online_reset_client,
             commands::online::online_search,
+            commands::online::online_search_users,
+            commands::online::online_tag_suggestions,
             commands::online::online_self,
             commands::online::online_set_bookmark,
             commands::online::online_ugoira_preview,
