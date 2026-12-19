@@ -12,6 +12,8 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (ok, msg) => { if (!ok) throw Error(msg); };
 const find = sel => document.querySelector(sel);
 const requests = [];
+const cdn = (index, size) => "https://i.pximg.net/c/" + size + "x" + size +
+  "_70/img-master/img/2025/07/15/12/00/10/4_p" + index + "_master1200.jpg";
 const until = async (test, msg) => {
   for (let i = 0; i < 100; i++) {
     if (test()) return;
@@ -30,10 +32,13 @@ window.__TAURI_INTERNALS__ = {
   invoke: async (cmd, args) => {
     if (cmd === "online_illust_detail") {
       const urls = size => Array.from({ length: item(args.illustId).page_count }, (_, i) => args.illustId + size + (i + 1));
-      return { ...item(args.illustId), image_urls: urls("p"), thumbnail_urls: urls("t"), original_urls: urls("o") };
+      const thumbnail_urls = urls("t");
+      if (args.illustId === 4) thumbnail_urls.splice(0, 5, cdn(0, 540), cdn(1, 540), "square-only", "", "other");
+      return { ...item(args.illustId), image_urls: urls("p"), thumbnail_urls, original_urls: urls("o") };
     }
     if (cmd === "online_image") {
       requests.push(args.url);
+      if (args.url === cdn(1, 360)) throw Error("size unavailable");
       if (args.url === "6p2" || args.url === "6p3") await held;
       if (args.url === "1p30") await new Promise(done => { release = done; });
       return args.url;
@@ -144,6 +149,11 @@ const jump = page => {
   await until(() => preview()?.src.endsWith("#3t3") && preview().naturalWidth, "悬停第三页");
   const bounds = find(".viewer-media").getBoundingClientRect();
   const box = preview().getBoundingClientRect();
+  const overlay = preview().parentElement;
+  const style = getComputedStyle(overlay);
+  check(!overlay.textContent.trim() && overlay.children.length === 1 && style.boxShadow === "none" &&
+    style.backgroundColor === "rgba(0, 0, 0, 0)" && overlay.offsetWidth === preview().offsetWidth &&
+    overlay.offsetHeight === preview().offsetHeight, "悬停只展示图片，不应有外框、背景或页码");
   check(box.height > 280 && box.height <= bounds.height * 0.7 + 1 && box.width <= 400,
     "预览应根据可用区域放大");
   check(Math.abs(box.width / box.height - 0.75) < 0.01 && box.top >= bounds.top &&
@@ -196,6 +206,15 @@ const jump = page => {
   await until(() => find(".viewer-sheet button")?.textContent === "1", "滚动到首页");
   find(".viewer-sheet button").click();
   await until(() => showing("3p1") && !find(".viewer-sheet") && rail.value === "0", "选页并同步进度");
+  open(4);
+  await until(() => showing("4p1") && strip().querySelectorAll("img").length === 4, "导航缩略图回退");
+  const sources = Array.from(strip().querySelectorAll("img"), img => img.src.split("#").pop());
+  check(sources.join(",") === [cdn(0, 360), cdn(1, 540), "square-only", "other"].join(","),
+    "首页和分页使用 360，失败回退 medium，保留方图、未知地址及缺页位置");
+  check(!requests.includes(cdn(0, 540)) && requests.filter(url => url === cdn(1, 360)).length === 1,
+    "正常缩略图不应重复下载，失败的尺寸只试一次");
+  find(".viewer-sheet-toggle").click();
+  await until(() => find(".viewer-sheet img")?.src.endsWith("#" + cdn(0, 360)), "总览复用 360 缩略图");
   send("5、6、50、1000 页作品通过预取范围、并发、取消、缩放、跳页、滚轮浏览、悬停放大和缩略图抽屉测试");
 })().catch(error => send({error: String(error)}));
 `);

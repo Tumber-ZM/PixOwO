@@ -52,14 +52,14 @@ function useThumbnailPreview(strip: React.RefObject<HTMLDivElement | null>, disa
       const button = target.getBoundingClientRect();
       const bounds = media.getBoundingClientRect();
       const stripRect = el.getBoundingClientRect();
-      // 在缩略图条上方为页码、内边距和间距留出空间。
-      const height = Math.min(bounds.height * 0.7, stripRect.top - bounds.top - 48);
+      // Keep the image above the strip with a small gap.
+      const height = Math.min(bounds.height * 0.7, stripRect.top - bounds.top - 12);
       if (height <= 0) {
         setPreview(null);
         return;
       }
       const width = Math.min(400, bounds.width * 0.9, height * img.naturalWidth / img.naturalHeight);
-      const half = width / 2 + 8;
+      const half = width / 2 + 2;
       const center = Math.max(bounds.left + half, Math.min(bounds.right - half, button.left + button.width / 2));
       expanded = true;
       setPreview({
@@ -206,9 +206,8 @@ export function ThumbnailStrip({ sheetOpen, start, page, count, thumbnail, onBro
       </div>
       {preview && preview.index >= start && preview.index < start + visible && (
         <div className="viewer-thumbnail-preview" aria-hidden="true"
-          style={{ left: preview.left }}>
-          <div style={{ width: preview.width }}><img key={preview.src} src={preview.src} data-r18={preview.r18} alt="" /></div>
-          {preview.index + 1} / {count}
+          style={{ left: preview.left, width: preview.width }}>
+          <img key={preview.src} src={preview.src} data-r18={preview.r18} alt="" />
         </div>
       )}
       {max > 0 && (

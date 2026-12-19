@@ -92,6 +92,14 @@ function useAdjacentPages(detail: OnlineDetail | null, page: number, original: b
   }, [detail, page, original, ready]);
 }
 
+// Only rewrite standard Pixiv medium URLs. Keep the page path and API URL for fallback.
+function navigationThumbnail(url: string) {
+  return url.replace(
+    /^https:\/\/i\.pximg\.net\/c\/540x540_(?:70|10_webp)\/(?=img-master\/img\/\d{4}\/(?:\d{2}\/){5}\d+_p\d+_master1200\.jpg$)/,
+    "https://i.pximg.net/c/360x360_70/",
+  );
+}
+
 function OnlinePageThumbnail({ url, isR18 }: { url: string | undefined; isR18?: boolean }) {
   // 跳页时只加载停留在缩略图条内的小图。
   const [ready, setReady] = useState<string>();
@@ -100,7 +108,13 @@ function OnlinePageThumbnail({ url, isR18 }: { url: string | undefined; isR18?: 
     const timer = window.setTimeout(() => setReady(url), 120);
     return () => window.clearTimeout(timer);
   }, [url]);
-  const image = useOnlineImage(ready === url ? url : undefined);
+  const [failed, setFailed] = useState<string>();
+  const source = ready === url ? url : undefined;
+  const small = source && navigationThumbnail(source);
+  const image = useOnlineImage(small && failed !== small ? small : source);
+  useEffect(() => {
+    if (image.error && small && small !== source) setFailed(small);
+  }, [image.error, small, source]);
   return <CoverImage src={image.src} isR18={isR18} onError={image.handleImageError} />;
 }
 
@@ -454,9 +468,12 @@ export function OnlineViewer() {
       }}
       mediaStatus={mediaStatus}
       thumbnail={(index) => {
-        const url = index === 0
-          ? item.url_medium || detail?.thumbnail_urls?.[0] || item.url_square
-          : detail?.thumbnail_urls?.[index];
+        const pageUrl = detail?.thumbnail_urls?.[index];
+        // A list item may carry a large/original fallback in url_medium.
+        const cover = index === 0 && item.url_medium !== item.url_original && item.url_medium !== item.url_large
+          ? item.url_medium : undefined;
+        const url = (pageUrl?.endsWith("_square1200.jpg") && cover) || pageUrl || cover
+          || (index === 0 ? item.url_square : undefined);
         return <OnlinePageThumbnail url={online ? url : undefined} isR18={isR18} />;
       }}
       error={error ?? (missingPage ? `第 ${page + 1} 页缺少图片地址，请重试。` : undefined)}
