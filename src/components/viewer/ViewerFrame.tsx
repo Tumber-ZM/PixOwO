@@ -88,7 +88,9 @@ export function ViewerFrame({
     open: visible,
     initialFocus: stageRef,
     onEscape: (event) => {
-      if (!isEditingText(event.target)) onClose();
+      if (!isEditingText(event.target) || (event.target instanceof HTMLInputElement && event.target.type === "range")) {
+        onClose();
+      }
     },
     onKeyDown: (event) => {
       if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -167,7 +169,7 @@ export function ViewerFrame({
             </IconButton>
           </div>
         </div>
-        <ViewerImage ref={imageRef} stageRef={stageRef} {...image} blocked={blocked} previewing={previewing}
+        <ViewerImage artworkKey={artworkKey} ref={imageRef} stageRef={stageRef} {...image} blocked={blocked} previewing={previewing}
           showPreviewHint={showPreviewHint} thumbnail={thumbnail}
           pageIndex={page} pageCount={pageCount} onPageChange={onPage}
           onPrevArtwork={onPrev} onNextArtwork={onNext} canPrevArtwork={canPrev} canNextArtwork={canNext} />

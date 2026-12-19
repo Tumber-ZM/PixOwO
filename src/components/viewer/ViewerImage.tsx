@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus } from "lucide-react";
 
+import { PageNavigation } from "./PageNavigation";
 import { useUi } from "../../stores/ui";
 import { Button, IconButton } from "../ui";
 
@@ -38,6 +39,7 @@ export interface ViewerImageHandle {
 }
 
 interface ViewerImageProps {
+  artworkKey: number;
   src: string | null;
   webm?: boolean;
   isR18?: boolean;
@@ -108,6 +110,7 @@ function clampOffset(
  * 图片区：滚轮 / 加减号缩放 0.2×–5×、拖拽平移（带弹性边界）、双击复位（`06-界面规格.md` §8）。
  */
 export function ViewerImage({
+  artworkKey,
   src,
   webm,
   isR18,
@@ -366,6 +369,10 @@ export function ViewerImage({
           <ChevronRight size={19} />
         </button>
       </div>
+      {pageCount > 1 && (
+        <PageNavigation key={artworkKey} page={pageIndex} count={pageCount}
+          thumbnail={thumbnail} onChange={onPageChange} />
+      )}
       <div className="viewer-bottom">
         {pageCount > 1 && (
           <div className="viewer-pagination" aria-label="作品页码">
