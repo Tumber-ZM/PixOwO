@@ -785,9 +785,14 @@
 }
 
 .viewer-rail-preview > div {
+  position: relative;
   width: 112px;
   height: min(140px, 24vh);
   overflow: hidden;
+}
+
+.viewer-rail-preview .cover-image {
+  object-fit: contain;
 }
 
 .viewer-sheet-toggle {

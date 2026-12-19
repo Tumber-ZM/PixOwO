@@ -117,6 +117,9 @@ const jump = page => {
   const rect = rail.getBoundingClientRect();
   rail.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: rect.bottom - 1 }));
   await until(() => find(".viewer-rail-preview img")?.src.endsWith("#3t50"), "悬停预览末页");
+  const preview = find(".viewer-rail-preview img");
+  check(preview.getBoundingClientRect().bottom <= preview.parentElement.getBoundingClientRect().bottom,
+    "预览图片不应遮挡页码");
   check(showing("3p1"), "悬停不应翻页");
   rail.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
   await until(() => !find(".viewer-rail-preview"), "移开收起预览");
