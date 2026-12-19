@@ -18,7 +18,7 @@ interface Preview {
   src: string;
   r18?: string;
   left: number;
-  ratio: number;
+  width: number;
 }
 
 function useThumbnailPreview(strip: React.RefObject<HTMLDivElement | null>, disabled: boolean, page: number) {
@@ -51,12 +51,20 @@ function useThumbnailPreview(strip: React.RefObject<HTMLDivElement | null>, disa
       // Reuse the resolved thumbnail and its safety marker, never the main image.
       const button = target.getBoundingClientRect();
       const bounds = media.getBoundingClientRect();
-      const half = Math.min(120, bounds.width * 0.225) + 8;
+      const stripRect = el.getBoundingClientRect();
+      // 在缩略图条上方为页码、内边距和间距留出空间。
+      const height = Math.min(bounds.height * 0.7, stripRect.top - bounds.top - 48);
+      if (height <= 0) {
+        setPreview(null);
+        return;
+      }
+      const width = Math.min(400, bounds.width * 0.9, height * img.naturalWidth / img.naturalHeight);
+      const half = width / 2 + 8;
       const center = Math.max(bounds.left + half, Math.min(bounds.right - half, button.left + button.width / 2));
       expanded = true;
       setPreview({
         index: Number(target.dataset.page), src: img.currentSrc || img.src, r18: img.dataset.r18,
-        left: center - el.getBoundingClientRect().left, ratio: img.naturalWidth / img.naturalHeight,
+        left: center - stripRect.left, width,
       });
     };
     const locate = (x: number, y: number) => {
@@ -198,8 +206,8 @@ export function ThumbnailStrip({ sheetOpen, start, page, count, thumbnail, onBro
       </div>
       {preview && preview.index >= start && preview.index < start + visible && (
         <div className="viewer-thumbnail-preview" aria-hidden="true"
-          style={{ left: preview.left, "--preview-ratio": preview.ratio } as React.CSSProperties}>
-          <div><img key={preview.src} src={preview.src} data-r18={preview.r18} alt="" /></div>
+          style={{ left: preview.left }}>
+          <div style={{ width: preview.width }}><img key={preview.src} src={preview.src} data-r18={preview.r18} alt="" /></div>
           {preview.index + 1} / {count}
         </div>
       )}

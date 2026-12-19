@@ -453,12 +453,12 @@ export function OnlineViewer() {
         onRetry: isUgoira ? animation.retry : missingPage ? retryPage : currentImage.retry,
       }}
       mediaStatus={mediaStatus}
-      thumbnail={(index) => (
-        <OnlinePageThumbnail
-          url={online ? (index === 0 && item.url_square) || detail?.thumbnail_urls?.[index] : undefined}
-          isR18={isR18}
-        />
-      )}
+      thumbnail={(index) => {
+        const url = index === 0
+          ? item.url_medium || detail?.thumbnail_urls?.[0] || item.url_square
+          : detail?.thumbnail_urls?.[index];
+        return <OnlinePageThumbnail url={online ? url : undefined} isR18={isR18} />;
+      }}
       error={error ?? (missingPage ? `第 ${page + 1} 页缺少图片地址，请重试。` : undefined)}
       pagination={group.kind === "source" ? pagination : undefined}
       onClose={close}

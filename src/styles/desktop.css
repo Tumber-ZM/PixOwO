@@ -766,7 +766,7 @@
 
 .viewer-thumbnail-preview img {
   display: block;
-  width: min(240px, 45cqw, 280px * var(--preview-ratio), 45cqh * var(--preview-ratio));
+  width: 100%;
   height: auto;
   object-fit: contain;
 }

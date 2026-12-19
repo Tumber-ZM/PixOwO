@@ -19,7 +19,7 @@ const until = async (test, msg) => {
   }
   throw Error(msg + " " + JSON.stringify(requests));
 };
-const item = id => ({ illust_id: id, is_r18: id === 3, artwork_type: "manga", page_count: id === 3 ? 1000 : id === 5 || id === 6 ? id : 50, title: "test",
+const item = id => ({ illust_id: id, is_r18: id === 3, url_square: id === 3 ? "square" : undefined, artwork_type: "manga", page_count: id === 3 ? 1000 : id === 5 || id === 6 ? id : 50, title: "test",
   user_id: 1, user_name: "A", author_name: "A", description: "", tags: [], total_view: 0, total_bookmarks: 0 });
 let release;
 let releasePrefetch;
@@ -136,12 +136,18 @@ const jump = page => {
   const hover = slot => strip().dispatchEvent(new PointerEvent("pointermove",
     { ...point(slot), pointerType: "mouse", bubbles: true }));
   await until(() => strip().querySelectorAll("img").length === 5, "长作品首屏缩略图");
+  check(strip().querySelector("img").src.endsWith("#3t1"), "首页应使用详情缩略图而非方形封面");
   const requestsBeforeHover = requests.length;
   hover(2);
   await wait(100);
   check(!preview(), "快速划过不应弹出预览");
   await until(() => preview()?.src.endsWith("#3t3") && preview().naturalWidth, "悬停第三页");
-  check(preview().width > 40 && preview().getBoundingClientRect().bottom < strip().getBoundingClientRect().top,
+  const bounds = find(".viewer-media").getBoundingClientRect();
+  const box = preview().getBoundingClientRect();
+  check(box.height > 280 && box.height <= bounds.height * 0.7 + 1 && box.width <= 400,
+    "预览应根据可用区域放大");
+  check(Math.abs(box.width / box.height - 0.75) < 0.01 && box.top >= bounds.top &&
+    box.bottom < strip().getBoundingClientRect().top,
     "预览应放大并位于缩略图上方");
   document.documentElement.dataset.safeMode = "r18";
   check(preview().dataset.r18 === "true" && getComputedStyle(preview()).filter.includes("blur"),

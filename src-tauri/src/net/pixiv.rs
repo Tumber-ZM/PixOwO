@@ -1645,13 +1645,13 @@ fn page_urls(illust: &Value) -> (Vec<String>, Vec<String>) {
     }
 }
 
-// 缩略图条只用小图，保留空位，避免仅为导航下载整页原图。
+// 悬停预览复用缩略图，优先保留整页比例；缺失时只回退到同页方图。
 fn thumbnail_urls(illust: &Value) -> Vec<String> {
     let Some(pages) = illust.get("meta_pages").and_then(Value::as_array) else {
         return Vec::new();
     };
     pages.iter().map(|page| {
-        ["square_medium", "medium"]
+        ["medium", "square_medium"]
             .iter()
             .find_map(|key| page.get("image_urls")?.get(*key)?.as_str()
                 .map(str::trim).filter(|url| !url.is_empty()))
@@ -2041,7 +2041,7 @@ mod tests {
     fn manga_preserves_missing_page_indices() {
         let item = serde_json::json!({"id":7,"type":"manga","meta_pages":[
             {"image_urls":{"large":"a","original":"A","square_medium":"s"}}, {},
-            {"image_urls":{"large":"c","medium":"m"}}, {"image_urls":{"original":"D"}}
+            {"image_urls":{"large":"c","medium":"m","square_medium":"square"}}, {"image_urls":{"original":"D"}}
         ]});
         let (preview, original) = page_urls(&item);
         assert_eq!(thumbnail_urls(&item), ["s", "", "m", ""]);
