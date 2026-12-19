@@ -88,9 +88,7 @@ export function ViewerFrame({
     open: visible,
     initialFocus: stageRef,
     onEscape: (event) => {
-      if (!isEditingText(event.target) || (event.target instanceof HTMLInputElement && event.target.type === "range")) {
-        onClose();
-      }
+      if (!isEditingText(event.target)) onClose();
     },
     onKeyDown: (event) => {
       if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;

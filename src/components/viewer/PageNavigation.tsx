@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { ChevronLeft, ChevronRight, LayoutGrid } from "lucide-react";
+import { IconButton } from "../ui";
+import { ThumbnailStrip } from "./ThumbnailStrip";
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
 
 interface Props {
@@ -55,57 +58,82 @@ function PageSheet({ page, count, thumbnail, onChange, onClose }: Props & { onCl
   );
 }
 
-export function PageNavigation(props: Props) {
-  const { page, count, thumbnail, onChange } = props;
-  const [open, setOpen] = useState(false);
-  const [hover, setHover] = useState<number | null>(null);
-  const [preview, setPreview] = useState<number | null>(null);
+function PageJump({ page, count, onChange }: { page: number; count: number; onChange: (index: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <form className="viewer-page-jump" onSubmit={(event) => {
+      event.preventDefault();
+      const value = Number(draft);
+      if (draft && Number.isInteger(value)) onChange(Math.max(1, Math.min(value, count)) - 1);
+      event.currentTarget.querySelector("input")?.blur();
+    }}>
+      <input aria-label="跳转到页" title="输入页码并按 Enter 跳转，Esc 取消" inputMode="numeric"
+        value={draft ?? String(page + 1)} style={{ width: Math.max(2, String(count).length) + 1 + "ch" }}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => {
+          if (/^\d*$/.test(event.target.value)) setDraft(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={() => setDraft(null)} />
+      <span> / {count}</span>
+    </form>
+  );
+}
 
-  useEffect(() => {
-    if (hover === null) {
-      setPreview(null);
-      return;
-    }
-    const timer = setTimeout(() => setPreview(hover), 80);
-    return () => clearTimeout(timer);
-  }, [hover]);
+export function PageNavigation({ page, count, thumbnail, onChange }: Props) {
+  const [open, setOpen] = useState(false);
+  const center = (index: number) => Math.max(0, Math.min(index - 2, count - 5));
+  const [start, setStart] = useState(() => center(page));
+  const selected = useRef<number | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (selected.current !== page) setStart(center(page));
+    selected.current = null;
+  }, [page, count]);
 
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: MouseEvent) => {
-      if (event.target instanceof Element && !event.target.closest("button, a, input, textarea, select, [role=button]")) {
-        setOpen(false);
-      }
+      if (event.target instanceof Node && !panel.current?.contains(event.target)) setOpen(false);
     };
     document.addEventListener("click", dismiss, true);
     return () => document.removeEventListener("click", dismiss, true);
   }, [open]);
 
+  const jump = (index: number) => {
+    setOpen(false);
+    setStart(center(index));
+    onChange(index);
+  };
+
   return (
-    <>
-      <div className="viewer-rail">
-        <input type="range" aria-label="翻页进度" aria-orientation="vertical" min={1} max={count}
-          value={page + 1} onChange={event => onChange(event.currentTarget.valueAsNumber - 1)}
-          onPointerMove={event => {
-            const rect = event.currentTarget.getBoundingClientRect();
-            const ratio = (event.clientY - rect.top - 8) / Math.max(1, rect.height - 16);
-            setHover(Math.round(Math.max(0, Math.min(1, ratio)) * (count - 1)));
-          }}
-          onLostPointerCapture={() => setHover(null)}
-          onPointerLeave={() => setHover(null)} onPointerCancel={() => setHover(null)} />
-        {hover !== null && (
-          <div className="viewer-rail-preview" aria-hidden="true" style={{ top: hover / (count - 1) * 100 + "%" }}>
-            {preview === hover && <div key={hover}>{thumbnail?.(hover)}</div>}
-            第 {hover + 1} 页
-          </div>
-        )}
-      </div>
-      <button type="button" className="viewer-sheet-toggle" aria-expanded={open}
-        hidden={open} onClick={() => setOpen(true)}>页面缩略图</button>
-      {open && <PageSheet {...props} onClose={() => setOpen(false)} onChange={index => {
-        onChange(index);
-        setOpen(false);
-      }} />}
-    </>
+    <div className="viewer-pagination" aria-label="作品页码" ref={panel}>
+      <IconButton label="上一页" onClick={() => jump(page - 1)} disabled={page <= 0}>
+        <ChevronLeft size={16} />
+      </IconButton>
+      <ThumbnailStrip start={start} count={count} page={page} thumbnail={thumbnail}
+        onBrowse={setStart} onSelect={index => {
+          setOpen(false);
+          selected.current = index === page ? null : index;
+          onChange(index);
+        }} />
+      <IconButton label="下一页" onClick={() => jump(page + 1)} disabled={page >= count - 1}>
+        <ChevronRight size={16} />
+      </IconButton>
+      {count > 20 && (
+        <IconButton className="viewer-sheet-toggle" label="缩略图总览" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <LayoutGrid size={16} />
+        </IconButton>
+      )}
+      <PageJump key={page} page={page} count={count} onChange={jump} />
+      {open && <PageSheet page={page} count={count} thumbnail={thumbnail}
+        onClose={() => setOpen(false)} onChange={jump} />}
+    </div>
   );
 }

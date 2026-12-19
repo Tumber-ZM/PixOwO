@@ -19,7 +19,7 @@ const until = async (test, msg) => {
   }
   throw Error(msg + " " + JSON.stringify(requests));
 };
-const item = id => ({ illust_id: id, artwork_type: "manga", page_count: id === 5 || id === 6 ? id : 50, title: "test",
+const item = id => ({ illust_id: id, artwork_type: "manga", page_count: id === 3 ? 1000 : id === 5 || id === 6 ? id : 50, title: "test",
   user_id: 1, user_name: "A", author_name: "A", description: "", tags: [], total_view: 0, total_bookmarks: 0 });
 let release;
 let releasePrefetch;
@@ -104,6 +104,7 @@ const jump = page => {
   check(!requests.includes("6p4"), "预取并发超限");
   useUi.getState().openOnlineViewer({ ...item(5), history_page: 2 });
   await until(() => showing("5p3"), "短篇从历史页打开");
+  check(!find(".viewer-strip-track") && !find(".viewer-sheet-toggle"), "五页作品保持简洁");
   releasePrefetch();
   await until(() => [1,2,3,4,5].every(n => requests.includes("5p" + n)), "五页作品未全部预取");
   check(!requests.includes("6p4"), "切换后仍加载旧作品的排队页");
@@ -111,32 +112,55 @@ const jump = page => {
   await until(() => requests.includes("6p4"), "六页作品未预取到第四页");
   await wait(100);
   check(!requests.includes("6p5") && !requests.includes("6p6"), "六页作品不应全量加载");
+  const strip = () => find(".viewer-strip");
+  const first = () => Number(find(".viewer-strip button span")?.textContent);
+  const wheel = (deltaY, deltaX = 0) => strip().dispatchEvent(
+    new WheelEvent("wheel", { deltaY, deltaX, bubbles: true, cancelable: true }));
+  check(!find(".viewer-sheet-toggle"), "六页作品无需总览");
+  wheel(100);
+  await until(() => first() === 2 && showing("6p1"), "六页作品滚动至末尾");
   open(3);
-  await until(() => showing("3p1"), "打开长作品");
-  const rail = find(".viewer-rail input");
-  const rect = rail.getBoundingClientRect();
-  rail.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientY: rect.bottom - 1 }));
-  await until(() => find(".viewer-rail-preview img")?.src.endsWith("#3t50"), "悬停预览末页");
-  const preview = find(".viewer-rail-preview img");
-  check(preview.getBoundingClientRect().bottom <= preview.parentElement.getBoundingClientRect().bottom,
-    "预览图片不应遮挡页码");
-  check(showing("3p1"), "悬停不应翻页");
-  rail.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
-  await until(() => !find(".viewer-rail-preview"), "移开收起预览");
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(rail, "50");
-  rail.dispatchEvent(new Event("input", { bubbles: true }));
-  await until(() => showing("3p50"), "进度条跳页");
+  await until(() => showing("3p1") && first() === 1 && requests.includes("3p4"), "打开长作品");
+  const rail = find(".viewer-strip-track input");
+  const browse = value => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(rail, String(value));
+    rail.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const mains = () => requests.filter(url => url.startsWith("3p")).length;
+  const beforeBrowse = mains();
+  wheel(100);
+  await until(() => first() === 4, "滚轮向后浏览三张");
+  wheel(0, -100);
+  await until(() => first() === 1, "水平滚动回到首页");
+  useUi.setState({ wheelPages: true });
+  wheel(100);
+  wheel(100);
+  await until(() => first() === 7 && showing("3p1"), "连续滚动应累加，不受主图滚轮设置影响");
+  browse(995);
+  await until(() => find(".viewer-strip img[src$='#3t1000']"), "定位末页缩略图");
+  check(first() === 996 && showing("3p1") && mains() === beforeBrowse, "浏览不应加载中间主图");
+  find(".viewer-strip button:nth-child(2)").click();
+  await until(() => showing("3p997"), "点击缩略图跳页");
+  check(first() === 996, "点击缩略图后窗口应保持");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  await until(() => showing("3p998"), "方向键翻页");
+  jump(1000);
+  await until(() => showing("3p1000"), "跳转末页");
   find(".viewer-sheet-toggle").click();
-  await until(() => find(".viewer-sheet [aria-current]")?.textContent === "50", "定位当前页");
+  await until(() => find(".viewer-sheet [aria-current]")?.textContent === "1000", "定位当前页");
   check(document.querySelectorAll(".viewer-sheet button").length < 50, "不应挂载全部页");
   find(".viewer-stage").click();
   await until(() => !find(".viewer-sheet"), "空白收起");
   find(".viewer-sheet-toggle").click();
   await until(() => find(".viewer-sheet button"), "重新展开");
+  find(".viewer-sheet").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await until(() => !find(".viewer-sheet") && showing("3p1000"), "Esc 只关闭总览");
+  find(".viewer-sheet-toggle").click();
+  await until(() => find(".viewer-sheet button"), "Esc 后重新展开");
   find(".viewer-sheet").scrollTop = 0;
   await until(() => find(".viewer-sheet button")?.textContent === "1", "滚动到首页");
   find(".viewer-sheet button").click();
-  await until(() => showing("3p1") && !find(".viewer-sheet") && rail.value === "1", "选页并同步进度");
-  send("5、6、50 页作品通过预取范围、并发、取消、缩放、跳页、悬停预览和缩略图抽屉测试");
+  await until(() => showing("3p1") && !find(".viewer-sheet") && rail.value === "0", "选页并同步进度");
+  send("5、6、50、1000 页作品通过预取范围、并发、取消、缩放、跳页、滚轮预览和缩略图抽屉测试");
 })().catch(error => send({error: String(error)}));
 `);

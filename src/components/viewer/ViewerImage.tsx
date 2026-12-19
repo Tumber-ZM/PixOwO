@@ -5,33 +5,6 @@ import { PageNavigation } from "./PageNavigation";
 import { useUi } from "../../stores/ui";
 import { Button, IconButton } from "../ui";
 
-function PageJump({ page, count, onChange }: { page: number; count: number; onChange: (index: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <form className="viewer-page-jump" onSubmit={(event) => {
-      event.preventDefault();
-      const value = Number(draft);
-      if (draft && Number.isInteger(value)) onChange(Math.max(1, Math.min(value, count)) - 1);
-      event.currentTarget.querySelector("input")?.blur();
-    }}>
-      <input aria-label="跳转到页" title="输入页码并按 Enter 跳转，Esc 取消" inputMode="numeric"
-        value={draft ?? String(page + 1)} style={{ width: Math.max(2, String(count).length) + 1 + "ch" }}
-        onFocus={(event) => event.currentTarget.select()}
-        onChange={(event) => {
-          if (/^\d*$/.test(event.target.value)) setDraft(event.target.value);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.currentTarget.blur();
-          }
-        }}
-        onBlur={() => setDraft(null)} />
-      <span> / {count}</span>
-    </form>
-  );
-}
-
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
 export interface ViewerImageHandle {
   zoomIn: () => void;
@@ -312,8 +285,6 @@ export function ViewerImage({
     transition: settling ? "transform var(--dur-overlay) var(--ease)" : "none",
     cursor: scale === 1 ? (webm ? "pointer" : "default") : "grab",
   };
-  const thumbnailStart = Math.max(0, Math.min(pageIndex - 2, pageCount - 5));
-  const thumbnailPages = Array.from({ length: Math.min(pageCount, 5) }, (_, index) => thumbnailStart + index);
   const showSafetyNotice = showPreviewHint && Boolean(src && blocked && !previewing);
 
   return (
@@ -369,28 +340,10 @@ export function ViewerImage({
           <ChevronRight size={19} />
         </button>
       </div>
-      {pageCount > 1 && (
-        <PageNavigation key={artworkKey} page={pageIndex} count={pageCount}
-          thumbnail={thumbnail} onChange={onPageChange} />
-      )}
       <div className="viewer-bottom">
         {pageCount > 1 && (
-          <div className="viewer-pagination" aria-label="作品页码">
-            <IconButton label="上一页" onClick={() => onPageChange(pageIndex - 1)} disabled={pageIndex <= 0}>
-              <ChevronLeft size={16} />
-            </IconButton>
-            {thumbnailPages.map((page) => (
-              <button key={page} type="button" className="viewer-thumbnail" aria-label={`第 ${page + 1} 页`}
-                aria-current={page === pageIndex ? "page" : undefined} onClick={() => onPageChange(page)}>
-                <span aria-hidden="true">{page + 1}</span>
-                {thumbnail?.(page)}
-              </button>
-            ))}
-            <IconButton label="下一页" onClick={() => onPageChange(pageIndex + 1)} disabled={pageIndex >= pageCount - 1}>
-              <ChevronRight size={16} />
-            </IconButton>
-            <PageJump key={pageIndex} page={pageIndex} count={pageCount} onChange={onPageChange} />
-          </div>
+          <PageNavigation key={artworkKey} page={pageIndex} count={pageCount}
+            thumbnail={thumbnail} onChange={onPageChange} />
         )}
         <div className="viewer-zoom" aria-label="图片缩放">
           <IconButton label="缩小图片" disabled={!src || scale <= MIN_SCALE} onClick={() => zoomBy(1 / ZOOM_STEP)}>
