@@ -19,7 +19,7 @@ const until = async (test, msg) => {
   }
   throw Error(msg + " " + JSON.stringify(requests));
 };
-const item = id => ({ illust_id: id, artwork_type: "manga", page_count: id === 3 ? 1000 : id === 5 || id === 6 ? id : 50, title: "test",
+const item = id => ({ illust_id: id, is_r18: id === 3, artwork_type: "manga", page_count: id === 3 ? 1000 : id === 5 || id === 6 ? id : 50, title: "test",
   user_id: 1, user_name: "A", author_name: "A", description: "", tags: [], total_view: 0, total_bookmarks: 0 });
 let release;
 let releasePrefetch;
@@ -128,7 +128,33 @@ const jump = page => {
   };
   const mains = () => requests.filter(url => url.startsWith("3p")).length;
   const beforeBrowse = mains();
-  wheel(100);
+  const preview = () => find(".viewer-thumbnail-preview img");
+  const point = slot => {
+    const rect = strip().querySelectorAll("button")[slot].getBoundingClientRect();
+    return { clientX: rect.left + rect.width / 2, clientY: rect.top + rect.height / 2 };
+  };
+  const hover = slot => strip().dispatchEvent(new PointerEvent("pointermove",
+    { ...point(slot), pointerType: "mouse", bubbles: true }));
+  await until(() => strip().querySelectorAll("img").length === 5, "长作品首屏缩略图");
+  const requestsBeforeHover = requests.length;
+  hover(2);
+  await wait(100);
+  check(!preview(), "快速划过不应弹出预览");
+  await until(() => preview()?.src.endsWith("#3t3") && preview().naturalWidth, "悬停第三页");
+  check(preview().width > 40 && preview().getBoundingClientRect().bottom < strip().getBoundingClientRect().top,
+    "预览应放大并位于缩略图上方");
+  document.documentElement.dataset.safeMode = "r18";
+  check(preview().dataset.r18 === "true" && getComputedStyle(preview()).filter.includes("blur"),
+    "安全模式下放大图应保持模糊");
+  delete document.documentElement.dataset.safeMode;
+  hover(3);
+  await until(() => preview()?.src.endsWith("#3t4"), "切换相邻预览");
+  check(showing("3p1") && requests.length === requestsBeforeHover, "悬停不应翻页或请求图片");
+  strip().dispatchEvent(new WheelEvent("wheel", { ...point(3), deltaY: 100, bubbles: true, cancelable: true }));
+  await until(() => !preview() && first() === 4, "滚动时隐藏预览");
+  await until(() => preview()?.src.endsWith("#3t7"), "指针不动时应显示新位置的缩略图");
+  strip().dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
+  await until(() => !preview(), "移出后关闭预览");
   await until(() => first() === 4, "滚轮向后浏览三张");
   wheel(0, -100);
   await until(() => first() === 1, "水平滚动回到首页");
@@ -148,6 +174,9 @@ const jump = page => {
   await until(() => showing("3p1000"), "跳转末页");
   find(".viewer-sheet-toggle").click();
   await until(() => find(".viewer-sheet [aria-current]")?.textContent === "1000", "定位当前页");
+  hover(2);
+  await wait(320);
+  check(!preview(), "展开总览时不应显示悬停预览");
   check(document.querySelectorAll(".viewer-sheet button").length < 50, "不应挂载全部页");
   find(".viewer-stage").click();
   await until(() => !find(".viewer-sheet"), "空白收起");
@@ -161,6 +190,6 @@ const jump = page => {
   await until(() => find(".viewer-sheet button")?.textContent === "1", "滚动到首页");
   find(".viewer-sheet button").click();
   await until(() => showing("3p1") && !find(".viewer-sheet") && rail.value === "0", "选页并同步进度");
-  send("5、6、50、1000 页作品通过预取范围、并发、取消、缩放、跳页、滚轮预览和缩略图抽屉测试");
+  send("5、6、50、1000 页作品通过预取范围、并发、取消、缩放、跳页、滚轮浏览、悬停放大和缩略图抽屉测试");
 })().catch(error => send({error: String(error)}));
 `);

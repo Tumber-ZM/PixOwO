@@ -741,6 +741,46 @@
   clip-path: inset(-3px);
 }
 
+.viewer-thumbnail-preview {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 10px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: max-content;
+  padding: 6px;
+  border-radius: var(--radius-btn);
+  background: var(--viewer-panel);
+  box-shadow: var(--shadow-pop);
+  text-align: center;
+  font-size: var(--text-label);
+  font-variant-numeric: tabular-nums;
+  color: var(--viewer-text);
+}
+
+.viewer-thumbnail-preview > div {
+  overflow: hidden;
+  margin: 0 auto 4px;
+  border-radius: var(--radius-badge);
+}
+
+.viewer-thumbnail-preview img {
+  display: block;
+  width: min(240px, 45cqw, 280px * var(--preview-ratio), 45cqh * var(--preview-ratio));
+  height: auto;
+  object-fit: contain;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .viewer-thumbnail-preview {
+    animation: viewer-preview-in 110ms ease-out;
+  }
+
+  @keyframes viewer-preview-in {
+    from { opacity: 0; transform: translate(-50%, 4px); }
+  }
+}
+
 .viewer-strip-track {
   position: absolute;
   inset: 100% 0 auto;

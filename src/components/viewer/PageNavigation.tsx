@@ -117,7 +117,7 @@ export function PageNavigation({ page, count, thumbnail, onChange }: Props) {
       <IconButton label="上一页" onClick={() => jump(page - 1)} disabled={page <= 0}>
         <ChevronLeft size={16} />
       </IconButton>
-      <ThumbnailStrip start={start} count={count} page={page} thumbnail={thumbnail}
+      <ThumbnailStrip sheetOpen={open} start={start} count={count} page={page} thumbnail={thumbnail}
         onBrowse={setStart} onSelect={index => {
           setOpen(false);
           selected.current = index === page ? null : index;
