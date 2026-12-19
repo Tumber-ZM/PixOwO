@@ -1,6 +1,6 @@
 [package]
 name = "pixowo"
-version = "1.2.3"
+version = "1.2.4"
 description = "Pixiv local archive browser"
 authors = ["you"]
 edition = "2024"
