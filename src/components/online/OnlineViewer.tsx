@@ -1,3 +1,4 @@
+import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -401,6 +402,25 @@ export function OnlineViewer() {
   };
   const coverUrl = isUgoira ? item?.url_medium || item?.url_square || currentUrl : currentUrl;
   const currentImage = useOnlineImage(coverUrl);
+  // 仅当前页按需加载原图，保留大图供加载期间显示及失败回退。
+  const originalUrl = !isUgoira && detailQuality !== "original" && detail?.original_urls[page] !== currentUrl
+    ? detail?.original_urls[page] : undefined;
+  const pageKey = originalUrl ? `${illustId}-${page}` : undefined;
+  const [requested, setRequested] = useState<string>();
+  useEffect(() => {
+    setRequested(undefined);
+    if (!pageKey) return;
+    let active = true;
+    const listener = listen<string>("viewer-original", ({ payload }) => {
+      if (active && payload === pageKey) setRequested(pageKey);
+    }, { target: "main" }).catch(() => undefined);
+    return () => {
+      active = false;
+      void listener.then((stop) => stop?.());
+    };
+  }, [pageKey]);
+  const viewingOriginal = !!pageKey && requested === pageKey;
+  const original = useOnlineImage(viewingOriginal ? originalUrl : null);
   const animation = useOnlineUgoira(isUgoira ? illustId : null);
   // 头像同样要走后端缓存：WebView 直接请求 i.pximg.net 会被 Referer 校验拒绝
   const authorAvatarImage = useOnlineImage(authorAvatar);
@@ -440,9 +460,18 @@ export function OnlineViewer() {
   const isR18 = item.is_r18 || detail?.is_r18;
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
-  const src = animation.src ?? currentImage.src;
+  // 片段只给 WebView2 的右键菜单标识目标，不参与后端缓存或图片请求。
+  const largeSrc = currentImage.src && pageKey
+    ? `${currentImage.src}#pixowo-original-${pageKey}` : currentImage.src;
+  const src = animation.src ?? original.src ?? largeSrc;
   const animationLoading = isUgoira && !animation.src && !animation.error;
-  const mediaStatus = isUgoira && currentImage.src && animation.error && (
+  const mediaStatus = viewingOriginal ? (
+    original.error ? (
+      <Button onClick={original.retry} title={original.message ?? undefined}>原图加载失败，重试</Button>
+    ) : original.src ? (
+      <Button onClick={() => setRequested(undefined)}>返回大图</Button>
+    ) : <span role="status">正在加载原图…</span>
+  ) : isUgoira && currentImage.src && animation.error && (
     <Button onClick={animation.retry} title={animation.message ?? undefined}>
       动图加载失败，重试
     </Button>
@@ -462,7 +491,7 @@ export function OnlineViewer() {
         isR18,
         loading: !src && (isUgoira ? animationLoading : !missingPage && !currentImage.error),
         loadingIndicator: animationLoading ? <OnlineUgoiraProgress key={item.illust_id} illustId={item.illust_id} /> : undefined,
-        onError: animation.src ? animation.handleImageError : currentImage.handleImageError,
+        onError: animation.src ? animation.handleImageError : original.src ? original.handleImageError : currentImage.handleImageError,
         error: isUgoira ? !src && animation.error : missingPage || currentImage.error,
         onRetry: isUgoira ? animation.retry : missingPage ? retryPage : currentImage.retry,
       }}

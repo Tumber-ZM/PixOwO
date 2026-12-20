@@ -26,10 +26,17 @@ const item = id => ({ illust_id: id, is_r18: id === 3, url_square: id === 3 ? "s
 let release;
 let releasePrefetch;
 const held = new Promise(done => { releasePrefetch = done; });
+let selectOriginal;
+window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = {
-  transformCallback: () => 1,
+  transformCallback: handler => handler,
   convertFileSrc: path => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600"/>') + "#" + path,
   invoke: async (cmd, args) => {
+    if (cmd === "plugin:event|listen" && args.event === "viewer-original") {
+      check(args.target.label === "main", "原图菜单事件应监听主窗口");
+      selectOriginal = args.handler;
+      return 1;
+    }
     if (cmd === "online_illust_detail") {
       const urls = size => Array.from({ length: item(args.illustId).page_count }, (_, i) => args.illustId + size + (i + 1));
       const thumbnail_urls = urls("t");
@@ -38,6 +45,7 @@ window.__TAURI_INTERNALS__ = {
     }
     if (cmd === "online_image") {
       requests.push(args.url);
+      if (args.url === "1o20") throw Error("original unavailable");
       if (args.url === cdn(1, 360)) throw Error("size unavailable");
       if (args.url === "6p2" || args.url === "6p3") await held;
       if (args.url === "1p30") await new Promise(done => { release = done; });
@@ -49,7 +57,7 @@ window.__TAURI_INTERNALS__ = {
 };
 const open = id => useUi.getState().openOnlineViewer(item(id));
 const image = () => find(".viewer-primary-image");
-const showing = path => image()?.src.endsWith("#" + path) && image().naturalWidth;
+const showing = path => image()?.src.split("#pixowo-original-")[0].endsWith("#" + path) && image().naturalWidth;
 const jump = page => {
   const input = find(".viewer-page-jump input");
   input.focus();
@@ -74,10 +82,21 @@ const jump = page => {
   const dx = after.left + (x - before.left) * after.width / before.width - x;
   const dy = after.top + (y - before.top) * after.height / before.height - y;
   check(Math.hypot(dx, dy) < 1, "缩放锚点偏移 " + [dx,dy]);
+  check(image().src.endsWith("#pixowo-original-1-0"), "当前页应启用原图菜单");
+  const transform = image().style.transform;
+  selectOriginal({ payload: "1-0" });
+  await until(() => showing("1o1"), "菜单切换当前页原图");
+  check(image().style.transform === transform, "切换画质不应复位缩放");
+  check(!requests.includes("1o2"), "不应预取相邻原图");
+  const back = Array.from(document.querySelectorAll("button")).find(b => b.textContent === "返回大图");
+  back.click();
+  await until(() => showing("1p1"), "返回大图");
+  selectOriginal({ payload: "1-0" });
+  await until(() => showing("1o1"), "再次查看原图");
   const input = find(".viewer-page-jump input");
   input.focus();
   input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-  check(document.activeElement !== input && showing("1p1"), "Esc 应取消跳页");
+  check(document.activeElement !== input && showing("1o1"), "Esc 应取消跳页");
   const media = find(".viewer-media");
   media.style.width = "420px";
   await wait(80);
@@ -89,6 +108,12 @@ const jump = page => {
   await until(() => showing("1p20") && [19,21,22,23].every(n => requests.includes("1p" + n)), "跳页和正向预取");
   check(image().style.transform.includes("scale(1)"), "翻页未复位");
   check(!requests.includes("1p18") && !requests.includes("1p24"), "正向范围超限");
+  selectOriginal({ payload: "1-0" });
+  await wait(40);
+  check(showing("1p20"), "忽略旧页的菜单事件");
+  selectOriginal({ payload: "1-19" });
+  await until(() => document.body.textContent.includes("原图加载失败"), "原图失败后提供重试");
+  check(showing("1p20"), "原图失败时保留大图");
   jump(12);
   await until(() => showing("1p12") && [9,10,11,13].every(n => requests.includes("1p" + n)), "反向预取");
   check(!requests.includes("1p8") && !requests.includes("1p14"), "反向范围超限");

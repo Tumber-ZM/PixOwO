@@ -183,11 +183,11 @@ export function ViewerImage({
     },
   }));
 
-  // 换图必须复位，否则上一张的缩放会带到下一张
+  // 切换作品或翻页才复位，同页切换画质时保留缩放和位置
   useLayoutEffect(() => {
     reset();
     metricsRef.current = null;
-  }, [src]);
+  }, [artworkKey, pageIndex]);
 
   // 新 transform 写入后、浏览器绘制前校正边界，避免先越界再跳回。
   useLayoutEffect(() => {
