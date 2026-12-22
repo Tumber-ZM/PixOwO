@@ -129,6 +129,7 @@ pub fn run() {
             commands::online::online_illust_detail,
             commands::online::online_illust_related,
             commands::online::online_image,
+            commands::online::online_save_image,
             commands::online::online_ranking,
             commands::online::online_recommended,
             commands::online::online_reset_client,

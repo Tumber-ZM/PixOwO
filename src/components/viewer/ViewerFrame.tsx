@@ -20,7 +20,7 @@ interface ViewerFrameProps {
   count: number;
   page: number;
   pageCount: number;
-  image: Pick<ComponentProps<typeof ViewerImage>, "src" | "webm" | "isR18" | "loading" | "loadingIndicator" | "error" | "onError" | "onRetry">;
+  image: Pick<ComponentProps<typeof ViewerImage>, "src" | "zoomKey" | "webm" | "isR18" | "loading" | "loadingIndicator" | "error" | "onError" | "onRetry">;
   mediaStatus?: ReactNode;
   thumbnail?: (page: number) => ReactNode;
   error?: string;
