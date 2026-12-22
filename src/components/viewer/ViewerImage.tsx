@@ -14,6 +14,7 @@ export interface ViewerImageHandle {
 interface ViewerImageProps {
   artworkKey: number;
   src: string | null;
+  zoomKey?: string;
   webm?: boolean;
   isR18?: boolean;
   pageIndex: number;
@@ -85,6 +86,7 @@ function clampOffset(
 export function ViewerImage({
   artworkKey,
   src,
+  zoomKey,
   webm,
   isR18,
   pageIndex,
@@ -183,11 +185,12 @@ export function ViewerImage({
     },
   }));
 
-  // 切换作品或翻页才复位，同页切换画质时保留缩放和位置
+  // 默认换源即复位，在线大图和同页原图共用一个缩放标识。
+  const resetKey = zoomKey ?? src;
   useLayoutEffect(() => {
     reset();
     metricsRef.current = null;
-  }, [artworkKey, pageIndex]);
+  }, [resetKey]);
 
   // 新 transform 写入后、浏览器绘制前校正边界，避免先越界再跳回。
   useLayoutEffect(() => {

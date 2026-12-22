@@ -413,7 +413,9 @@ export function OnlineViewer() {
     let active = true;
     const listener = listen<string>("viewer-original", ({ payload }) => {
       if (active && payload === pageKey) setRequested(pageKey);
-    }, { target: "main" }).catch(() => undefined);
+    }, { target: "main" }).catch((error) => {
+      console.warn("无法监听查看原图事件", error);
+    });
     return () => {
       active = false;
       void listener.then((stop) => stop?.());
@@ -421,6 +423,25 @@ export function OnlineViewer() {
   }, [pageKey]);
   const viewingOriginal = !!pageKey && requested === pageKey;
   const original = useOnlineImage(viewingOriginal ? originalUrl : null);
+  // 缓存路径可用时，浏览器可能还在解码。保留大图直到原图可绘制。
+  const [decoded, setDecoded] = useState<string | null>(null);
+  useEffect(() => {
+    setDecoded(null);
+    const source = original.src;
+    if (!source) return;
+    let active = true;
+    const image = new Image();
+    image.src = source;
+    void image.decode().then(
+      () => { if (active) setDecoded(source); },
+      () => { if (active) original.handleImageError(); },
+    );
+    return () => {
+      active = false;
+      image.removeAttribute("src");
+    };
+  }, [original.src, original.handleImageError]);
+  const originalSrc = decoded === original.src ? decoded : null;
   const animation = useOnlineUgoira(isUgoira ? illustId : null);
   // 头像同样要走后端缓存：WebView 直接请求 i.pximg.net 会被 Referer 校验拒绝
   const authorAvatarImage = useOnlineImage(authorAvatar);
@@ -463,12 +484,12 @@ export function OnlineViewer() {
   // 片段只给 WebView2 的右键菜单标识目标，不参与后端缓存或图片请求。
   const largeSrc = currentImage.src && pageKey
     ? `${currentImage.src}#pixowo-original-${pageKey}` : currentImage.src;
-  const src = animation.src ?? original.src ?? largeSrc;
+  const src = animation.src ?? originalSrc ?? largeSrc;
   const animationLoading = isUgoira && !animation.src && !animation.error;
   const mediaStatus = viewingOriginal ? (
     original.error ? (
       <Button onClick={original.retry} title={original.message ?? undefined}>原图加载失败，重试</Button>
-    ) : original.src ? (
+    ) : originalSrc ? (
       <Button onClick={() => setRequested(undefined)}>返回大图</Button>
     ) : <span role="status">正在加载原图…</span>
   ) : isUgoira && currentImage.src && animation.error && (
@@ -488,10 +509,11 @@ export function OnlineViewer() {
       pageCount={pageCount}
       image={{
         src,
+        zoomKey: pageKey,
         isR18,
         loading: !src && (isUgoira ? animationLoading : !missingPage && !currentImage.error),
         loadingIndicator: animationLoading ? <OnlineUgoiraProgress key={item.illust_id} illustId={item.illust_id} /> : undefined,
-        onError: animation.src ? animation.handleImageError : original.src ? original.handleImageError : currentImage.handleImageError,
+        onError: animation.src ? animation.handleImageError : originalSrc ? original.handleImageError : currentImage.handleImageError,
         error: isUgoira ? !src && animation.error : missingPage || currentImage.error,
         onRetry: isUgoira ? animation.retry : missingPage ? retryPage : currentImage.retry,
       }}

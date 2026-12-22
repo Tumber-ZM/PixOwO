@@ -84,14 +84,37 @@ const jump = page => {
   check(Math.hypot(dx, dy) < 1, "缩放锚点偏移 " + [dx,dy]);
   check(image().src.endsWith("#pixowo-original-1-0"), "当前页应启用原图菜单");
   const transform = image().style.transform;
-  selectOriginal({ payload: "1-0" });
+  const decode = HTMLImageElement.prototype.decode;
+  const holdOriginal = async () => {
+    let finish;
+    HTMLImageElement.prototype.decode = function () {
+      if (!this.src.endsWith("#1o1")) return decode.call(this);
+      return new Promise(resolve => { finish = resolve; });
+    };
+    selectOriginal({ payload: "1-0" });
+    await until(() => finish, "开始解码原图");
+    HTMLImageElement.prototype.decode = decode;
+    return finish;
+  };
+  const finishDecode = await holdOriginal();
+  check(showing("1p1") && document.body.textContent.includes("正在加载原图"), "解码前保留大图");
+  finishDecode();
   await until(() => showing("1o1"), "菜单切换当前页原图");
   check(image().style.transform === transform, "切换画质不应复位缩放");
   check(!requests.includes("1o2"), "不应预取相邻原图");
-  const back = Array.from(document.querySelectorAll("button")).find(b => b.textContent === "返回大图");
-  back.click();
+  const back = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "返回大图");
+  back().click();
   await until(() => showing("1p1"), "返回大图");
+  check(image().style.transform === transform, "返回大图保留缩放");
+  HTMLImageElement.prototype.decode = function () {
+    return this.src.endsWith("#1o1") ? Promise.reject(Error("decode failed")) : decode.call(this);
+  };
   selectOriginal({ payload: "1-0" });
+  const retry = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("原图加载失败"));
+  await until(retry, "原图解码失败可重试");
+  check(showing("1p1"), "解码失败保留大图");
+  HTMLImageElement.prototype.decode = decode;
+  retry().click();
   await until(() => showing("1o1"), "再次查看原图");
   const input = find(".viewer-page-jump input");
   input.focus();
@@ -104,9 +127,13 @@ const jump = page => {
   const zoom = find(".viewer-zoom").getBoundingClientRect();
   check(nav.width <= 420 && nav.bottom <= zoom.top, "窄窗口页码导航与缩放控件重叠");
   media.style.width = "";
+  back().click();
+  await until(() => showing("1p1"), "翻页前返回大图");
+  const lateDecode = await holdOriginal();
   jump(20);
   await until(() => showing("1p20") && [19,21,22,23].every(n => requests.includes("1p" + n)), "跳页和正向预取");
   check(image().style.transform.includes("scale(1)"), "翻页未复位");
+  lateDecode();
   check(!requests.includes("1p18") && !requests.includes("1p24"), "正向范围超限");
   selectOriginal({ payload: "1-0" });
   await wait(40);
