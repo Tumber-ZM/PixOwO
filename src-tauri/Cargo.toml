@@ -43,8 +43,6 @@ zeroize = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.39"
-windows-core = "0.62"
 base64 = "0.22"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 

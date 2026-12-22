@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { ContextMenu } from "../common/ContextMenu";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -407,19 +407,10 @@ export function OnlineViewer() {
     ? detail?.original_urls[page] : undefined;
   const pageKey = originalUrl ? `${illustId}-${page}` : undefined;
   const [requested, setRequested] = useState<string>();
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   useEffect(() => {
     setRequested(undefined);
-    if (!pageKey) return;
-    let active = true;
-    const listener = listen<string>("viewer-original", ({ payload }) => {
-      if (active && payload === pageKey) setRequested(pageKey);
-    }, { target: "main" }).catch((error) => {
-      console.warn("无法监听查看原图事件", error);
-    });
-    return () => {
-      active = false;
-      void listener.then((stop) => stop?.());
-    };
+    setMenu(null);
   }, [pageKey]);
   const viewingOriginal = !!pageKey && requested === pageKey;
   const original = useOnlineImage(viewingOriginal ? originalUrl : null);
@@ -481,10 +472,7 @@ export function OnlineViewer() {
   const isR18 = item.is_r18 || detail?.is_r18;
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
-  // 片段只给 WebView2 的右键菜单标识目标，不参与后端缓存或图片请求。
-  const largeSrc = currentImage.src && pageKey
-    ? `${currentImage.src}#pixowo-original-${pageKey}` : currentImage.src;
-  const src = animation.src ?? originalSrc ?? largeSrc;
+  const src = animation.src ?? originalSrc ?? currentImage.src;
   const animationLoading = isUgoira && !animation.src && !animation.error;
   const mediaStatus = viewingOriginal ? (
     original.error ? (
@@ -492,6 +480,8 @@ export function OnlineViewer() {
     ) : originalSrc ? (
       <Button onClick={() => setRequested(undefined)}>返回大图</Button>
     ) : <span role="status">正在加载原图…</span>
+  ) : pageKey && currentImage.src ? (
+    <Button onClick={() => setRequested(pageKey)}>查看原图</Button>
   ) : isUgoira && currentImage.src && animation.error && (
     <Button onClick={animation.retry} title={animation.message ?? undefined}>
       动图加载失败，重试
@@ -518,6 +508,12 @@ export function OnlineViewer() {
         onRetry: isUgoira ? animation.retry : missingPage ? retryPage : currentImage.retry,
       }}
       mediaStatus={mediaStatus}
+      onContextMenu={(event) => {
+        if (!pageKey || !(event.target instanceof HTMLImageElement) ||
+            !event.target.classList.contains("viewer-primary-image")) return;
+        event.preventDefault();
+        setMenu({ x: event.clientX, y: event.clientY });
+      }}
       thumbnail={(index) => {
         const pageUrl = detail?.thumbnail_urls?.[index];
         // A list item may carry a large/original fallback in url_medium.
@@ -682,6 +678,15 @@ export function OnlineViewer() {
           )}
         </div>
       </>)}
-    />
+    >
+      {menu && pageKey && (
+        <ContextMenu {...menu} onClose={() => setMenu(null)} items={[
+          originalSrc ? { label: "返回大图", onSelect: () => setRequested(undefined) }
+            : original.error ? { label: "重试加载原图", onSelect: original.retry }
+            : { label: viewingOriginal ? "正在加载原图…" : "查看原图",
+                disabled: viewingOriginal, onSelect: () => setRequested(pageKey) },
+        ]} />
+      )}
+    </ViewerFrame>
   );
 }

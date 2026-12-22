@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { OnlineViewer } from "./src/components/online/OnlineViewer";
 import { useUi } from "./src/stores/ui";
 import "./src/styles/global.css";
+import "./src/lib/contextMenu";
 
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
 window.addEventListener("error", e => send({ error: e.message }));
@@ -26,17 +27,10 @@ const item = id => ({ illust_id: id, is_r18: id === 3, url_square: id === 3 ? "s
 let release;
 let releasePrefetch;
 const held = new Promise(done => { releasePrefetch = done; });
-let selectOriginal;
-window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = {
-  transformCallback: handler => handler,
+  transformCallback: () => 1,
   convertFileSrc: path => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600"/>') + "#" + path,
   invoke: async (cmd, args) => {
-    if (cmd === "plugin:event|listen" && args.event === "viewer-original") {
-      check(args.target.label === "main", "原图菜单事件应监听主窗口");
-      selectOriginal = args.handler;
-      return 1;
-    }
     if (cmd === "online_illust_detail") {
       const urls = size => Array.from({ length: item(args.illustId).page_count }, (_, i) => args.illustId + size + (i + 1));
       const thumbnail_urls = urls("t");
@@ -57,7 +51,15 @@ window.__TAURI_INTERNALS__ = {
 };
 const open = id => useUi.getState().openOnlineViewer(item(id));
 const image = () => find(".viewer-primary-image");
-const showing = path => image()?.src.split("#pixowo-original-")[0].endsWith("#" + path) && image().naturalWidth;
+const showing = path => image()?.src.endsWith("#" + path) && image().naturalWidth;
+const rightClick = target => target.dispatchEvent(new MouseEvent("contextmenu", {
+  button: 2, clientX: 160, clientY: 120, bubbles: true, cancelable: true,
+}));
+const choose = async label => {
+  check(!rightClick(image()), "主图应取消原生菜单");
+  await until(() => find(".ctx-menu .ctx-item")?.textContent === label, "右键菜单 " + label);
+  find(".ctx-menu .ctx-item").click();
+};
 const jump = page => {
   const input = find(".viewer-page-jump input");
   input.focus();
@@ -82,7 +84,16 @@ const jump = page => {
   const dx = after.left + (x - before.left) * after.width / before.width - x;
   const dy = after.top + (y - before.top) * after.height / before.height - y;
   check(Math.hypot(dx, dy) < 1, "缩放锚点偏移 " + [dx,dy]);
-  check(image().src.endsWith("#pixowo-original-1-0"), "当前页应启用原图菜单");
+  check(!rightClick(document.body), "空白区域禁用原生菜单");
+  check(rightClick(find(".viewer-page-jump input")), "保留输入框原生菜单");
+  const editor = document.createElement("div");
+  editor.contentEditable = "true";
+  editor.innerHTML = "<span>文字</span>";
+  document.body.append(editor);
+  check(rightClick(editor.firstChild), "保留可编辑区域原生菜单");
+  editor.remove();
+  const originalButton = () => Array.from(document.querySelectorAll(".viewer-toolbar-buttons button")).find(b => b.textContent === "查看原图");
+  check(originalButton(), "大图应提供工具栏入口");
   const transform = image().style.transform;
   const decode = HTMLImageElement.prototype.decode;
   const holdOriginal = async () => {
@@ -91,7 +102,7 @@ const jump = page => {
       if (!this.src.endsWith("#1o1")) return decode.call(this);
       return new Promise(resolve => { finish = resolve; });
     };
-    selectOriginal({ payload: "1-0" });
+    await choose("查看原图");
     await until(() => finish, "开始解码原图");
     HTMLImageElement.prototype.decode = decode;
     return finish;
@@ -100,16 +111,17 @@ const jump = page => {
   check(showing("1p1") && document.body.textContent.includes("正在加载原图"), "解码前保留大图");
   finishDecode();
   await until(() => showing("1o1"), "菜单切换当前页原图");
+  check(!originalButton(), "原图不应重复提供入口");
   check(image().style.transform === transform, "切换画质不应复位缩放");
   check(!requests.includes("1o2"), "不应预取相邻原图");
   const back = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "返回大图");
-  back().click();
+  await choose("返回大图");
   await until(() => showing("1p1"), "返回大图");
   check(image().style.transform === transform, "返回大图保留缩放");
   HTMLImageElement.prototype.decode = function () {
     return this.src.endsWith("#1o1") ? Promise.reject(Error("decode failed")) : decode.call(this);
   };
-  selectOriginal({ payload: "1-0" });
+  originalButton().click();
   const retry = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("原图加载失败"));
   await until(retry, "原图解码失败可重试");
   check(showing("1p1"), "解码失败保留大图");
@@ -130,15 +142,16 @@ const jump = page => {
   back().click();
   await until(() => showing("1p1"), "翻页前返回大图");
   const lateDecode = await holdOriginal();
+  rightClick(image());
+  await until(() => find(".ctx-menu .ctx-item")?.disabled, "解码时禁止重复请求");
   jump(20);
   await until(() => showing("1p20") && [19,21,22,23].every(n => requests.includes("1p" + n)), "跳页和正向预取");
   check(image().style.transform.includes("scale(1)"), "翻页未复位");
   lateDecode();
   check(!requests.includes("1p18") && !requests.includes("1p24"), "正向范围超限");
-  selectOriginal({ payload: "1-0" });
   await wait(40);
-  check(showing("1p20"), "忽略旧页的菜单事件");
-  selectOriginal({ payload: "1-19" });
+  check(showing("1p20") && !find(".ctx-menu"), "翻页关闭菜单并忽略旧页解码结果");
+  await choose("查看原图");
   await until(() => document.body.textContent.includes("原图加载失败"), "原图失败后提供重试");
   check(showing("1p20"), "原图失败时保留大图");
   jump(12);

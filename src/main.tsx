@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import "./styles/global.css";
+import "./lib/contextMenu";
 import { CMD, call } from "./lib/ipc";
 
 /** 把前端未捕获错误写进后端运行日志（data/logs/pixowo-*.log）。 */

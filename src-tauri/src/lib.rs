@@ -8,8 +8,6 @@ pub mod migration;
 mod models;
 mod net;
 mod platform;
-#[cfg(windows)]
-mod original_menu;
 
 use tauri::Manager;
 
@@ -73,8 +71,6 @@ pub fn run() {
 
             // 放行图片缓存和用户配置的图片目录。
             allow_image_dir(app.handle());
-            #[cfg(windows)]
-            original_menu::install(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
