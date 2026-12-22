@@ -5,6 +5,7 @@ import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
 
 export interface MenuItem {
   label: string;
+  shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
   onSelect: () => void;
@@ -76,6 +77,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
               onClose();
             }}
           >
+            {item.shortcut && <span aria-hidden="true" className="float-right text-text-3">{item.shortcut}</span>}
             {item.label}
           </button>
         </div>

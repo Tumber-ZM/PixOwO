@@ -1,4 +1,5 @@
-import { ContextMenu } from "../common/ContextMenu";
+import { ContextMenu, type MenuItem } from "../common/ContextMenu";
+import { copyImage } from "../../lib/copyImage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -408,10 +409,17 @@ export function OnlineViewer() {
   const pageKey = originalUrl ? `${illustId}-${page}` : undefined;
   const [requested, setRequested] = useState<string>();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [notice, setNotice] = useState<{ text: string }>();
+  const exportBlocked = useUi(s => s.safeMode && (s.safeModePolicy === "all" || !!item?.is_r18 || !!detail?.is_r18));
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(undefined), 2200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   useEffect(() => {
     setRequested(undefined);
     setMenu(null);
-  }, [pageKey]);
+  }, [pageKey, illustId, page]);
   const viewingOriginal = !!pageKey && requested === pageKey;
   const original = useOnlineImage(viewingOriginal ? originalUrl : null);
   // 缓存路径可用时，浏览器可能还在解码。保留大图直到原图可绘制。
@@ -473,15 +481,50 @@ export function OnlineViewer() {
   const tags =
     detail?.tags ?? item.tags.map((name) => ({ name, translated_name: null as string | null }));
   const src = animation.src ?? originalSrc ?? currentImage.src;
+  const displayedUrl = originalSrc ? originalUrl : currentUrl;
+  const downloadDisabled = !!downloadTask?.control || checkingDownload || downloaded || isOnlineDownloadActive(status);
+  const imageActions: MenuItem[] = [];
+  if (pageKey) {
+    imageActions.push(
+      originalSrc ? { label: "回到大图", onSelect: () => setRequested(undefined) }
+        : original.error ? { label: "重试加载原图", onSelect: original.retry }
+        : viewingOriginal ? { label: "取消加载原图", onSelect: () => setRequested(undefined) }
+        : { label: "查看原图", onSelect: () => setRequested(pageKey) },
+    );
+  }
+  const report = async (action: () => Promise<unknown>, success: string, failure: string) => {
+    try {
+      if (await action() !== false) setNotice({ text: success });
+    } catch {
+      setNotice({ text: failure });
+    }
+  };
+  if (!isUgoira && src && displayedUrl) {
+    imageActions.push(
+      { label: "复制图片", separatorBefore: !!pageKey, disabled: exportBlocked,
+        onSelect: () => void report(() => copyImage(src), "已复制图片", "复制图片失败，请检查剪贴板权限") },
+      { label: "图片另存为…", disabled: exportBlocked,
+        onSelect: () => void report(() => call<boolean>(CMD.onlineSaveImage, {
+          url: displayedUrl, illustId: item.illust_id, page,
+          original: displayedUrl === detail?.original_urls[page],
+        }), "已保存图片", "保存失败，请检查缓存和目标目录") },
+    );
+  }
+  imageActions.push(
+    { label: isBookmarked ? "取消收藏" : "收藏", shortcut: "F", separatorBefore: imageActions.length > 0,
+      disabled: busy, onSelect: () => void toggleBookmark() },
+    { label: downloadState === "idle" ? "下载到本地库" : DOWNLOAD_LABELS[downloadState],
+      disabled: downloadDisabled, onSelect: () => downloadOnlineIllust(item) },
+    { label: "复制作品链接", separatorBefore: true,
+      onSelect: () => void report(() => navigator.clipboard.writeText(
+        `https://www.pixiv.net/artworks/${item.illust_id}`), "已复制作品链接", "复制作品链接失败") },
+    { label: "在浏览器打开", onSelect: () => openIllustPage(item.illust_id) },
+  );
   const animationLoading = isUgoira && !animation.src && !animation.error;
   const mediaStatus = viewingOriginal ? (
     original.error ? (
       <Button onClick={original.retry} title={original.message ?? undefined}>原图加载失败，重试</Button>
-    ) : originalSrc ? (
-      <Button onClick={() => setRequested(undefined)}>返回大图</Button>
-    ) : <span role="status">正在加载原图…</span>
-  ) : pageKey && currentImage.src ? (
-    <Button onClick={() => setRequested(pageKey)}>查看原图</Button>
+    ) : originalSrc ? null : <span role="status">正在加载原图…</span>
   ) : isUgoira && currentImage.src && animation.error && (
     <Button onClick={animation.retry} title={animation.message ?? undefined}>
       动图加载失败，重试
@@ -507,9 +550,9 @@ export function OnlineViewer() {
         error: isUgoira ? !src && animation.error : missingPage || currentImage.error,
         onRetry: isUgoira ? animation.retry : missingPage ? retryPage : currentImage.retry,
       }}
-      mediaStatus={mediaStatus}
+      mediaStatus={<>{notice && <span role="status" className="text-label">{notice.text}</span>}{mediaStatus}</>}
       onContextMenu={(event) => {
-        if (!pageKey || !(event.target instanceof HTMLImageElement) ||
+        if (!(event.target instanceof HTMLImageElement) ||
             !event.target.classList.contains("viewer-primary-image")) return;
         event.preventDefault();
         setMenu({ x: event.clientX, y: event.clientY });
@@ -653,7 +696,7 @@ export function OnlineViewer() {
         />
 
         <div className="viewer-inspector-footer">
-          <Button variant="primary" icon={<Download size={16} />} disabled={!!downloadTask?.control || checkingDownload || downloaded || isOnlineDownloadActive(downloadTask?.status)}
+          <Button variant="primary" icon={<Download size={16} />} disabled={downloadDisabled}
             onClick={() => downloadOnlineIllust(item)}>
             {/* 各状态叠在同一格，由最宽的文案撑开按钮。 */}
             <span className="inline-grid place-items-center whitespace-nowrap">
@@ -679,14 +722,7 @@ export function OnlineViewer() {
         </div>
       </>)}
     >
-      {menu && pageKey && (
-        <ContextMenu {...menu} onClose={() => setMenu(null)} items={[
-          originalSrc ? { label: "返回大图", onSelect: () => setRequested(undefined) }
-            : original.error ? { label: "重试加载原图", onSelect: original.retry }
-            : { label: viewingOriginal ? "正在加载原图…" : "查看原图",
-                disabled: viewingOriginal, onSelect: () => setRequested(pageKey) },
-        ]} />
-      )}
+      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} items={imageActions} />}
     </ViewerFrame>
   );
 }

@@ -790,6 +790,68 @@ fn cache_path(dir: &Path, url: &str) -> PathBuf {
     dir.join(format!("{}{}.{}", Kind::from_url(clean).prefix(), &key[..32], extension))
 }
 
+// 只导出已缓存的当前页。源文件由缓存键定位，目标由系统对话框选择。
+#[tauri::command]
+pub async fn online_save_image(
+    app: tauri::AppHandle,
+    url: String,
+    illust_id: i64,
+    page: u32,
+    original: bool,
+) -> AppResult<bool> {
+    use tauri_plugin_dialog::DialogExt;
+
+    if !is_pixiv_image(&url) || illust_id <= 0 {
+        return Err(AppError::invalid("图片地址或作品 ID 无效"));
+    }
+    let source = cache_path(&online_cache_dir()?, &url);
+    let mut file = std::fs::File::open(&source)?;
+    let mut head = [0; 12];
+    file.read_exact(&mut head)?;
+    let ext = match image::guess_format(&head) {
+        Ok(image::ImageFormat::Jpeg) => "jpg",
+        Ok(image::ImageFormat::Png) => "png",
+        Ok(image::ImageFormat::WebP) => "webp",
+        Ok(image::ImageFormat::Gif) => "gif",
+        _ => return Err(AppError::invalid("缓存图片格式无效")),
+    };
+    let suffix = if original { "" } else { "_large" };
+    let Some(picked) = app.dialog().file()
+        .set_title("图片另存为")
+        .set_file_name(format!("{illust_id}_p{page}{suffix}.{ext}"))
+        .add_filter("图片", &[ext])
+        .blocking_save_file()
+    else {
+        return Ok(false);
+    };
+    let dest = picked.into_path().map_err(|_| AppError::invalid("请选择本地文件"))?;
+    save_cached_image(&mut file, &dest)?;
+    Ok(true)
+}
+
+fn save_cached_image(file: &mut std::fs::File, dest: &Path) -> AppResult<()> {
+    let dir = dest.parent().ok_or_else(|| AppError::invalid("保存路径无效"))?;
+    let mut pending = tempfile::NamedTempFile::new_in(dir)?;
+    file.rewind()?;
+    std::io::copy(file, &mut pending)?;
+    pending.persist(dest).map_err(|err| AppError::io(err.error))?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn save_current_page_preserves_bytes_after_reading_header() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("cache.png");
+    let dest = dir.path().join("42_p1.png");
+    let bytes = include_bytes!("../../icons/32x32.png");
+    std::fs::write(&source, bytes).unwrap();
+    let mut file = std::fs::File::open(&source).unwrap();
+    file.read_exact(&mut [0; 12]).unwrap();
+    save_cached_image(&mut file, &dest).unwrap();
+    assert_eq!(std::fs::read(dest).unwrap(), bytes);
+}
+
 #[tauri::command]
 pub async fn online_image(
     state: tauri::State<'_, OnlineClient>,

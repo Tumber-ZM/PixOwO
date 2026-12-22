@@ -13,6 +13,12 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (ok, msg) => { if (!ok) throw Error(msg); };
 const find = sel => document.querySelector(sel);
 const requests = [];
+const saves = [];
+let link, copied;
+Object.defineProperty(navigator, "clipboard", { value: {
+  writeText: async text => { link = text; },
+  write: async ([entry]) => { copied = await entry.getType("image/png"); },
+}});
 const cdn = (index, size) => "https://i.pximg.net/c/" + size + "x" + size +
   "_70/img-master/img/2025/07/15/12/00/10/4_p" + index + "_master1200.jpg";
 const until = async (test, msg) => {
@@ -31,6 +37,7 @@ window.__TAURI_INTERNALS__ = {
   transformCallback: () => 1,
   convertFileSrc: path => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600"/>') + "#" + path,
   invoke: async (cmd, args) => {
+    if (cmd === "online_save_image") { saves.push(args); return true; }
     if (cmd === "online_illust_detail") {
       const urls = size => Array.from({ length: item(args.illustId).page_count }, (_, i) => args.illustId + size + (i + 1));
       const thumbnail_urls = urls("t");
@@ -55,10 +62,14 @@ const showing = path => image()?.src.endsWith("#" + path) && image().naturalWidt
 const rightClick = target => target.dispatchEvent(new MouseEvent("contextmenu", {
   button: 2, clientX: 160, clientY: 120, bubbles: true, cancelable: true,
 }));
+const menuButtons = () => Array.from(document.querySelectorAll(".ctx-menu .ctx-item"));
+const menuEntry = label => menuButtons().find(b => b.lastChild.textContent === label);
 const choose = async label => {
   check(!rightClick(image()), "主图应取消原生菜单");
-  await until(() => find(".ctx-menu .ctx-item")?.textContent === label, "右键菜单 " + label);
-  find(".ctx-menu .ctx-item").click();
+  await until(() => menuEntry(label), "右键菜单 " + label);
+  check(!menuEntry(label).disabled, "菜单应可用 " + label);
+  menuEntry(label).click();
+  await until(() => !find(".ctx-menu"), "选择后关闭菜单");
 };
 const jump = page => {
   const input = find(".viewer-page-jump input");
@@ -93,7 +104,28 @@ const jump = page => {
   check(rightClick(editor.firstChild), "保留可编辑区域原生菜单");
   editor.remove();
   const originalButton = () => Array.from(document.querySelectorAll(".viewer-toolbar-buttons button")).find(b => b.textContent === "查看原图");
-  check(originalButton(), "大图应提供工具栏入口");
+  check(!originalButton(), "查看原图仅在右键菜单显示");
+  rightClick(image());
+  await until(() => menuButtons().length === 7, "七项菜单");
+  check(menuButtons().map(b => b.lastChild.textContent).join("|") ===
+    "查看原图|复制图片|图片另存为…|收藏|下载到本地库|复制作品链接|在浏览器打开", "菜单分组与顺序");
+  menuEntry("复制作品链接").click();
+  await until(() => link === "https://www.pixiv.net/artworks/1" && !find(".ctx-menu"), "复制作品链接");
+  await choose("复制图片");
+  await until(() => copied, "写入剪贴板");
+  const bitmap = await createImageBitmap(copied);
+  check(bitmap.width === 1200 && bitmap.height === 1600, "复制完整图片");
+  bitmap.close();
+  await choose("图片另存为…");
+  check(saves[0].url === "1p1" && !saves[0].original && saves[0].page === 0, "另存当前页大图");
+  await choose("收藏");
+  await choose("取消收藏");
+  useUi.setState({ safeMode: true, safeModePolicy: "all" });
+  rightClick(image());
+  await until(() => menuEntry("复制图片")?.disabled && menuEntry("图片另存为…")?.disabled, "安全模式禁用导出");
+  menuEntry("复制作品链接").click();
+  useUi.setState({ safeMode: false });
+  await until(() => !find(".ctx-menu"), "关闭安全模式菜单");
   const transform = image().style.transform;
   const decode = HTMLImageElement.prototype.decode;
   const holdOriginal = async () => {
@@ -112,16 +144,20 @@ const jump = page => {
   finishDecode();
   await until(() => showing("1o1"), "菜单切换当前页原图");
   check(!originalButton(), "原图不应重复提供入口");
+  await choose("图片另存为…");
+  check(saves[1].url === "1o1" && saves[1].original, "另存原图");
   check(image().style.transform === transform, "切换画质不应复位缩放");
   check(!requests.includes("1o2"), "不应预取相邻原图");
-  const back = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "返回大图");
-  await choose("返回大图");
+  check(!Array.from(document.querySelectorAll("button")).some(b => /^(返回|回到)大图$/.test(b.textContent)),
+    "查看原图后不应出现独立的回到大图按钮");
+  await choose("回到大图");
   await until(() => showing("1p1"), "返回大图");
+  check(!originalButton(), "回到大图后不应新增工具栏按钮");
   check(image().style.transform === transform, "返回大图保留缩放");
   HTMLImageElement.prototype.decode = function () {
     return this.src.endsWith("#1o1") ? Promise.reject(Error("decode failed")) : decode.call(this);
   };
-  originalButton().click();
+  await choose("查看原图");
   const retry = () => Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("原图加载失败"));
   await until(retry, "原图解码失败可重试");
   check(showing("1p1"), "解码失败保留大图");
@@ -139,11 +175,16 @@ const jump = page => {
   const zoom = find(".viewer-zoom").getBoundingClientRect();
   check(nav.width <= 420 && nav.bottom <= zoom.top, "窄窗口页码导航与缩放控件重叠");
   media.style.width = "";
-  back().click();
+  await choose("回到大图");
   await until(() => showing("1p1"), "翻页前返回大图");
+  const cancelled = await holdOriginal();
+  await choose("取消加载原图");
+  cancelled();
+  await wait(40);
+  check(showing("1p1"), "取消后不应切换原图");
   const lateDecode = await holdOriginal();
   rightClick(image());
-  await until(() => find(".ctx-menu .ctx-item")?.disabled, "解码时禁止重复请求");
+  await until(() => menuEntry("取消加载原图"), "解码时可取消");
   jump(20);
   await until(() => showing("1p20") && [19,21,22,23].every(n => requests.includes("1p" + n)), "跳页和正向预取");
   check(image().style.transform.includes("scale(1)"), "翻页未复位");
