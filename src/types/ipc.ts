@@ -290,6 +290,12 @@ export interface SettingsView {
   safe_mode: boolean;
   theme: string;
   check_update_on_start: boolean;
+  /** Windows 登录时自动启动（只启动程序，不自动开启共享） */
+  launch_at_login: boolean;
+  /** 启动时最小化到托盘 */
+  start_minimized_to_tray: boolean;
+  /** 关闭窗口时最小化到托盘 */
+  close_to_tray: boolean;
   skipped_version: string | null;
   /** 在线模式收藏后自动下载到本地资料库 */
   online_auto_download_on_bookmark: boolean;
@@ -328,6 +334,9 @@ export interface SettingsInput {
   safe_mode?: boolean;
   theme?: string;
   check_update_on_start?: boolean;
+  launch_at_login?: boolean;
+  start_minimized_to_tray?: boolean;
+  close_to_tray?: boolean;
   skipped_version?: string;
   online_auto_download_on_bookmark?: boolean;
   ugoira_webm?: boolean;

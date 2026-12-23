@@ -20,6 +20,12 @@ export interface GeneralSectionProps {
   onPickDirectory: () => void;
   checkOnStart: boolean;
   onCheckOnStartChange: (value: boolean) => void;
+  launchAtLogin: boolean;
+  onLaunchAtLoginChange: (value: boolean) => void;
+  startMinimizedToTray: boolean;
+  onStartMinimizedToTrayChange: (value: boolean) => void;
+  closeToTray: boolean;
+  onCloseToTrayChange: (value: boolean) => void;
 }
 
 interface FfmpegInfo {
@@ -102,6 +108,12 @@ export function GeneralSection({
   onPickDirectory,
   checkOnStart,
   onCheckOnStartChange,
+  launchAtLogin,
+  onLaunchAtLoginChange,
+  startMinimizedToTray,
+  onStartMinimizedToTrayChange,
+  closeToTray,
+  onCloseToTrayChange,
 }: GeneralSectionProps) {
   const theme = useUi((state) => state.theme);
   const setTheme = useUi((state) => state.setTheme);
@@ -155,6 +167,39 @@ export function GeneralSection({
             checked={checkOnStart}
             onChange={onCheckOnStartChange}
             label="启动时检查更新"
+          />
+        </Field>
+      </SectionCard>
+
+      <SectionCard title="Windows 后台运行">
+        <Field
+          label="Windows 登录时启动"
+          description="登录 Windows 后自动启动 PixOwO。只启动程序，不会自动开启局域网共享；共享是否恢复由「远程访问 → 高级设置 → 启动时自动开启共享」单独控制。"
+        >
+          <Switch
+            label="Windows 登录时启动"
+            checked={launchAtLogin}
+            onChange={onLaunchAtLoginChange}
+          />
+        </Field>
+        <Field
+          label="启动时最小化到托盘"
+          description="启动后不显示主窗口，只在通知区域保留托盘图标。托盘创建失败时仍会显示主窗口并提示。"
+        >
+          <Switch
+            label="启动时最小化到托盘"
+            checked={startMinimizedToTray}
+            onChange={onStartMinimizedToTrayChange}
+          />
+        </Field>
+        <Field
+          label="关闭窗口时最小化到托盘"
+          description="点击窗口关闭按钮或按 Alt+F4 后隐藏到托盘，局域网共享和下载任务继续运行。要完全退出，请用托盘菜单的「退出 PixOwO」。"
+        >
+          <Switch
+            label="关闭窗口时最小化到托盘"
+            checked={closeToTray}
+            onChange={onCloseToTrayChange}
           />
         </Field>
       </SectionCard>

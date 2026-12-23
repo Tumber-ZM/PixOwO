@@ -36,11 +36,27 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        // 可见性由本程序的启动/关窗逻辑单独控制：窗口状态插件不再恢复它，
+        // 否则上次可见的状态会把「启动时最小化到托盘」的隐藏窗口重新显示出来。
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        & !tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
         .manage(commands::task::TaskRegistry::default())
+        .manage(commands::remote::Remote::default())
         .manage(commands::StartupNotice::default())
         .manage(commands::online::OnlineClient::default())
         .manage(commands::web_login::WebLoginState::default())
+        .manage(commands::tray::TrayState::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                commands::tray::on_close_requested(window, api);
+            }
+        })
         .setup(|app| {
             // 便携数据目录：先把目录铺好，并把旧的 settings.json 复制过来一份，
             // 避免换到 exe 旁以后图片目录/代理/token 全部丢失（库不迁移）。
@@ -71,9 +87,35 @@ pub fn run() {
 
             // 放行图片缓存和用户配置的图片目录。
             allow_image_dir(app.handle());
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = handle.state::<commands::remote::Remote>().start_saved(true).await;
+            });
+
+            if let Err(error) = commands::settings::repair_autostart() {
+                logging::write("WARN", "autostart", &error.message);
+                commands::tray::warn_autostart(app.handle(), &error.message);
+            }
+
+            // 先建托盘，再决定是否隐藏主窗口：托盘创建失败必须显示窗口并提示。
+            let tray_error = match commands::tray::setup(app.handle()) {
+                Ok(()) => None,
+                Err(error) => {
+                    logging::write("WARN", "tray", &format!("托盘创建失败：{error}"));
+                    Some(error)
+                }
+            };
+            commands::tray::startup_window(app.handle(), tray_error.as_deref());
+            commands::tray::start_status_loop(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::tray::take_tray_notices,
+            commands::remote::start_remote,
+            commands::remote::remote_options,
+            commands::remote::remote_startup,
+            commands::remote::remote_status,
+            commands::remote::stop_remote,
             commands::artworks::batch_delete_artworks,
             commands::artworks::delete_artwork,
             commands::artworks::get_artwork,
@@ -172,16 +214,18 @@ pub fn run() {
             commands::subs::repair_incomplete_images,
             commands::update::check_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app, event| {
+            // 系统注销/关机走 ExitRequested；此后窗口关闭事件不能再被隐藏逻辑拦下。
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                commands::tray::mark_exiting();
+            }
+        });
 }
 
 fn focus_main(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+    commands::tray::show_main(app);
 }
 
 /// asset 协议只需要访问图片。即使用户把图片目录选在数据目录上层，也拒绝读取配置。

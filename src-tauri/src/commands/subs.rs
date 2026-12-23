@@ -209,6 +209,10 @@ pub async fn check_all_bookmark_subs(
     state: State<'_, TaskRegistry>,
     full: Option<bool>,
 ) -> AppResult<SubBatch> {
+    check_enabled(&state, Some(super::task::desktop_events(&app)),full.unwrap_or(false)).await
+}
+
+pub async fn check_enabled(state:&TaskRegistry, events:Option<super::task::TaskEvents>,full:bool)->AppResult<SubBatch>{
     let ids: Vec<i64> = {
         let conn = open_library()?;
         let mut stmt = conn.prepare(
@@ -225,10 +229,10 @@ pub async fn check_all_bookmark_subs(
         ));
     }
 
-    let Some(task) = state.begin_with_app(TaskKind::Subs, "准备检查订阅…", &app) else {
+    let Some(task) = state.begin_inner(TaskKind::Subs, "准备检查订阅…", events) else {
         return Err(AppError::invalid("已有任务在运行"));
     };
-    let outcome = run_checks(&task, ids, full.unwrap_or(false)).await;
+    let outcome = run_checks(&task, ids, full).await;
     finish_subs(&task, &outcome);
     outcome
 }

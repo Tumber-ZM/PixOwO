@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { TaskProgress } from "./components/scan/TaskProgress";
 import { ToastHost } from "./components/ui";
 import { NotificationStack } from "./components/ui/NotificationStack";
@@ -9,11 +10,18 @@ import { Dialog } from "./components/dialog/Dialog";
 import { ModeSwitch } from "./components/layout/ModeSwitch";
 import { SettingsPanel } from "./components/settings/SettingsPanel";
 import { applyTheme, watchSystemTheme } from "./lib/theme";
-import { CMD, call } from "./lib/ipc";
+import { CMD, EVENT, call } from "./lib/ipc";
 import { taskIpc } from "./lib/ipcTyped";
 import { refreshMuteRules } from "./lib/mute";
 import { isTaskActive, useUi } from "./stores/ui";
 import type { SettingsView } from "./types/ipc";
+
+interface TrayNoticePayload {
+  title?: string;
+  message?: string;
+  tone?: string;
+  section?: string;
+}
 
 export default function App() {
   const theme = useUi((state) => state.theme);
@@ -30,6 +38,39 @@ export default function App() {
   useLayoutEffect(() => {
     document.documentElement.dataset.safeMode = safeMode ? safeModePolicy : "off";
   }, [safeMode, safeModePolicy]);
+
+  // 托盘菜单的提示：需要时打开对应设置页或弹出 toast（主窗口隐藏时也照常送达）。
+  useEffect(() => {
+    let disposed = false;
+    let stop: (() => void) | undefined;
+    const drain = () => {
+      if (disposed) return;
+      void call<TrayNoticePayload[]>(CMD.takeTrayNotices).then(notices => {
+        for (const notice of notices) {
+          const ui = useUi.getState();
+          if (notice.section === "remote") ui.setSettingsOpen(true, "remote");
+          if (notice.section === "imported") ui.markArtworkImported();
+          if (notice.message) {
+            ui.pushToast({
+              title: notice.title ?? "PixOwO",
+              detail: notice.message,
+              tone: notice.tone === "error" ? "error" : "info",
+            });
+          }
+        }
+      }).catch(() => undefined);
+    };
+    void listen(EVENT.trayNotice, drain)
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else { stop = unlisten; drain(); }
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      stop?.();
+    };
+  }, []);
 
   // 屏蔽规则只存后端：启动拉一次，在线列表据此过滤
   useEffect(() => {

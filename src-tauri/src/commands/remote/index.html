@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PixOwO · 远程图库</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1100px;background:#f5f6fa;color:#222637;font:15px system-ui,sans-serif;padding:0 16px 36px}
+header,form,nav{display:flex;align-items:center;gap:10px}header{padding:22px 0;justify-content:space-between}strong{font-size:23px;letter-spacing:-1px}strong span{color:#4960d8}
+a,small,#hint{color:#626c84}a{font-size:13px}button,input{border:0;border-radius:12px;font:inherit;min-height:44px;padding:0 16px}
+input{background:white;flex:1;min-width:0;font-size:16px}button{cursor:pointer;color:white;background:#445ac9}button:disabled{opacity:.4}
+#login{background:#e6eaff;padding:24px;border-radius:20px;max-width:440px;margin:10vh auto}h2{margin:0}p{line-height:1.65}
+#grid{columns:2;column-gap:12px}@media(min-width:650px){#grid{columns:4}}
+.card{width:100%;background:white;color:inherit;text-align:left;overflow:hidden;padding:0 0 12px;margin:0 0 12px;break-inside:avoid}
+.card>*{display:block}.card b,.card small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:7px 12px 0}
+img,video{width:100%;background:#e6eaff}nav{justify-content:center;margin:16px 0}
+dialog{background:#10131b;color:white;width:100%;height:100%;max-width:none;max-height:none;padding:12px;border:none}
+dialog header{padding:4px 0 12px}#name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stage{display:grid;place-items:center;height:70dvh}#stage>*{max-height:70dvh;object-fit:contain;background:transparent}
+#tags{overflow-wrap:anywhere;color:#bec6dc;font-size:13px}body:has(dialog[open]){overflow:hidden}
+[hidden]{display:none!important}
+</style></head><body>
+<header><strong>Pix<span>OwO</span></strong><small>只读图库</small></header>
+<section id="login" hidden><h2>连接电脑图库</h2><p>输入电脑端设置的图库访问密码。</p>
+<form id="loginForm"><input aria-label="访问密码" type="password" autocomplete="current-password" maxlength="128" required placeholder="访问密码"><button>连接</button></form></section>
+<section id="gallery" hidden><form id="search"><input aria-label="搜索作品" type="search" placeholder="标题、画师、标签或 ID" maxlength="100"><button>搜索</button></form></section>
+<p id="hint" role="status">正在连接…</p><main id="grid"></main>
+<nav id="pages" hidden><button>上一页</button><span></span><button>下一页</button></nav>
+<dialog><header><b id="name"></b><button id="close">关闭</button></header><div id="stage"></div>
+<nav id="slides"><button>上一张</button><span></span><button>下一张</button></nav><p id="tags"></p></dialog>
+<script src="/viewer.js"></script></body></html>

@@ -99,6 +99,10 @@ struct SettingsFile {
     safe_mode: Option<bool>,
     thumbnail_size: Option<u32>,
     check_update_on_start: Option<bool>,
+    launch_at_login: Option<bool>,
+    registered_command: Option<String>,
+    start_minimized_to_tray: Option<bool>,
+    close_to_tray: Option<bool>,
     skipped_version: Option<String>,
     #[serde(default)]
     online_auto_download_on_bookmark: Option<bool>,
@@ -409,6 +413,9 @@ fn to_view(file: &SettingsFile) -> SettingsView {
         safe_mode: file.safe_mode.unwrap_or(false),
         theme: file.theme.clone().unwrap_or_else(|| "system".to_string()),
         check_update_on_start: file.check_update_on_start.unwrap_or(true),
+        launch_at_login: file.launch_at_login.unwrap_or(false),
+        start_minimized_to_tray: file.start_minimized_to_tray.unwrap_or(false),
+        close_to_tray: file.close_to_tray.unwrap_or(false),
         skipped_version: file.skipped_version.clone(),
         online_auto_download_on_bookmark: file.online_auto_download_on_bookmark.unwrap_or(false),
         ugoira_webm: file.ugoira_webm.unwrap_or(false),
@@ -607,9 +614,20 @@ fn apply_online_content_filters(
     Ok(())
 }
 
-/// 把一次设置提交应用到 settings.json：读、改、写在同一把锁里完成，
-/// 避免和换票轮换 / 网页登录写回互相覆盖。
-fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)> {
+/// 仅修复已授权的便携版路径，不接管其他副本。
+pub fn repair_autostart() -> AppResult<()> {
+    let _guard = lock_settings_io();
+    let mut file = read_file()?;
+    if !file.launch_at_login.unwrap_or(false) { return Ok(()); }
+    let previous = file.registered_command.clone();
+    super::autostart::repair(previous.as_deref(), |command| {
+        file.registered_command = command;
+        write_file(&file)
+    })
+}
+
+/// 在同一把锁内读改写，避免覆盖登录或令牌轮换。
+fn apply_settings_input(input: SettingsInput, confirmed: Option<String>) -> AppResult<(SettingsFile, bool)> {
     let _guard = lock_settings_io();
     let mut file = read_file()?;
     // 只有这次真的提交了新 token 才触发「自动订阅自己」：
@@ -694,6 +712,16 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
     if let Some(value) = input.check_update_on_start {
         file.check_update_on_start = Some(value);
     }
+    let previous_enabled = file.launch_at_login.unwrap_or(false);
+    if let Some(value) = input.launch_at_login {
+        file.launch_at_login = Some(value);
+    }
+    if let Some(value) = input.start_minimized_to_tray {
+        file.start_minimized_to_tray = Some(value);
+    }
+    if let Some(value) = input.close_to_tray {
+        file.close_to_tray = Some(value);
+    }
     if let Some(value) = input.skipped_version {
         file.skipped_version = non_empty(Some(value));
     }
@@ -710,7 +738,16 @@ fn apply_settings_input(input: SettingsInput) -> AppResult<(SettingsFile, bool)>
         apply_online_content_filters(&mut file, update)?;
     }
 
-    write_file(&file)?;
+    let enabled = file.launch_at_login.unwrap_or(false);
+    if enabled != previous_enabled {
+        let previous = file.registered_command.clone();
+        super::autostart::save(enabled, previous.as_deref(), confirmed, |command| {
+            file.registered_command = command;
+            write_file(&file)
+        })?;
+    } else {
+        write_file(&file)?;
+    }
     Ok((file, token_saved))
 }
 
@@ -719,7 +756,23 @@ pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppRe
     use tauri::Manager;
 
     let cache_limit = input.online_cache_mb;
-    let (file, token_saved) = apply_settings_input(input)?;
+    let confirmed = None;
+    #[cfg(windows)]
+    let confirmed = if input.launch_at_login == Some(true) && !view()?.launch_at_login {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+        let existing = super::autostart::conflict()?;
+        if existing.is_some() {
+            let dialog = app.dialog().message("检测到另一个 PixOwO 登录启动项，是否改为启动当前版本？")
+                .title("Windows 登录时启动")
+                .buttons(MessageDialogButtons::OkCancelCustom("使用当前版本".into(), "取消".into()));
+            if !tauri::async_runtime::spawn_blocking(move || dialog.blocking_show()).await
+                .map_err(|_| AppError::internal("无法确认登录启动项"))? {
+                return Err(AppError::invalid("已取消保存，原启动项未改变"));
+            }
+        }
+        existing
+    } else { confirmed };
+    let (file, token_saved) = apply_settings_input(input, confirmed)?;
     if let Some(mb) = cache_limit {
         app.state::<super::online::OnlineClient>().set_cache_limit(mb);
     }
@@ -853,6 +906,9 @@ mod tests {
         assert_eq!(view.online_cache_mb, 512);
         assert_eq!(view.theme, "system");
         assert!(view.check_update_on_start, "更新检查默认开启");
+        assert!(!view.launch_at_login, "登录自启默认关闭");
+        assert!(!view.start_minimized_to_tray, "启动时最小化到托盘默认关闭");
+        assert!(!view.close_to_tray, "关闭到托盘默认关闭");
         assert!(!view.online_auto_download_on_bookmark);
         assert!(view.skipped_version.is_none());
     }

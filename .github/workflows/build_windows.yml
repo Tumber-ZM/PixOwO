@@ -50,6 +50,8 @@ jobs:
           name: PixOwO-Windows-x64
           path: |
             src-tauri/target/release/PixOwO.exe
+            REMOTE_NOTICES.txt
+            LICENSE
             SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

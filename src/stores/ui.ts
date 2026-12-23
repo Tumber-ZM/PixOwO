@@ -23,7 +23,7 @@ export type ViewKey = "gallery" | "authors" | "tags" | "favorites" | "bookmarkSu
 export type PageSearchKey = "authors" | "tags" | "favorites" | "bookmarkSubs";
 export type Theme = "light" | "dark" | "system";
 export type TriState = "all" | "hide" | "only";
-export type SettingsSection = "general" | "network" | "browse" | "storage" | "about";
+export type SettingsSection = "general" | "network" | "browse" | "storage" | "remote" | "about";
 
 export interface ArtworkFilters {
   r18: TriState;

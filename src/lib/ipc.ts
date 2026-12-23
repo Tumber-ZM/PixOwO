@@ -4,6 +4,11 @@ import type { AppError } from "../types/ipc";
 
 /** command 名唯一真源。T08 用 scripts/check-ipc.mjs 与 Rust 侧求差。 */
 export const CMD = {
+  startRemote: "start_remote",
+  remoteOptions: "remote_options",
+  remoteStartup: "remote_startup",
+  remoteStatus: "remote_status",
+  stopRemote: "stop_remote",
   listArtworks: "list_artworks",
   refreshArtworks: "refresh_artworks",
   searchArtworks: "search_artworks",
@@ -59,6 +64,7 @@ export const CMD = {
   syncArtworks: "sync_artworks",
   regenerateThumbnails: "regenerate_thumbnails",
   repairIncompleteImages: "repair_incomplete_images",
+  takeTrayNotices: "take_tray_notices",
   takeStartupNotice: "take_startup_notice",
   importLegacy: "import_legacy",
   appInfo: "app_info",
@@ -112,6 +118,7 @@ export const CMD = {
 export const EVENT = {
   taskProgress: "task-progress",
   webLoginResult: "web-login-result",
+  trayNotice: "tray-notice",
 } as const;
 
 /**

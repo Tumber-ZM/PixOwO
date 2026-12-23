@@ -153,6 +153,12 @@ impl Default for Inner {
     }
 }
 
+pub type TaskEvents = Arc<dyn Fn(&TaskProgress) + Send + Sync>;
+pub fn desktop_events(app:&AppHandle)->TaskEvents {
+    let handle = app.clone();
+    Arc::new(move |progress| { let _ = handle.emit(TASK_EVENT,progress); })
+}
+
 impl TaskRegistry {
     /// 开始一次任务；同类（或共用槽位）任务已在跑时返回 None。
     ///
@@ -169,14 +175,14 @@ impl TaskRegistry {
         message: impl Into<String>,
         app: &AppHandle,
     ) -> Option<TaskSlot<'_>> {
-        self.begin_inner(kind, message, Some(app.clone()))
+        self.begin_inner(kind, message, Some(desktop_events(app)))
     }
 
-    fn begin_inner(
+    pub(super) fn begin_inner(
         &self,
         kind: TaskKind,
         message: impl Into<String>,
-        app: Option<AppHandle>,
+        app: Option<TaskEvents>,
     ) -> Option<TaskSlot<'_>> {
         let mut inner = self.inner.lock().ok()?;
         if inner.slots.contains_key(kind.slot()) {
@@ -248,7 +254,7 @@ impl TaskRegistry {
         };
 
         if let Some(payload) = payload {
-            emit(app, &payload);
+            emit(app.map(desktop_events).as_ref(), &payload);
         }
         true
     }
@@ -291,7 +297,7 @@ pub struct TaskSlot<'a> {
     id: u64,
     kind: TaskKind,
     cancel: Arc<AtomicBool>,
-    app: Option<AppHandle>,
+    app: Option<TaskEvents>,
 }
 
 impl TaskSlot<'_> {
@@ -386,7 +392,7 @@ impl Drop for TaskSlot<'_> {
 pub struct TaskHandle {
     inner: Arc<Mutex<Inner>>,
     id: u64,
-    app: Option<AppHandle>,
+    app: Option<TaskEvents>,
 }
 
 impl TaskHandle {
@@ -484,9 +490,9 @@ fn finish_record(
     Some(payload)
 }
 
-fn emit(app: Option<&AppHandle>, progress: &TaskProgress) {
+fn emit(app: Option<&TaskEvents>, progress: &TaskProgress) {
     if let Some(app) = app {
-        let _ = app.emit(TASK_EVENT, progress);
+        app(progress);
     }
 }
 
@@ -740,4 +746,20 @@ mod tests {
             "最近结束的任务也要在快照里，供前端恢复结果"
         );
     }
+}
+#[cfg(test)]
+#[test]
+fn headless_events_keep_subscription_slot_exclusive() {
+    let registry=TaskRegistry::default();
+    let events=Arc::new(Mutex::new(Vec::new()));
+    let target=events.clone();
+    let task=registry.begin_inner(TaskKind::Subs,"start",Some(Arc::new(move |progress|{
+        target.lock().unwrap().push(progress.clone());
+    }))).unwrap();
+    assert!(registry.begin(TaskKind::Subs,"duplicate").is_none());
+    assert!(registry.begin(TaskKind::Repair,"conflict").is_none());
+    task.succeed(String::from("finished"));
+    drop(task);
+    assert!(registry.begin(TaskKind::Subs,"again").is_some());
+    assert_eq!(events.lock().unwrap().len(),2);
 }

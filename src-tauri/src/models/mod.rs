@@ -243,6 +243,12 @@ pub struct SettingsView {
     pub theme: String,
     /// 启动时自动检查更新
     pub check_update_on_start: bool,
+    /// Windows 登录时自动启动
+    pub launch_at_login: bool,
+    /// 启动时最小化到托盘
+    pub start_minimized_to_tray: bool,
+    /// 关闭窗口时最小化到托盘
+    pub close_to_tray: bool,
     /// 用户点过「忽略此版本」时记下的版本号
     pub skipped_version: Option<String>,
     /// 在线模式收藏作品后自动下载到本地资料库
@@ -283,6 +289,9 @@ pub struct SettingsInput {
     pub safe_mode: Option<bool>,
     pub theme: Option<String>,
     pub check_update_on_start: Option<bool>,
+    pub launch_at_login: Option<bool>,
+    pub start_minimized_to_tray: Option<bool>,
+    pub close_to_tray: Option<bool>,
     pub skipped_version: Option<String>,
     pub online_auto_download_on_bookmark: Option<bool>,
     pub ugoira_webm: Option<bool>,

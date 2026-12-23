@@ -23,16 +23,20 @@ import type {
   UpdateInfo,
 } from "../../types/ipc";
 import { AboutSection } from "./sections/AboutSection";
+import { lazy, Suspense } from "react";
 import { BrowseSection } from "./sections/BrowseSection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { NetworkSection } from "./sections/NetworkSection";
 import { StorageSection } from "./sections/StorageSection";
+
+const RemoteSection = lazy(() => import("./sections/RemoteSection"));
 
 const TABS = [
   { key: "general", label: "通用" },
   { key: "network", label: "网络与账号" },
   { key: "browse", label: "浏览与内容" },
   { key: "storage", label: "存储与备份" },
+  { key: "remote", label: "远程访问" },
   { key: "about", label: "关于" },
 ] as const;
 
@@ -51,6 +55,9 @@ interface SettingsSnapshot {
   onlineDelay: string;
   cacheLimit: string;
   checkOnStart: boolean;
+  launchAtLogin: boolean;
+  startMinimizedToTray: boolean;
+  closeToTray: boolean;
   ugoiraWebm: boolean;
   ffmpegDir: string;
   autoDownloadOnBookmark: boolean;
@@ -198,6 +205,9 @@ export function SettingsPanel() {
   const [ffmpegDir, setFfmpegDir] = useState("");
   const [ugoiraWebm, setUgoiraWebm] = useState(false);
   const [checkOnStart, setCheckOnStart] = useState(true);
+  const [launchAtLogin, setLaunchAtLogin] = useState(false);
+  const [startMinimizedToTray, setStartMinimizedToTray] = useState(false);
+  const [closeToTray, setCloseToTray] = useState(false);
 
   const accountRequest = useRef(0);
   /** 账号列表与当前账号状态一起刷新。旧 token 账号在首次识别后补上 Pixiv ID。 */
@@ -249,6 +259,9 @@ export function SettingsPanel() {
         setOnlineConcurrency(String(view.online_concurrency));
         setOnlineDelay(String(view.online_api_delay_ms));
         setCheckOnStart(view.check_update_on_start);
+        setLaunchAtLogin(view.launch_at_login);
+        setStartMinimizedToTray(view.start_minimized_to_tray);
+        setCloseToTray(view.close_to_tray);
         setUgoiraWebm(view.ugoira_webm);
         setFfmpegDir(view.ffmpeg_dir ?? "");
         setAutoDownloadOnBookmark(view.online_auto_download_on_bookmark);
@@ -272,6 +285,9 @@ export function SettingsPanel() {
           ugoiraWebm: view.ugoira_webm,
           ffmpegDir: view.ffmpeg_dir ?? "",
           checkOnStart: view.check_update_on_start,
+          launchAtLogin: view.launch_at_login,
+          startMinimizedToTray: view.start_minimized_to_tray,
+          closeToTray: view.close_to_tray,
           autoDownloadOnBookmark: view.online_auto_download_on_bookmark,
         });
       })
@@ -337,6 +353,9 @@ export function SettingsPanel() {
         online_cache_mb: limit,
         online_api_delay_ms: Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600))),
         check_update_on_start: checkOnStart,
+        launch_at_login: launchAtLogin,
+        start_minimized_to_tray: startMinimizedToTray,
+        close_to_tray: closeToTray,
         ugoira_webm: ugoiraWebm,
         ffmpeg_dir: ffmpegDir,
         online_auto_download_on_bookmark: autoDownloadOnBookmark,
@@ -371,6 +390,9 @@ export function SettingsPanel() {
         cacheLimit,
         onlineDelay: String(Math.min(2000, Math.max(200, Math.floor(Number(onlineDelay) || 600)))),
         checkOnStart,
+        launchAtLogin,
+        startMinimizedToTray,
+        closeToTray,
         ugoiraWebm,
         ffmpegDir,
         autoDownloadOnBookmark,
@@ -411,6 +433,9 @@ export function SettingsPanel() {
       ugoiraWebm !== snapshot.ugoiraWebm ||
       ffmpegDir !== snapshot.ffmpegDir ||
       checkOnStart !== snapshot.checkOnStart ||
+      launchAtLogin !== snapshot.launchAtLogin ||
+      startMinimizedToTray !== snapshot.startMinimizedToTray ||
+      closeToTray !== snapshot.closeToTray ||
       autoDownloadOnBookmark !== snapshot.autoDownloadOnBookmark ||
       // token 输入框留空表示「不新增账号」，填了就是未保存的改动
       token.trim() !== "");
@@ -433,6 +458,9 @@ export function SettingsPanel() {
     setUgoiraWebm(snapshot.ugoiraWebm);
     setFfmpegDir(snapshot.ffmpegDir);
     setCheckOnStart(snapshot.checkOnStart);
+    setLaunchAtLogin(snapshot.launchAtLogin);
+    setStartMinimizedToTray(snapshot.startMinimizedToTray);
+    setCloseToTray(snapshot.closeToTray);
     setAutoDownloadOnBookmark(snapshot.autoDownloadOnBookmark);
     setToken("");
     setError(null);
@@ -711,6 +739,12 @@ export function SettingsPanel() {
             onPickDirectory={() => void pick()}
             checkOnStart={checkOnStart}
             onCheckOnStartChange={setCheckOnStart}
+            launchAtLogin={launchAtLogin}
+            onLaunchAtLoginChange={setLaunchAtLogin}
+            startMinimizedToTray={startMinimizedToTray}
+            onStartMinimizedToTrayChange={setStartMinimizedToTray}
+            closeToTray={closeToTray}
+            onCloseToTrayChange={setCloseToTray}
           />
         );
       case "network":
@@ -784,6 +818,8 @@ export function SettingsPanel() {
             onRelink={() => void relinkNow()}
           />
         );
+      case "remote":
+        return <Suspense fallback="正在读取共享状态…"><RemoteSection /></Suspense>;
       case "about":
         return (
           <AboutSection

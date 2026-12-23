@@ -24,7 +24,9 @@ tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "default-tls"] }
-tokio = { version = "1", features = ["time", "fs", "sync"] }
+tokio = { version = "1", features = ["time", "fs", "sync", "net", "io-util"] }
+httparse = "1"
+http-range = "0.1"
 getrandom = "0.3"
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
@@ -44,7 +46,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 
 [target.'cfg(windows)'.dependencies]
 base64 = "0.22"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_System_Registry", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
 
 # 本机 MSVC 14.44 编译 bundled SQLite 时，cl.exe 带 `-Z7` 会报
 # D8050（cannot execute 'c1.dll': failed to get command line into debug records）。
