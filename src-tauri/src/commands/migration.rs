@@ -360,6 +360,10 @@ fn read_bundle(data: &Path, zip_path: &Path, relink: bool) -> AppResult<BundleIm
 }
 
 #[cfg(test)]
+#[path = "portable_rehearsal.rs"]
+mod portable_rehearsal;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
