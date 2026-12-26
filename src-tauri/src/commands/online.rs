@@ -155,7 +155,7 @@ pub(super) fn client(state: &OnlineClient) -> AppResult<Arc<PixivClient>> {
 
 fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     if !path.is_file() {
         db::init(&path)?;
@@ -681,7 +681,7 @@ async fn run_download(state: &OnlineClient, transfer: &Transfer) -> AppResult<On
         let client = client(state)?;
         let data: IllustData = client.illust_detail(illust_id).await?;
         download::fetch_and_import(
-            &client, &mut conn, &paths::data_dir()?, &source_root, &data, &transfer.stop,
+            &client, &mut conn, &paths::library_data_dir()?, &source_root, &data, &transfer.stop,
             &download::DownloadOptions { webm: settings.ugoira_webm, progress: Some(transfer), subscription: None },
         ).await?
     };

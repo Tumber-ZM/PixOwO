@@ -25,12 +25,15 @@ fn in_scope(path: &Path, options: &ScanOptions) -> bool {
         && (options.recursive || path.parent() == Some(options.root.as_path()))
         && relative.components().all(|part| {
             matches!(part, Component::Normal(name)
-            if !name.to_string_lossy().starts_with(".pixowo-ugoira-"))
+            if !crate::library::media::reserved(&name.to_string_lossy()))
         })
 }
 
 // 父目录无法读取时不能把整批记录视为已删除，例如移动磁盘离线或目录权限变化。
-fn absent(path: &Path) -> std::io::Result<bool> {
+fn absent(root: &Path, path: &Path) -> std::io::Result<bool> {
+    crate::library::media::MediaRoot::new(root)
+        .and_then(|base| base.resolve(path, false))
+        .map_err(std::io::Error::other)?;
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -66,7 +69,7 @@ pub(super) fn review(
         if seen.contains(path) || !in_scope(path, options) {
             continue;
         }
-        match absent(path) {
+        match absent(&options.root, path) {
             Ok(true) => report.missing.push(MissingFile {
                 id: row.get(0)?,
                 artwork_id: row.get(1)?,
@@ -93,6 +96,53 @@ pub(super) fn review(
     Ok(())
 }
 
+// Replacing the configured root leaves the old absolute paths outside scan
+// scope. Only accept one unchanged relative suffix, never a filename guess.
+// The caller has already matched Pixiv ID, page and the complete SHA-256.
+fn moved_root(
+    old: &Path,
+    new: &Path,
+    options: &ScanOptions,
+    scanned: &HashSet<&Path>,
+) -> bool {
+    if !options.recursive || !old.is_absolute() || old.starts_with(&options.root)
+        || old.components().any(|c| c == Component::ParentDir)
+        || old.iter().any(|part| crate::library::media::reserved(&part.to_string_lossy()))
+    {
+        return false;
+    }
+    let Ok(relative) = new.strip_prefix(&options.root) else { return false };
+    if !old.ends_with(relative) || !scanned.contains(relative) {
+        return false;
+    }
+    let mut matches = old.ancestors().skip(1).filter(|base| {
+        old.strip_prefix(base).is_ok_and(|suffix| scanned.contains(suffix))
+    });
+    let Some(previous) = matches.next() else { return false };
+    if matches.next().is_some() || previous.parent().is_none() {
+        return false;
+    }
+    // Unavailable drives, links and access errors are not proof of a move.
+    #[cfg(windows)]
+    if !matches!(old.components().next(), Some(Component::Prefix(p))
+        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))) {
+        return false;
+    }
+    let mut missing = false;
+    for parent in previous.ancestors() {
+        match crate::library::probe::entry(parent) {
+            Ok(None) => missing = true,
+            Ok(Some(m)) if missing && m.is_dir() => {
+                return std::fs::read_dir(parent).is_ok()
+                    && crate::library::media::MediaRoot::new(&options.root)
+                        .ok().and_then(|root| root.existing(new)).is_some();
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 // 只有作品、页码及内容都相符且原路径已失效时才重连，保留原记录与收藏关系。
 pub(super) fn relink(
     conn: &Connection,
@@ -101,6 +151,7 @@ pub(super) fn relink(
     page: i64,
     hash: &str,
     new_path: &str,
+    scanned: &HashSet<&Path>,
 ) -> AppResult<bool> {
     let old: Option<(i64, i64, String)> = conn
         .query_row(
@@ -114,7 +165,8 @@ pub(super) fn relink(
         return Ok(false);
     };
     let path = Path::new(&path);
-    if !in_scope(path, options) || !matches!(path.try_exists(), Ok(false)) {
+    let absent_here = in_scope(path, options) && matches!(absent(&options.root, path), Ok(true));
+    if !absent_here && !moved_root(path, Path::new(new_path), options, scanned) {
         return Ok(false);
     }
     let tx = conn.unchecked_transaction()?;
@@ -149,7 +201,7 @@ pub(super) fn cleanup(
             return Err(AppError::cancelled());
         }
         let path = Path::new(&entry.path);
-        if !in_scope(path, options) || !matches!(absent(path), Ok(true)) {
+        if !in_scope(path, options) || !matches!(absent(&options.root, path), Ok(true)) {
             return Err(stale());
         }
         groups
@@ -211,12 +263,22 @@ pub(super) fn cleanup(
     if cancel.load(Ordering::Relaxed) {
         return Err(AppError::cancelled());
     }
+    // Recheck after building the transaction: a drive may have disappeared
+    // or the user may have restored a file while the review dialog was open.
+    for item in entries {
+        if !matches!(absent(&options.root, Path::new(&item.path)), Ok(true)) {
+            return Err(stale());
+        }
+    }
     tx.commit()?;
     for (id, path) in covers {
         let target = data_dir
             .join("thumbnails")
             .join(thumbnails::thumbnail_name(id));
-        let _ = thumbnails::replace_thumbnail(Path::new(&path), &target);
+        if let Some(file) = crate::library::media::MediaRoot::new(&options.root)
+            .ok().and_then(|root| root.existing(Path::new(&path))) {
+            let _ = thumbnails::replace_thumbnail(&file, &target);
+        }
     }
     Ok(())
 }
@@ -260,6 +322,84 @@ mod tests {
             .save(&path)
             .unwrap();
         path
+    }
+
+    #[test]
+    fn internal_assets_are_not_scanned_relinked_or_cleaned() {
+        let (dir, conn, options) = fixture();
+        let file = write(&options, "12345678.png", 1);
+        run(&conn, &options);
+        let hidden = options.root.join("nested/.PiXoWo/thumbnails");
+        std::fs::create_dir_all(&hidden).unwrap();
+        std::fs::rename(&file, hidden.join("12345678.png")).unwrap();
+        std::fs::create_dir(options.root.join(".pixowo")).unwrap();
+        write(&options, ".pixowo/avatar.png", 8);
+        let report = run(&conn, &options);
+        assert_eq!((report.scanned, report.relinked, report.missing.len()), (0, 0, 1));
+        let mut forged = report.missing;
+        forged[0].path = hidden.join("lost.png").to_string_lossy().into_owned();
+        assert!(cleanup(&conn, dir.path(), &options, &forged, &AtomicBool::new(false)).is_err());
+        assert_eq!(count(&conn, "images"), 1);
+    }
+
+    #[test]
+    fn relocating_gallery_preserves_pages_cover_and_favorites() {
+        let (dir, conn, mut options) = fixture();
+        std::fs::create_dir(options.root.join("nested")).unwrap();
+        write(&options, "nested/12345678_p0.png", 1);
+        write(&options, "nested/12345678_p1.png", 2);
+        run(&conn, &options);
+        conn.execute_batch(
+            "INSERT INTO favorites(name) VALUES ('test');
+             INSERT INTO favorite_artworks(favorite_id, artwork_id)
+             SELECT last_insert_rowid(), id FROM artworks;",
+        ).unwrap();
+        let rows = || {
+            conn.prepare("SELECT i.id, a.id, i.path, a.local_path FROM images i
+                          JOIN artworks a ON a.id=i.artwork_id
+                          JOIN favorite_artworks f ON f.artwork_id=a.id ORDER BY i.id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?,
+                                       r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+                .unwrap().collect::<Result<Vec<_>, _>>().unwrap()
+        };
+        let before = rows();
+        assert_eq!(before.len(), 2);
+        let old = options.root.clone();
+        options.root = dir.path().join("moved");
+        std::fs::rename(&old, &options.root).unwrap();
+        let report = run(&conn, &options);
+        assert_eq!((report.relinked, report.imported, report.duplicates), (2, 0, 0));
+        assert!(report.missing.is_empty());
+        let rebase = |p: String| options.root.join(Path::new(&p).strip_prefix(&old).unwrap())
+            .to_string_lossy().into_owned();
+        let expected = before.into_iter().map(|(i, a, p, c)| (i, a, rebase(p), rebase(c)))
+            .collect::<Vec<_>>();
+        assert_eq!(rows(), expected);
+        assert_eq!(run(&conn, &options).duplicates, 2);
+    }
+
+    #[test]
+    fn relocation_requires_missing_root_and_matching_content() {
+        let (dir, conn, mut options) = fixture();
+        let name = "12345678_p0.png";
+        let old_file = write(&options, name, 1);
+        run(&conn, &options);
+        let old = options.root.clone();
+        options.root = dir.path().join("copy");
+        std::fs::create_dir(&options.root).unwrap();
+        write(&options, name, 1);
+        assert_eq!(run(&conn, &options).relinked, 0);
+        std::fs::remove_file(old_file).unwrap();
+        assert_eq!(run(&conn, &options).relinked, 0);
+        std::fs::remove_dir(old).unwrap();
+        write(&options, name, 2);
+        assert_eq!(run(&conn, &options).relinked, 0);
+        write(&options, name, 1);
+        options.recursive = false;
+        assert_eq!(run(&conn, &options).relinked, 0);
+        options.recursive = true;
+        assert_eq!(run(&conn, &options).relinked, 1);
     }
 
     fn count(conn: &Connection, table: &str) -> usize {

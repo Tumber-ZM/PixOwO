@@ -423,21 +423,21 @@ fn store_sub_name(conn: &Connection, pixiv_user_id: i64, name: &str) {
 #[tauri::command]
 pub fn list_authors(q: Option<String>) -> AppResult<Vec<AuthorRow>> {
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     list_authors_with(&conn, &data_dir, q.as_deref())
 }
 
 #[tauri::command]
 pub fn list_tags(query: ListQuery) -> AppResult<Page<TagRow>> {
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     list_tags_with(&conn, &data_dir, &query)
 }
 
 #[tauri::command]
 pub fn get_author_avatar(author_id: i64) -> AppResult<Option<String>> {
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     author_avatar_with(&conn, &data_dir, author_id)
 }
 
@@ -474,7 +474,7 @@ pub async fn list_bookmark_subs() -> AppResult<Vec<BookmarkSub>> {
     }
 
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     let mut subs = list_subs_with(&conn)?;
     for sub in &mut subs {
         sub.avatar_path = download::cached_avatar_path(&data_dir, sub.pixiv_user_id);
@@ -588,7 +588,7 @@ pub async fn refresh_author_avatars(
 async fn refresh_avatars_inner(task: &TaskSlot<'_>) -> AppResult<usize> {
     let cancel = task.cancel();
     let client = PixivClient::from_settings()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     let conn = open_library()?;
     let delay_ms = crate::commands::settings::view()?.sync_delay_ms as u64;
 

@@ -14,7 +14,7 @@ const PROGRESS_THROTTLE: Duration = Duration::from_millis(100);
 
 fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
 
     if !path.is_file() {
@@ -55,8 +55,12 @@ pub async fn scan_directory(
     let root = PathBuf::from(path);
 
     let result = match tauri::async_runtime::spawn_blocking(move || -> AppResult<ScanReport> {
+        let configured = default_scan_root()?.map(PathBuf::from);
+        if configured.as_deref() != Some(root.as_path()) {
+            return Err(AppError::invalid("图片目录已变化，请重新打开扫描窗口"));
+        }
         let conn = open_library()?;
-        let data_dir = paths::data_dir()?;
+        let data_dir = paths::library_data_dir()?;
 
         let options = ScanOptions {
             root,
@@ -126,7 +130,7 @@ pub async fn clean_missing_images(
         let root = default_scan_root()?.ok_or_else(|| AppError::invalid("未设置图片目录"))?;
         let options = ScanOptions { root: root.into(), recursive: true, generate_thumbnails: true };
         let conn = db::open(&paths::db_path()?)?;
-        super::missing::cleanup(&conn, &paths::data_dir()?, &options, &entries, &cancel)
+        super::missing::cleanup(&conn, &paths::library_data_dir()?, &options, &entries, &cancel)
     }).await.map_err(|e| AppError::internal(format!("清理任务异常退出：{e}")))?;
     match &result {
         Ok(()) => slot.succeed("已清理缺失记录"),

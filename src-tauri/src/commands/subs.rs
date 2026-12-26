@@ -38,7 +38,7 @@ pub struct SubResult {
 
 pub(super) fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     if !path.is_file() {
         db::init(&path)?;
@@ -253,7 +253,7 @@ async fn run_checks(
     let source_root = settings.image_source_dir
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
 
     let mut conn = open_library()?;
     sub_downloads::init(&conn)?;
@@ -727,7 +727,7 @@ async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
     let source_root = settings.image_source_dir
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     let mut conn = open_library()?;
 
     let targets = repair_targets(&conn)?;

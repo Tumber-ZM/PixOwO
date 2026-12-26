@@ -777,12 +777,6 @@ pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppRe
         app.state::<super::online::OnlineClient>().set_cache_limit(mb);
     }
 
-    // 图片目录刚改过时，立刻把它加进 asset 协议白名单，
-    // 否则新目录里的原图会显示为空白（缩略图在 data_dir，本来就放行）
-    if let Some(dir) = file.image_source_dir.as_deref() {
-        let _ = app.asset_protocol_scope().allow_directory(dir, true);
-    }
-
     // token 保存成功后，把当前账号加进「收藏订阅」（私密收藏）。
     // 识别失败（token 无效 / 网络不通）静默跳过，不能让设置保存失败。
     if token_saved {

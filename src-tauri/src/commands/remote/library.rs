@@ -38,7 +38,7 @@ impl Library {
         thumbs: PathBuf,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> AppResult<Self> {
-        let canonical = root.canonicalize()?;
+        let media = crate::library::media::MediaRoot::new(&root)?;
         let mut works: Vec<Work> = Vec::new();
         let mut stmt=conn.prepare(
             "WITH tags_by_work AS (
@@ -54,7 +54,7 @@ impl Library {
                 return Err(crate::error::AppError::invalid("已取消图库加载"));
             }
             let path = PathBuf::from(row.get::<_, String>(5)?);
-            if !(path.starts_with(&root) || path.starts_with(&canonical)) || mime(&path).is_none() {
+            if mime(&path).is_none() || media.existing(&path).is_none() {
                 continue;
             }
             let id = row.get(0)?;
@@ -107,7 +107,7 @@ impl Library {
     pub fn media(&self, key: usize, page: Option<usize>) -> Option<(PathBuf, &'static str)> {
         let w = self.works.get(key)?;
         let path = w.images.get(page.unwrap_or(0))?;
-        let source = inside(&self.root, path)?;
+        let source = crate::library::media::MediaRoot::new(&self.root).ok()?.existing(path)?;
         if page.is_some() {
             return Some((source, mime(path)?));
         }
@@ -120,6 +120,8 @@ impl Library {
 }
 
 fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
+    crate::library::probe::entry(root).ok()??;
+    crate::library::probe::entry(path).ok()??;
     let file = path.canonicalize().ok()?;
     (file.starts_with(root.canonicalize().ok()?) && file.is_file()).then_some(file)
 }

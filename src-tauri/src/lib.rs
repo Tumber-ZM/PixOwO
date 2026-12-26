@@ -247,12 +247,13 @@ fn allow_image_dir(app: &tauri::AppHandle) {
         let scope = app.asset_protocol_scope();
         let _ = scope.forbid_file(data.join(commands::settings::SETTINGS_FILE_NAME));
         for dir in ["thumbnails", "avatars", commands::online::CACHE_DIR_NAME] {
-            let _ = scope.allow_directory(data.join(dir), true);
+            let path = data.join(dir);
+            if library::probe::entry(&path).is_ok() {
+                let _ = scope.allow_directory(path, true);
+            }
         }
     }
-    if let Ok(Some(dir)) = commands::settings::image_source_dir() {
-        let _ = app.asset_protocol_scope().allow_directory(dir, true);
-    }
+    // Original media is granted per validated file by commands::artworks.
 }
 
 /// 便携版首次导入旧配置时先加密凭据，避免在新目录中留下明文副本。

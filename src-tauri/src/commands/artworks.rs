@@ -1,4 +1,6 @@
 use std::path::Path;
+use crate::library::media::MediaRoot;
+use tauri::Manager;
 
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension};
@@ -322,7 +324,8 @@ pub fn get_artwork_with(conn: &Connection, artwork_id: i64) -> AppResult<Artwork
     Ok(detail)
 }
 
-pub fn delete_artwork_with(
+fn delete_artwork_with(
+    root: Option<&MediaRoot>,
     conn: &Connection,
     data_dir: &Path,
     artwork_id: i64,
@@ -354,6 +357,10 @@ pub fn delete_artwork_with(
         return Err(AppError::not_found(format!("作品 {artwork_id} 不存在")));
     };
 
+    // Reject untrusted rows before touching either the work or its files.
+    for path in &images {
+        root.ok_or_else(|| AppError::invalid("未设置图片目录"))?.resolve(Path::new(path), false)?;
+    }
     tx.execute("DELETE FROM artwork_tags WHERE artwork_id = ?1", [artwork_id])?;
     tx.execute("DELETE FROM images WHERE artwork_id = ?1", [artwork_id])?;
     tx.execute("DELETE FROM artworks WHERE id = ?1", [artwork_id])?;
@@ -363,7 +370,14 @@ pub fn delete_artwork_with(
     if delete_files {
         for path in images {
             // 源文件本来就不在了不算失败，与「删除」语义一致
-            if let Err(error) = std::fs::remove_file(&path) {
+            let file = Path::new(&path);
+            if !root.is_some_and(|base| base.existing(file).is_some()) {
+                if !matches!(file.try_exists(), Ok(false)) {
+                    files_failed.push(format!("{path}: 文件位置变化或不在图片目录"));
+                }
+                continue;
+            }
+            if let Err(error) = std::fs::remove_file(file) {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     files_failed.push(format!("{path}: {error}"));
                 }
@@ -380,7 +394,8 @@ pub fn delete_artwork_with(
     })
 }
 
-pub fn batch_delete_with(
+fn batch_delete_with(
+    root: Option<&MediaRoot>,
     conn: &Connection,
     data_dir: &Path,
     artwork_ids: &[i64],
@@ -391,7 +406,7 @@ pub fn batch_delete_with(
     let mut errors = Vec::new();
 
     for artwork_id in artwork_ids {
-        match delete_artwork_with(conn, data_dir, *artwork_id, delete_files) {
+        match delete_artwork_with(root, conn, data_dir, *artwork_id, delete_files) {
             Ok(result) => {
                 ok += 1;
                 errors.extend(result.files_failed);
@@ -407,16 +422,26 @@ pub fn batch_delete_with(
 }
 
 #[tauri::command]
-pub fn get_artwork(artwork_id: i64) -> AppResult<ArtworkDetail> {
+pub fn get_artwork(app: tauri::AppHandle, artwork_id: i64) -> AppResult<ArtworkDetail> {
     let conn = open_library()?;
-    get_artwork_with(&conn, artwork_id)
+    let detail = get_artwork_with(&conn, artwork_id)?;
+    if let Ok(root) = MediaRoot::configured() {
+        let scope = app.asset_protocol_scope();
+        for path in detail.images.iter().map(|i| &i.path).chain(detail.local_path.iter()) {
+            if let Some(file) = root.existing(Path::new(path)) {
+                let _ = scope.allow_file(file);
+            }
+        }
+    }
+    Ok(detail)
 }
 
 #[tauri::command]
 pub fn delete_artwork(artwork_id: i64, delete_files: bool) -> AppResult<DeletedResult> {
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
-    delete_artwork_with(&conn, &data_dir, artwork_id, delete_files)
+    let data_dir = paths::library_data_dir()?;
+    let root = delete_files.then(MediaRoot::configured).transpose()?;
+    delete_artwork_with(root.as_ref(), &conn, &data_dir, artwork_id, delete_files)
 }
 
 #[tauri::command]
@@ -425,8 +450,9 @@ pub fn batch_delete_artworks(
     delete_files: bool,
 ) -> AppResult<BatchResult> {
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
-    batch_delete_with(&conn, &data_dir, &artwork_ids, delete_files)
+    let data_dir = paths::library_data_dir()?;
+    let root = delete_files.then(MediaRoot::configured).transpose()?;
+    batch_delete_with(root.as_ref(), &conn, &data_dir, &artwork_ids, delete_files)
 }
 
 /// 卡片封面优先用 400px 缩略图。
@@ -434,31 +460,36 @@ pub fn batch_delete_artworks(
 /// `images.path` 存的是原图路径（旧库语义），两三千像素的 JPEG 一屏几十张同时解码
 /// 会把滚动拖垮；缩略图在 T07 的生成流程之前就已随旧库导入进来了，这里直接利用。
 /// 缩略图缺失时保留原图路径，不影响可用性。
-fn apply_thumbnail_paths(page: &mut Page<ArtworkCard>) {
+fn apply_thumbnail_paths(app: &tauri::AppHandle, page: &mut Page<ArtworkCard>) {
     let Ok(dir) = paths::thumbnails_dir() else {
         return;
     };
+    let root = std::cell::OnceCell::new();
     for card in &mut page.items {
         if let Some(candidate) = super::thumbnails::existing_cover(&dir, card.pixiv_id) {
             card.cover_path = Some(candidate.to_string_lossy().to_string());
+        } else if let Some(file) = card.cover_path.as_deref().and_then(|p| root.get_or_init(|| MediaRoot::configured().ok()).as_ref()?.existing(Path::new(p))) {
+            let _ = app.asset_protocol_scope().allow_file(file);
+        } else {
+            card.cover_path = None;
         }
     }
 }
 
 #[tauri::command]
-pub fn list_artworks(query: ListQuery) -> AppResult<Page<ArtworkCard>> {
+pub fn list_artworks(app: tauri::AppHandle, query: ListQuery) -> AppResult<Page<ArtworkCard>> {
     let conn = open_library()?;
     let mut page = list_page_with(&conn, &query)?;
-    apply_thumbnail_paths(&mut page);
+    apply_thumbnail_paths(&app, &mut page);
     Ok(page)
 }
 
 #[tauri::command]
-pub async fn refresh_artworks(query: ListQuery, page_count: u32) -> AppResult<Page<ArtworkCard>> {
+pub async fn refresh_artworks(app: tauri::AppHandle, query: ListQuery, page_count: u32) -> AppResult<Page<ArtworkCard>> {
     tauri::async_runtime::spawn_blocking(move || {
         let conn = open_library()?;
         let mut page = refresh_pages_with(&conn, &query, page_count)?;
-        apply_thumbnail_paths(&mut page);
+        apply_thumbnail_paths(&app, &mut page);
         Ok(page)
     })
     .await
@@ -466,10 +497,10 @@ pub async fn refresh_artworks(query: ListQuery, page_count: u32) -> AppResult<Pa
 }
 
 #[tauri::command]
-pub fn search_artworks(query: ListQuery) -> AppResult<Page<ArtworkCard>> {
+pub fn search_artworks(app: tauri::AppHandle, query: ListQuery) -> AppResult<Page<ArtworkCard>> {
     let conn = open_library()?;
     let mut page = list_page_with(&conn, &query)?;
-    apply_thumbnail_paths(&mut page);
+    apply_thumbnail_paths(&app, &mut page);
     Ok(page)
 }
 
@@ -930,7 +961,7 @@ mod tests {
     fn delete_with_files_removes_source_and_sidecars() {
         let (conn, dir, artwork_id) = delete_fixture("del-files");
 
-        let result = delete_artwork_with(&conn, &dir, artwork_id, true).unwrap();
+        let result = delete_artwork_with(Some(&MediaRoot::new(&dir).unwrap()), &conn, &dir, artwork_id, true).unwrap();
         assert!(result.deleted);
         assert!(result.files_failed.is_empty(), "{:?}", result.files_failed);
 
@@ -958,9 +989,9 @@ mod tests {
              SELECT ?1, page, path FROM images WHERE artwork_id = ?2",
             [second, first],
         ).unwrap();
-        delete_artwork_with(&conn, &dir, first, true).unwrap();
+        delete_artwork_with(Some(&MediaRoot::new(&dir).unwrap()), &conn, &dir, first, true).unwrap();
         assert_eq!(std::fs::read(dir.join("500_p0.jpg")).unwrap(), b"image-bytes");
-        delete_artwork_with(&conn, &dir, second, true).unwrap();
+        delete_artwork_with(Some(&MediaRoot::new(&dir).unwrap()), &conn, &dir, second, true).unwrap();
         assert!(!dir.join("500_p0.jpg").exists());
     }
 
@@ -968,7 +999,7 @@ mod tests {
     fn delete_without_files_keeps_source_but_drops_sidecars() {
         let (conn, dir, artwork_id) = delete_fixture("del-keep");
 
-        delete_artwork_with(&conn, &dir, artwork_id, false).unwrap();
+        delete_artwork_with(Some(&MediaRoot::new(&dir).unwrap()), &conn, &dir, artwork_id, false).unwrap();
 
         assert!(dir.join("500_p0.jpg").exists(), "未勾选时不应删源文件");
         // 派生物永远清：作品记录没了，它们不再被引用
@@ -979,12 +1010,28 @@ mod tests {
     }
 
     #[test]
+    fn outside_and_internal_deletes_leave_rows_and_files_intact() {
+        let (conn, dir, id) = delete_fixture("protected");
+        let images = dir.join("gallery");
+        std::fs::create_dir_all(images.join(".pixowo")).unwrap();
+        let base = MediaRoot::new(&images).unwrap();
+        for file in [dir.join("500_p0.jpg"), images.join(".pixowo/private.jpg")] {
+            std::fs::write(&file, "keep").unwrap();
+            conn.execute("UPDATE images SET path=?1", [file.to_str().unwrap()]).unwrap();
+            assert!(delete_artwork_with(Some(&base), &conn, &dir, id, true).is_err());
+            assert!(file.is_file());
+            assert!(conn.prepare("SELECT 1 FROM images").unwrap().exists([]).unwrap());
+        }
+    }
+
+    #[test]
     fn batch_reports_source_failure_separately_from_missing_artwork() {
         let (conn, dir, id) = delete_fixture("del-partial");
         // 目录不能用 remove_file 删除，稳定模拟源文件删除失败。
-        conn.execute("UPDATE images SET path = ?1", [dir.to_string_lossy().as_ref()])
+        std::fs::create_dir(dir.join("folder.jpg")).unwrap();
+        conn.execute("UPDATE images SET path = ?1", [dir.join("folder.jpg").to_string_lossy().as_ref()])
             .unwrap();
-        let result = batch_delete_with(&conn, &dir, &[id, id + 1], true).unwrap();
+        let result = batch_delete_with(Some(&MediaRoot::new(&dir).unwrap()), &conn, &dir, &[id, id + 1], true).unwrap();
         assert_eq!((result.ok, result.failed), (1, 1));
         assert_eq!(result.errors.len(), 2);
         assert!(result.errors[0].contains(dir.to_string_lossy().as_ref()));
@@ -995,7 +1042,7 @@ mod tests {
     fn delete_missing_artwork_is_not_found() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(crate::db::schema::SCHEMA_SQL).unwrap();
-        let err = delete_artwork_with(&conn, std::path::Path::new("."), 424242, false).unwrap_err();
+        let err = delete_artwork_with(None, &conn, std::path::Path::new("."), 424242, false).unwrap_err();
         assert_eq!(err.code, "NOT_FOUND");
     }
 }

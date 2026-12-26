@@ -196,7 +196,7 @@ async fn retry(id: i64, slot: &super::task::TaskSlot<'_>) -> AppResult<()> {
         progress: None,
         subscription: Some(id),
     };
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     let result = async {
         let data = client.illust_detail(id).await?;
         download::fetch_and_import(

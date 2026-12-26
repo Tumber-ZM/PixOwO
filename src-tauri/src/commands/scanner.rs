@@ -9,7 +9,7 @@ use walkdir::WalkDir;
 use super::thumbnails;
 use crate::error::{AppError, AppResult};
 
-const SUPPORTED_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "webm"];
+use crate::library::media::{self, EXTENSIONS as SUPPORTED_EXTENSIONS};
 
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
@@ -178,10 +178,7 @@ fn collect_files(options: &ScanOptions, errors: &mut usize) -> Vec<PathBuf> {
 
     let mut files: Vec<_> = walker
         .into_iter()
-        .filter_entry(|entry| {
-            !entry.file_type().is_dir()
-                || !entry.file_name().to_string_lossy().starts_with(".pixowo-ugoira-")
-        })
+        .filter_entry(media::walkable)
         .filter_map(|entry| entry.map_err(|_| *errors += 1).ok())
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| {
@@ -410,9 +407,14 @@ where
         )));
     }
 
+    media::MediaRoot::new(&options.root)?;
     let mut walk_errors = 0;
     let files = collect_files(options, &mut walk_errors);
     let total = files.len();
+    let scanned = files.iter()
+        .filter(|_| walk_errors == 0)
+        .filter_map(|path| path.strip_prefix(&options.root).ok())
+        .collect::<std::collections::HashSet<_>>();
     let thumbnails_dir = data_dir.join("thumbnails");
 
     let mut report = ScanReport { errors: walk_errors, ..Default::default() };
@@ -459,7 +461,7 @@ where
             None => (local_pixiv_id(&hash), 0),
         };
 
-        if super::missing::relink(conn, options, pixiv_id, page, &hash, &display_path)? {
+        if super::missing::relink(conn, options, pixiv_id, page, &hash, &display_path, &scanned)? {
             report.relinked += 1;
             emit(&mut on_progress, index, total, &report, "已更新文件位置");
             continue;
@@ -504,7 +506,7 @@ where
     );
 
     report.cancelled |= cancel.load(Ordering::Relaxed);
-    if !report.cancelled {
+    if !report.cancelled && report.errors == 0 {
         on_progress(ScanProgress { current: total, total, imported: report.imported,
             message: "核对本地文件…".into() });
         super::missing::review(conn, options, &files, cancel, &mut report)?;

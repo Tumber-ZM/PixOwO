@@ -95,22 +95,31 @@ fn probe_writable(dir: &Path) -> std::io::Result<()> {
     probe.write_all(b"ok")
 }
 
-/// T04 的画廊查询接入后使用。
+/// Library-owned files. Until explicit activation, the existing installation
+/// keeps its legacy layout. Device preferences, credentials and logs stay separate.
+pub fn library_data_dir() -> AppResult<PathBuf> {
+    let dir = data_dir()?;
+    for name in ["thumbnails", "avatars", "metadata", "raw", DB_FILE_NAME] {
+        crate::library::probe::entry(&dir.join(name))?;
+    }
+    Ok(dir)
+}
+
 #[allow(dead_code)]
 pub fn db_path() -> AppResult<PathBuf> {
-    Ok(data_dir()?.join(DB_FILE_NAME))
+    Ok(library_data_dir()?.join(DB_FILE_NAME))
 }
 
 pub fn thumbnails_dir() -> AppResult<PathBuf> {
-    Ok(data_dir()?.join("thumbnails"))
+    Ok(library_data_dir()?.join("thumbnails"))
 }
 
 pub fn metadata_dir() -> AppResult<PathBuf> {
-    Ok(data_dir()?.join("metadata"))
+    Ok(library_data_dir()?.join("metadata"))
 }
 
 pub fn avatars_dir() -> AppResult<PathBuf> {
-    Ok(data_dir()?.join("avatars"))
+    Ok(library_data_dir()?.join("avatars"))
 }
 
 pub fn logs_dir() -> AppResult<PathBuf> {
@@ -152,7 +161,8 @@ pub fn remove_side_files(data_dir: &Path, pixiv_id: i64) -> Vec<PathBuf> {
         data_dir.join("metadata").join(format!("{pixiv_id}.json")),
         data_dir.join("raw").join(format!("{pixiv_id}.json")),
     ] {
-        if path.is_file() && std::fs::remove_file(&path).is_ok() {
+        if path.parent().is_some_and(|p| crate::library::probe::entry(p).is_ok_and(|m| m.is_some()))
+            && path.is_file() && std::fs::remove_file(&path).is_ok() {
             removed.push(path);
         }
     }
@@ -193,6 +203,15 @@ mod tests {
             }
         });
         assert_eq!(fs::read(sentinel).unwrap(), b"existing");
+        // On Windows an entry pending deletion can outlive the last probe
+        // handle briefly. Keep the exact final assertion and bound the wait.
+        #[cfg(windows)]
+        for _ in 0..100 {
+            if fs::read_dir(&portable).unwrap().count() == 1 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert_eq!(fs::read_dir(portable).unwrap().count(), 1);
     }
 

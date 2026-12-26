@@ -99,7 +99,12 @@ async fn download_illust(
     let (dest_dir, prefix) = resolve_dest(&author_root, &data.author_name, data);
     let page_count = data.page_count.max(1);
 
+    let media = crate::library::media::MediaRoot::new(source_root)?;
+    media.check(&dest_dir)?;
     let existing = collect_existing(&dest_dir, &prefix, page_count);
+    for file in existing.values() {
+        media.resolve(&file.path, false)?;
+    }
     if let Some(page) = missing_original(&data.image_urls, page_count, &existing) {
         return Err(AppError::internal(format!("第 {} 页缺少原图地址，请稍后重试", page + 1)));
     }
@@ -129,6 +134,9 @@ async fn download_illust(
         })
         .collect();
 
+    for (_, dest) in &targets {
+        media.resolve(dest, false)?;
+    }
     let tasks = targets.iter().map(|(page, dest)| async move {
         let file: AppResult<DownloadedFile> = if cancel.load(Ordering::Relaxed) {
             Err(AppError::cancelled())
@@ -222,6 +230,7 @@ async fn download_ugoira(
         data.pixiv_id,
         if options.webm { "webm" } else { "gif" }
     ));
+    crate::library::media::MediaRoot::new(source_root)?.resolve(&dest, false)?;
     if dest.is_file() {
         return Ok(vec![DownloadedFile {
             path: dest,
@@ -781,7 +790,7 @@ pub(super) async fn fetch_and_import(
 
 fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     if !path.is_file() {
         db::init(&path)?;
@@ -794,10 +803,11 @@ fn open_library() -> AppResult<db::LibraryConnection> {
 #[tauri::command]
 pub fn regenerate_thumbnails(artwork_ids: Vec<i64>) -> AppResult<usize> {
     let conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     let thumbnails_dir = data_dir.join("thumbnails");
     std::fs::create_dir_all(&thumbnails_dir)?;
 
+    let media = crate::library::media::MediaRoot::configured()?;
     let mut regenerated = 0usize;
     for artwork_id in artwork_ids {
         let row: Option<(i64, Option<String>)> = conn
@@ -815,7 +825,8 @@ pub fn regenerate_thumbnails(artwork_ids: Vec<i64>) -> AppResult<usize> {
         };
 
         let target = thumbnails_dir.join(thumbnails::thumbnail_name(pixiv_id));
-        if thumbnails::replace_thumbnail(std::path::Path::new(&source), &target).is_ok() {
+        let Some(file) = media.existing(Path::new(&source)) else {continue};
+        if thumbnails::replace_thumbnail(&file, &target).is_ok() {
             regenerated += 1;
         }
     }

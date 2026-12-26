@@ -110,6 +110,11 @@ fn read_only_browser() {
         ],
     )
     .unwrap();
+    let hidden = root.join("nested/.PiXoWo/raw");
+    std::fs::create_dir_all(&hidden).unwrap();
+    let internal = hidden.join("secret.jpg");
+    std::fs::write(&internal, "private").unwrap();
+    conn.execute("INSERT INTO images VALUES(5,2,1,?1)", [internal.to_str()]).unwrap();
     let other = tmp.path().join("第二个目录");
     std::fs::create_dir(&other).unwrap();
     let copy = other.join("1.jpg");

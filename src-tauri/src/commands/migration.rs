@@ -30,8 +30,9 @@ fn asset_entries(
         .min_depth(1)
         .into_iter()
         .filter_entry(move |entry| {
-            dir != "raw"
-                || (entry.file_type().is_file() && is_raw_detail(Path::new(entry.file_name())))
+            crate::library::media::walkable(entry)
+                && (dir != "raw"
+                    || (entry.file_type().is_file() && is_raw_detail(Path::new(entry.file_name()))))
         })
 }
 
@@ -210,8 +211,10 @@ fn relink_source() -> AppResult<PathBuf> {
 fn relink_with(conn: &mut Connection, source: &Path) -> AppResult<RelinkReport> {
     let mut index: std::collections::HashMap<String, Vec<PathBuf>> =
         std::collections::HashMap::new();
+    crate::library::media::MediaRoot::new(source)?;
     for entry in walkdir::WalkDir::new(source)
         .into_iter()
+        .filter_entry(crate::library::media::walkable)
         .filter_map(Result::ok)
     {
         if !entry.file_type().is_file() {

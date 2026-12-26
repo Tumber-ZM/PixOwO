@@ -1,3 +1,4 @@
+pub(crate) mod media;
 pub(crate) mod probe;
 pub(crate) mod registry;
 
@@ -36,8 +37,16 @@ impl LibraryContext {
         &self.manifest.name
     }
 
+    pub(crate) fn data_root(&self) -> PathBuf {
+        self.root.join(".pixowo")
+    }
+
+    pub(crate) fn resolve_image(&self, value: &Path) -> crate::error::AppResult<PathBuf> {
+        media::MediaRoot::new(&self.root)?.resolve(value, true)
+    }
+
     pub(crate) fn database(&self) -> PathBuf {
-        self.root.join(".pixowo").join(DB_FILE_NAME)
+        self.data_root().join(DB_FILE_NAME)
     }
 
     pub(crate) fn raw(&self) -> PathBuf {

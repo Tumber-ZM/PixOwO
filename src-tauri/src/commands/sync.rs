@@ -30,7 +30,7 @@ struct Target {
 
 fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     if !path.is_file() {
         db::init(&path)?;
@@ -217,7 +217,7 @@ async fn run_sync(slot: &TaskSlot<'_>, full: bool) -> AppResult<SyncReport> {
     let cancel = slot.cancel();
     let client = PixivClient::from_settings()?;
     let mut conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
 
     let targets = collect_targets(&conn, full)?;
     let total = targets.len();
@@ -263,7 +263,7 @@ async fn run_sync_selected(
     let cancel = slot.cancel();
     let client = PixivClient::from_settings()?;
     let mut conn = open_library()?;
-    let data_dir = paths::data_dir()?;
+    let data_dir = paths::library_data_dir()?;
 
     let total = artwork_ids.len();
     let mut report = SyncReport {
