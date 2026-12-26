@@ -19,7 +19,7 @@ use std::{
 use tempfile::TempDir;
 use uuid::Uuid;
 
-const TABLES: [&str; 7] = [
+pub(super) const TABLES: [&str; 7] = [
     "authors",
     "artworks",
     "images",
@@ -37,13 +37,13 @@ pub(crate) struct Stage {
     pub missing: Vec<String>,
 }
 
-fn hash(path: &Path) -> AppResult<String> {
+pub(super) fn hash(path: &Path) -> AppResult<String> {
     let mut digest = Sha256::new();
     io::copy(&mut fs::File::open(path)?, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))
 }
 
-fn offline(path: &Path) -> AppResult<fs::Metadata> {
+pub(super) fn offline(path: &Path) -> AppResult<fs::Metadata> {
     for suffix in ["library.db-wal", "library.db-shm", "library.db-journal"] {
         if entry(&path.with_file_name(suffix))?.is_some() {
             return Err(AppError::invalid("请关闭旧库，保留日志并使用完整静止副本"));
@@ -251,6 +251,23 @@ pub(crate) fn convert(
     id: Uuid,
     name: &str,
 ) -> AppResult<Stage> {
+    validate_location(device, root, scratch, id, name)?;
+    let backup = tempfile::Builder::new()
+        .prefix(".pixowo-stage-")
+        .tempdir_in(scratch)?;
+    let snapshot = backup.path().join("library.db");
+    offline(&device.legacy_db())?;
+    snapshot_database(&open_probe(&device.legacy_db())?, &snapshot)?;
+    from_snapshot(device, root, scratch, id, name, &snapshot)
+}
+
+fn validate_location(
+    device: &DevicePaths,
+    root: &Path,
+    scratch: &Path,
+    id: Uuid,
+    name: &str,
+) -> AppResult<()> {
     if id.is_nil() || name.trim().is_empty() {
         return Err(AppError::invalid("图库标识或名称无效"));
     }
@@ -270,6 +287,18 @@ pub(crate) fn convert(
             return Err(AppError::invalid("目标图库已存在或嵌套"));
         }
     }
+    Ok(())
+}
+
+pub(super) fn from_snapshot(
+    device: &DevicePaths,
+    root: &Path,
+    scratch: &Path,
+    id: Uuid,
+    name: &str,
+    snapshot: &Path,
+) -> AppResult<Stage> {
+    validate_location(device, root, scratch, id, name)?;
     let db = device.legacy_db();
     let before = offline(&db)?;
     let dir = tempfile::Builder::new()
@@ -284,12 +313,8 @@ pub(crate) fn convert(
         unassigned: vec![],
         missing: vec![],
     };
-    let backup = tempfile::Builder::new()
-        .prefix(".pixowo-stage-")
-        .tempdir_in(scratch)?;
-    let snapshot = backup.path().join("library.db");
-    snapshot_database(&open_probe(&db)?, &snapshot)?;
-    let src = open_probe(&snapshot)?;
+    offline(snapshot)?;
+    let src = open_probe(snapshot)?;
     let original = validate_database(&src)?;
     if src.prepare("PRAGMA foreign_key_check")?.exists([])?
         || src

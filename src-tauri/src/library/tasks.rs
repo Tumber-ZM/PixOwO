@@ -122,6 +122,17 @@ impl Tasks {
 
     // Only the device's own legacy database is eligible. Caller holds the migration lock.
     pub fn import_legacy(&mut self, library: Uuid) -> AppResult<bool> {
+        let path = self.1.legacy_db();
+        if !super::probe::entry(&path)?.is_some_and(|m| m.is_file()) {
+            return Err(AppError::invalid("未找到本机旧图库"));
+        }
+        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+        let src = db.transaction()?;
+        self.import_snapshot(library, &src)
+    }
+
+    pub(super) fn import_snapshot(&mut self, library: Uuid, src: &Connection) -> AppResult<bool> {
         if library.is_nil() {
             return Err(AppError::invalid("图库 ID 无效"));
         }
@@ -135,13 +146,6 @@ impl Tasks {
         )? {
             return Ok(false);
         }
-        let path = self.1.legacy_db();
-        if !super::probe::entry(&path)?.is_some_and(|m| m.is_file()) {
-            return Err(AppError::invalid("未找到本机旧图库"));
-        }
-        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
-        let src = db.transaction()?;
         let unassigned = owner(&tx, library, "", 0)?;
         let mut stmt = src.prepare("SELECT name FROM pragma_table_info('bookmark_subs')")?;
         let cols = stmt
@@ -176,6 +180,64 @@ impl Tasks {
         )?;
         tx.commit()?;
         Ok(true)
+    }
+
+    // Verify paused rows against the frozen source even on an idempotent retry.
+    pub(super) fn verify_import(&self, src: &Connection, id: Uuid) -> AppResult<()> {
+        let tx = self.0.unchecked_transaction()?;
+        let owner: i64 = tx.query_row(
+            "SELECT o.id FROM owners o JOIN imports i USING(library)
+            WHERE library=? AND account='' AND user_id=0",
+            [id.to_string()],
+            |r| r.get(0),
+        )?;
+        for (table, key) in [
+            ("bookmark_subs", "pixiv_user_id"),
+            ("download_queue", "pixiv_id"),
+            ("sub_downloads", "pixiv_id"),
+        ] {
+            let mut fields = crate::db::schema::table_columns(&tx, table)?;
+            fields.remove(0);
+            let mut legacy = fields.clone();
+            let cols = crate::db::schema::table_columns(src, table)?;
+            if table == "bookmark_subs" {
+                for value in &mut legacy {
+                    if !cols.contains(value) {
+                        match value.as_str() {
+                            "last_pid" => *value = "last_bid".into(),
+                            "restrict" => *value = "'public'".into(),
+                            _ => (),
+                        }
+                    }
+                }
+            }
+            let query = if table == "sub_downloads" && cols.is_empty() {
+                "SELECT NULL WHERE 0".to_string()
+            } else {
+                format!("SELECT {} FROM {table} ORDER BY {key}", legacy.join(","))
+            };
+            let mut a = src.prepare(&query)?;
+            let mut b = tx.prepare(&format!(
+                "SELECT {} FROM {table} WHERE owner=? ORDER BY {key}",
+                fields.join(",")
+            ))?;
+            let mut original = a.query([])?;
+            let mut saved = b.query([owner])?;
+            loop {
+                match (original.next()?, saved.next()?) {
+                    (None, None) => break,
+                    (Some(x), Some(y))
+                        if (0..fields.len()).all(
+                            |i| matches!((x.get_ref(i),y.get_ref(i)),(Ok(u),Ok(v)) if u==v),
+                        ) =>
+                    {
+                        ()
+                    }
+                    _ => return Err(AppError::invalid("设备任务与恢复快照不一致")),
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn confirm(

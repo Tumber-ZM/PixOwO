@@ -177,6 +177,43 @@ impl Registry {
         Ok(result)
     }
 
+    // First activation is one registry replacement. A replay must refer to the same root.
+    pub(super) fn activate_upgrade(device: &DevicePaths, root: &Path, id: Uuid) -> Result<()> {
+        Self::update(device, |reg| {
+            let context = match probe::inspect(root, Some(id)) {
+                Probe::Ready(c) => c,
+                other => return Err(Error::Unavailable(other)),
+            };
+            if reg.active_library_id.is_some() && reg.active_library_id != Some(id) {
+                return Err(Error::Invalid);
+            }
+            if let Some(existing) = reg.libraries.iter().find(|e| e.id == id) {
+                if key(&existing.root)? != key(context.root())? || reg.active_library_id != Some(id) {
+                    return Err(Error::Duplicate);
+                }
+            } else {
+                reg.libraries.push(Entry { id, kind: Kind::Local, root: context.root });
+            }
+            reg.active_library_id = Some(id);
+            Ok(())
+        })
+    }
+
+    pub(super) fn undo_upgrade(device: &DevicePaths, root: &Path, id: Uuid) -> Result<()> {
+        Self::update(device, |reg| {
+            if let Some(existing) = reg.libraries.iter().find(|e| e.id == id) {
+                if reg.active_library_id != Some(id) || key(&existing.root)? != key(root)? {
+                    return Err(Error::Invalid);
+                }
+                reg.libraries.retain(|e| e.id != id);
+                reg.active_library_id = None;
+            } else if reg.active_library_id.is_some() {
+                return Err(Error::Invalid);
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn register(device: &DevicePaths, root: &Path) -> Result<Uuid> {
         Self::update(device, |reg| {
             let context = match probe::inspect(root, None) {
