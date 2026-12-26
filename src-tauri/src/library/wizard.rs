@@ -2,7 +2,6 @@
 use super::{
     convert,
     probe::entry,
-    registry::Registry,
     runtime,
     tasks::{Executor, LegacyTask, Tasks},
     upgrade::{self, Phase},
@@ -58,7 +57,8 @@ fn new_id() -> AppResult<Uuid> {
     Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
 }
 fn status(d: &DevicePaths) -> AppResult<Status> {
-    let record = upgrade::progress(d)?.filter(|(_, phase, _, _)| *phase != Phase::Reverted);
+    let record = upgrade::progress(d)?
+        .filter(|(_, phase, _, _)| !matches!(phase, Phase::Reverted | Phase::Active));
     let mut s = Status {
         phase: None,
         id: None,
@@ -82,25 +82,24 @@ fn status(d: &DevicePaths) -> AppResult<Status> {
         s.name = name;
         s.recovery = Some(d.0.join(format!("recovery-{id}")).join("library.db"));
         s.available = true;
-        if p != Phase::Active {
-            return Ok(s);
+        return Ok(s);
+    } else if let Some(active) = runtime::active(d)? {
+        let id = active.id;
+        s.phase = Some(Phase::Active);
+        s.name = active.name;
+        s.root = Some(active.root);
+        s.id = Some(id);
+        s.published = true;
+        let backup = d.0.join(format!("recovery-{id}")).join("library.db");
+        if entry(&backup)?.is_some_and(|m| m.is_file()) {
+            s.recovery = Some(backup);
         }
-        let active = runtime::active(d)?.ok_or_else(changed)?;
-        if active.id != id {
-            return Err(changed());
-        }
-        if !entry(&d.tasks())?.is_some_and(|m| m.is_file()) {
+        if entry(&d.tasks())?.is_some_and(|m| m.is_file()) {
+            s.pending = Tasks::open(d)?.pending_confirmation(id)?;
+        } else if s.recovery.is_some() {
             return Err(AppError::invalid("设备任务库缺失，请检查恢复资料"));
         }
-        s.pending = Tasks::open(d)?.pending_confirmation(id)?;
     } else {
-        if Registry::load(d)
-            .map_err(|_| changed())?
-            .active_id()
-            .is_some()
-        {
-            return Err(changed());
-        }
         if !entry(&d.legacy_db())?.is_some_and(|m| m.is_file()) {
             return Ok(s);
         }
@@ -226,7 +225,7 @@ pub(crate) async fn library_upgrade_rollback(app: tauri::AppHandle, id: Uuid) ->
     worker(move || {
         let d = device()?;
         let (expected, phase, root, name) = upgrade::progress(&d)?.ok_or_else(changed)?;
-        if expected != id || phase == Phase::Reverted {
+        if expected != id || matches!(phase, Phase::Active | Phase::Reverted) {
             return Err(changed());
         }
         upgrade::rollback(&d, &root, id, &name)?;
@@ -329,7 +328,8 @@ mod tests {
         upgrade::run_reviewed(&d, &root, id, "sample", Some(&report.token), |_| Ok(()))?;
         let pending = Tasks::open(&d)?.pending_confirmation(id)?.len();
         assert_eq!(pending as i64, report.subscriptions + report.downloads);
-        upgrade::rollback(&d, &root, id, "sample")?;
+        assert!(upgrade::rollback(&d, &root, id, "sample").is_err());
+        assert!(upgrade::completed(&d)?);
         assert_eq!(convert::hash(&d.legacy_db())?, copy_hash);
         assert_eq!(convert::hash(&source.legacy_db())?, before);
         println!(
@@ -341,6 +341,86 @@ mod tests {
             report.unassigned.len(),
             pending
         );
+        Ok(())
+    }
+
+    #[test]
+    fn restart_wizard_after_publication_and_archive() -> AppResult<()> {
+        const KEY: &str = "PIXOWO_WIZARD_RESTART";
+        let Some(step) = std::env::var_os(KEY) else {
+            let temp = tempfile::tempdir()?;
+            let folder = temp.path().join("device");
+            fs::create_dir(&folder)?;
+            for stage in ["publish", "resume", "active", "independent"] {
+                let child = std::process::Command::new(std::env::current_exe()?)
+                    .args([
+                        "--exact",
+                        "library::wizard::tests::restart_wizard_after_publication_and_archive",
+                        "--nocapture",
+                    ])
+                    .env(KEY, stage)
+                    .env("PIXIV_ARCHIVE_DATA_DIR", &folder)
+                    .current_dir(temp.path())
+                    .status()?;
+                assert!(child.success(), "restart step {stage} failed");
+            }
+            return Ok(());
+        };
+        let d = device()?;
+        let cwd = std::env::current_dir()?;
+        assert_eq!(d.0.canonicalize()?, cwd.join("device").canonicalize()?);
+        let root = cwd.join("pictures");
+        let id = Uuid::from_u128(300);
+        let name = "restart";
+        if step == "publish" {
+            fs::create_dir(&root)?;
+            let db = db::init(&d.legacy_db())?;
+            db.execute_batch(
+                "INSERT INTO artworks(id,pixiv_id) VALUES(1,700);
+                INSERT INTO bookmark_subs(pixiv_user_id) VALUES(27);",
+            )?;
+            drop(db);
+            crate::preferences::initialize(&d)?;
+            drop(db::ensure_ready(&paths::db_path()?)?);
+            let report = review(&d, &root)?;
+            let result = upgrade::run_reviewed(&d, &root, id, name, Some(&report.token), |p| {
+                if p == Phase::Published {
+                    return Err(changed());
+                }
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert!(root.join(".pixowo/library.db").is_file());
+            return Ok(());
+        }
+        crate::preferences::initialize(&d)?;
+        if step == "resume" {
+            assert!(paths::db_path().is_err());
+            let s = status(&d)?;
+            assert!(s.published);
+            assert_eq!(s.phase, Some(Phase::Verified));
+            assert_eq!(legacy_root(&d)?, root);
+            upgrade::run_reviewed(&d, &root, id, name, None, |_| Ok(()))?;
+            assert_eq!(status(&d)?.phase, Some(Phase::Active));
+        } else {
+            let path = paths::db_path()?;
+            drop(db::ensure_ready(&path)?);
+            let s = status(&d)?;
+            assert_eq!(s.works, 1);
+            assert_eq!(path, root.join(".pixowo/library.db"));
+            assert_eq!(s.phase, Some(Phase::Active));
+            assert_eq!(s.pending.len(), 1);
+            assert_eq!(s.name, name);
+            assert!(upgrade::rollback(&d, &root, id, name).is_err());
+            assert!(upgrade::progress(&d)?.is_none());
+            if step == "active" {
+                assert!(s.recovery.is_some());
+                fs::rename(d.legacy_db(), d.0.join("retired.db"))?;
+            } else {
+                assert_eq!(step, "independent");
+                assert!(!d.legacy_db().exists());
+            }
+        }
         Ok(())
     }
 
@@ -388,7 +468,8 @@ mod tests {
         assert!(d.0.join("raw/888.json").is_file());
         assert!(!root.join(".pixowo/raw/888.json").exists());
         assert_eq!(convert::hash(&d.legacy_db())?, before);
-        upgrade::rollback(&d, &root, id, "sample")?;
+        assert!(upgrade::rollback(&d, &root, id, "sample").is_err());
+        assert!(upgrade::completed(&d)?);
         assert_eq!(convert::hash(&d.legacy_db())?, before);
         Ok(())
     }

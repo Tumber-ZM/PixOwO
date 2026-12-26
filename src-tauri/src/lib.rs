@@ -65,6 +65,10 @@ pub fn run() {
             // 便携数据目录：先把目录铺好，并把旧的 settings.json 复制过来一份，
             // 避免换到 exe 旁以后图片目录/代理/token 全部丢失（库不迁移）。
             let _ = platform::paths::ensure_dirs();
+            if let Err(error) = platform::paths::data_dir().and_then(|root|
+                library::upgrade::archive_completed(&platform::paths::DevicePaths(root))) {
+                logging::write("WARN", "upgrade", &format!("升级记录归档检查失败：{}", error.message));
+            }
             if let Err(error) = seed_settings_from_appdata() {
                 if let Ok(mut notice) = app.state::<commands::StartupNotice>().0.lock() {
                     *notice = Some(format!("旧设置导入失败，原文件已保留。{}", error.message));

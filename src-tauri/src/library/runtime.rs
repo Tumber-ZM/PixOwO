@@ -4,7 +4,7 @@ use super::{
     media::MediaRoot,
     probe,
     registry::Registry,
-    upgrade::{progress, Phase},
+    upgrade::{completed, progress, Phase},
 };
 use crate::{
     error::{AppError, AppResult},
@@ -23,6 +23,7 @@ fn unavailable() -> AppError {
 
 pub(crate) struct Active {
     pub root: PathBuf,
+    pub name: String,
     pub id: Uuid,
 }
 
@@ -30,25 +31,24 @@ pub(crate) fn active(device: &DevicePaths) -> AppResult<Option<Active>> {
     let state = progress(device)?;
     let registry = Registry::load(device).map_err(|_| unavailable())?;
     let id = match (registry.active_id(), &state) {
-        (None, None | Some((_, Phase::Reverted, _, _))) => return Ok(None),
-        (Some(id), Some((prior, Phase::Active, _, _))) if id == *prior => id,
-        (Some(id), None) => id,
+        (None, None | Some((_, Phase::Reverted, _, _))) if !completed(device)? => return Ok(None),
+        (Some(id), None | Some((_, Phase::Active | Phase::Reverted, _, _))) => id,
         _ => return Err(unavailable()),
     };
     let (_, registered) = registry
         .entries()
         .find(|(k, _)| *k == id)
         .ok_or_else(unavailable)?;
-    let root = state
-        .map(|(_, _, r, _)| r)
-        .unwrap_or_else(|| registered.to_owned());
-    if root.canonicalize()? != registered.canonicalize()?
-        || !matches!(probe::live(&root, id), probe::Probe::Ready(_))
-    {
+    let root = dunce::simplified(registered).to_owned();
+    let probe::Probe::Ready(context) = probe::live(&root, id) else {
         return Err(unavailable());
-    }
+    };
     MediaRoot::new(&root)?;
-    Ok(Some(Active { root, id }))
+    Ok(Some(Active {
+        root,
+        id,
+        name: context.name().to_owned(),
+    }))
 }
 
 pub(crate) fn current() -> AppResult<Option<Active>> {
@@ -225,10 +225,8 @@ mod tests {
         assert!(upgrade::rollback(&d, &root, id, "demo").is_err());
         drop(other);
         drop(conn);
-        upgrade::rollback(&d, &root, id, "demo").unwrap();
-        assert_eq!(paths::db_path().unwrap(), d.legacy_db());
-        let id = Uuid::from_u128(6);
-        upgrade::upgrade(&d, &root, id, "demo").unwrap();
+        assert!(upgrade::rollback(&d, &root, id, "demo").is_err());
+        assert_eq!(paths::db_path().unwrap(), db_path);
         let conn = db::open(&db_path).unwrap();
         assert_eq!(scan(&conn).duplicates, 1);
         let list = artworks::list_page_with(&conn, &ListQuery::default()).unwrap();
@@ -300,7 +298,7 @@ mod tests {
             zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())
                 .unwrap();
             zip.write_all(
-                serde_json::json!({"version":2,"library_id":Uuid::from_u128(5)})
+                serde_json::json!({"version":2,"library_id":Uuid::from_u128(6)})
                     .to_string()
                     .as_bytes(),
             )

@@ -12,7 +12,7 @@ const until=async fn=>{for(let n=0;n<180;n++){if(fn())return;await wait(20)}chec
 const button=t=>[...document.querySelectorAll("button")].find(b=>b.textContent===t);
 const find=s=>document.querySelector(s);
 const base={works:94,images:145,authors:74,root:"D:/图库",name:"我的图库",pending:[],available:true,phase:null,id:null};
-let value=base, reviews=0,writes=0,assigned=0;
+let value=base, reviews=0,writes=0,assigned=0,rollbacks=0;
 window.__TAURI_INTERNALS__={
  transformCallback:()=>1,
  invoke:async(cmd,args)=>{
@@ -22,6 +22,11 @@ window.__TAURI_INTERNALS__={
      return {...base,token:"confirmed",missing:["图.jpg"],unassigned:["other.json"],subscriptions:1,downloads:0};
    }
    if(cmd==="library_upgrade_apply"){
+     if(value.published){
+       check(args.token===null,"恢复已发布副本不应提交新清单");
+       value={...base,phase:"Active",id:"b",published:true};
+       return value;
+     }
      check(args.token==="confirmed","缺少预检凭据");
      writes++;await wait(120);
      value={...base,phase:"Active",id:"a",pending:[{kind:"Subscription",id:88}]};
@@ -32,11 +37,17 @@ window.__TAURI_INTERNALS__={
      check(args.task.id===88 && args.account==="a1" && args.userId===7,"账号归属错误");
      assigned++;return {...value,pending:[]};
    }
+   if(cmd==="stop_remote"){value={...value,sharing:false};return;}
+   if(cmd==="library_upgrade_rollback"){
+     check(args.id==="b"&&!value.sharing,"回退对象错误或共享未停止");
+     rollbacks++;throw Error("图库已修改，不能回退");
+   }
    throw Error(cmd);
  }
 };
 (async()=>{
- createUiRoot(find(".view-scroll")).render(<UpgradeWizard noticeOpen={false}/>);
+ const root=createUiRoot(find(".view-scroll"));
+ root.render(<UpgradeWizard noticeOpen={false}/>);
  await until(()=>button("稍后升级"));
  check(!reviews && !writes,"启动时执行了迁移");
  check(find(".upgrade-stats").scrollWidth<=find(".upgrade-body").clientWidth+1,"统计区域溢出");
@@ -51,6 +62,7 @@ window.__TAURI_INTERNALS__={
  useUi.setState({onlineDownloads:[]});
  button("检查图库").click();
  await until(()=>button("开始升级"));
+ check(document.body.innerText.includes("无法自动回退"),"缺少单向升级提示");
  check(button("开始升级").disabled,"未确认异常即放行");
  find('[role="switch"]').click();
  await until(()=>!button("开始升级").disabled);
@@ -63,6 +75,32 @@ window.__TAURI_INTERNALS__={
  await until(()=>!button("分配").disabled);
  button("分配").click();
  await until(()=>assigned===1&&!button("分配")&&!find("progress"));
- send("升级向导的稍后升级、入口、暂停下载保护、异常确认、进度和任务分配通过");
+ value={...base,id:"b",phase:"Verified",published:true};
+ root.render(<UpgradeWizard key="restart" noticeOpen={false}/>);
+ await until(()=>button("继续登记"));
+ button("继续登记").click();
+ await until(()=>button("进入图库"));
+ check(reviews===1 && writes===1,"恢复时重复转换");
+ check(!button("恢复旧库")&&!button("放弃本次升级"),"已完成升级仍可撤销");
+ value={...value,recovery:"backup/library.db"};
+ root.render(<UpgradeWizard key="active" noticeOpen={false}/>);
+ await until(()=>!find('[role="dialog"]'));
+ window.dispatchEvent(new Event("pixowo:library-upgrade"));
+ await until(()=>button("完成"));
+ check(!button("恢复旧库")&&!button("放弃本次升级")&&document.body.innerText.includes("backup/library.db"),"升级完成后的备份或操作错误");
+ value={...base,id:"b",phase:"Verified",published:true,sharing:true};
+ root.render(<UpgradeWizard key="unfinished" noticeOpen={false}/>);
+ await until(()=>button("放弃本次升级"));
+ button("放弃本次升级").click();
+ await until(()=>button("确认放弃升级"));
+ check(button("确认放弃升级").disabled && !rollbacks,"共享期间允许回退");
+ button("停止共享").click();
+ await until(()=>button("确认放弃升级")&&!button("确认放弃升级").disabled);
+ button("确认放弃升级").click();
+ await until(()=>rollbacks===1 && find('[role="alert"]'));
+ check(document.body.innerText.includes("图库已修改"),"丢失回退失败原因");
+ button("返回").click();
+ await until(()=>button("继续登记"));
+ send("升级向导预检、任务分配、中断续登、升级完成保护和中断放弃处理通过");
 })().catch(e=>send({error:String(e)+" "+document.body.innerText}));
 `);

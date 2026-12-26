@@ -49,6 +49,35 @@ struct Journal {
     published: Option<String>,
 }
 
+// A device migrates once. Keep a durable marker so losing the registry can
+// never silently reopen a stale legacy database.
+fn archive_path(device: &DevicePaths) -> PathBuf {
+    device.0.join("upgrade-completed.json")
+}
+
+pub(super) fn completed(device: &DevicePaths) -> AppResult<bool> {
+    Ok(entry(&archive_path(device))?.is_some())
+}
+
+fn archive_locked(device: &DevicePaths) -> AppResult<()> {
+    if completed(device)? {
+        return Err(invalid());
+    }
+    fs::rename(device.0.join("upgrade.json"), archive_path(device))?;
+    Ok(())
+}
+
+// Older releases and a crash just after the commit can leave an Active journal.
+pub(crate) fn archive_completed(device: &DevicePaths) -> AppResult<()> {
+    if matches!(progress(device)?, Some((_, Phase::Active, _, _))) {
+        let _guard = lock(device)?;
+        if matches!(progress(device)?, Some((_, Phase::Active, _, _))) {
+            archive_locked(device)?;
+        }
+    }
+    Ok(())
+}
+
 // The startup UI reads identifiers only. Resume must revalidate the paths and lock the device.
 pub(crate) fn progress(device: &DevicePaths) -> AppResult<Option<(Uuid, Phase, PathBuf, String)>> {
     let file = device.0.join("upgrade.json");
@@ -290,6 +319,9 @@ impl<'a> Run<'a> {
             return Err(invalid());
         }
         let lock = lock(device)?;
+        if completed(device)? {
+            return Err(AppError::invalid("图库升级已完成，不能重新迁移或回退"));
+        }
         let file = device.0.join("upgrade.json");
         let backup = device.0.join(format!("recovery-{id}"));
         if !resume_only {
@@ -489,12 +521,16 @@ pub(crate) fn run_reviewed(
     r.mark(Phase::Published)?;
     Registry::activate_upgrade(device, root, id).map_err(registry_error)?;
     checkpoint(Phase::Active)?;
-    r.mark(Phase::Active)
+    r.mark(Phase::Active)?;
+    archive_locked(device)
 }
 
-// Retain both copies. Changed libraries require a separate backup and a user decision.
+// Only an unfinished transaction may be abandoned. Retain both copies.
 pub(crate) fn rollback(device: &DevicePaths, root: &Path, id: Uuid, name: &str) -> AppResult<()> {
     let mut r = Run::open(device, root, id, name, true)?;
+    if r.journal.phase == Phase::Active {
+        return Err(AppError::invalid("图库升级已完成，不能回退"));
+    }
     if r.journal.phase == Phase::Reverted {
         return Ok(());
     }
@@ -597,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn resume_at_every_boundary_then_revert_without_deleting_either_copy() {
+    fn resume_at_every_boundary_and_protect_completed_upgrade() {
         for at in [
             Phase::BackedUp,
             Phase::Converted,
@@ -613,22 +649,69 @@ mod tests {
                 assert_eq!(Registry::load(&d).unwrap().active_id(), None);
             }
             upgrade(&d, &root, ID, NAME).unwrap();
-            upgrade(&d, &root, ID, NAME).unwrap();
+            assert!(completed(&d).unwrap());
+            assert!(progress(&d).unwrap().is_none());
             let reg = Registry::load(&d).unwrap();
             assert_eq!(reg.entries().count(), 1);
             assert_eq!(reg.active_id(), Some(ID));
             let tasks = Tasks::open(&d).unwrap();
             assert_eq!(tasks.pending_confirmation(ID).unwrap().len(), 2);
-            rollback(&d, &root, ID, NAME).unwrap();
-            rollback(&d, &root, ID, NAME).unwrap();
-            assert_eq!(Registry::load(&d).unwrap().active_id(), None);
+            assert!(rollback(&d, &root, ID, NAME).is_err());
+            assert_eq!(Registry::load(&d).unwrap().active_id(), Some(ID));
             assert_eq!(hash(&d.legacy_db()).unwrap(), before);
             assert!(d.0.join(format!("recovery-{ID}/library.db")).is_file());
+            assert!(root.join(".pixowo/library.db").is_file());
+        }
+    }
+
+    #[test]
+    fn abandon_interrupted_publication_then_retry() {
+        for phase in [Phase::Published, Phase::Active] {
+            let (_temp, d, root) = fixture();
+            interrupt(&d, &root, phase);
+            rollback(&d, &root, ID, NAME).unwrap();
+            assert_eq!(Registry::load(&d).unwrap().active_id(), None);
             assert!(root
                 .join(format!(".pixowo-stage-rollback-{ID}/.pixowo/library.db"))
                 .is_file());
             assert!(!root.join(".pixowo").exists());
+            upgrade(&d, &root, Uuid::from_u128(72), NAME).unwrap();
+            assert!(completed(&d).unwrap());
         }
+    }
+
+    #[test]
+    fn old_active_journal_is_final_even_before_archival() {
+        let (_temp, d, root) = fixture();
+        upgrade(&d, &root, ID, NAME).unwrap();
+        fs::rename(archive_path(&d), d.0.join("upgrade.json")).unwrap();
+        assert!(rollback(&d, &root, ID, NAME).is_err());
+        archive_completed(&d).unwrap();
+        archive_completed(&d).unwrap();
+        assert!(completed(&d).unwrap());
+        assert!(progress(&d).unwrap().is_none());
+        fs::rename(d.registry(), d.0.join("lost.json")).unwrap();
+        assert!(super::super::runtime::active(&d).is_err());
+    }
+
+    #[test]
+    fn archived_upgrade_does_not_pin_active_library() {
+        let (_a, d, root) = fixture();
+        let (_b, other, second) = fixture();
+        let next = Uuid::from_u128(72);
+        upgrade(&d, &root, ID, NAME).unwrap();
+        upgrade(&other, &second, next, "second").unwrap();
+        Registry::register(&d, &second).unwrap();
+        // Simulate the persisted result of selecting B in the future switcher.
+        let mut registry = super::super::read_json(&d.registry()).unwrap();
+        registry["active_library_id"] = serde_json::json!(next);
+        fs::write(d.registry(), serde_json::to_vec(&registry).unwrap()).unwrap();
+        fs::rename(&root, root.with_file_name("offline")).unwrap();
+        let active = super::super::runtime::active(&d).unwrap().unwrap();
+        assert_eq!(active.id, next);
+        assert_eq!(active.name, "second");
+        assert_eq!(active.root, second);
+        assert!(rollback(&d, &root, ID, NAME).is_err());
     }
 
     #[test]
@@ -700,11 +783,8 @@ mod tests {
         assert!(root.join(".pixowo").is_dir());
         assert_eq!(Registry::load(&d).unwrap().active_id(), None);
         upgrade(&d, &path, id, &name).unwrap();
-        assert_eq!(progress(&d).unwrap().unwrap().1, Phase::Active);
-        rollback(&d, &root, ID, NAME).unwrap();
-        let next = Uuid::from_u128(72);
-        upgrade(&d, &root, next, NAME).unwrap();
-        assert_eq!(Registry::load(&d).unwrap().active_id(), Some(next));
+        assert!(completed(&d).unwrap());
+        assert!(rollback(&d, &root, ID, NAME).is_err());
     }
 
     #[test]

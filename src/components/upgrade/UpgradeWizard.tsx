@@ -115,6 +115,7 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
         const s=await status();
         setData(s);
         if (s.phase) setName(s.name);
+        if (s.phase === "Active" && !active) setChanged(true);
       } catch { /* retain the original error and the recovery controls */ }
     } finally {
       release?.(); setBusy(""); running.current=false;
@@ -145,18 +146,19 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
     }
   }
 
-  const title = reversing ? "恢复旧图库" : active ? changed ? "图库升级完成" : "独立图库" :
+  const title = reversing ? "放弃本次升级" : active ? changed ? "图库升级完成" : "独立图库" :
     recovering ? "继续上次升级" : review ? "核对升级内容" : "升级你的图库";
-  const action = reversing ? "确认恢复旧库" : !data ? "重试" : active ? changed ? "进入图库" : "完成" :
+  const action = reversing ? "确认放弃升级" : !data ? "重试" : active ? changed ? "进入图库" : "完成" :
     !data.available ? "知道了" : data.published ? "继续登记" : review ? "开始升级" : "检查图库";
-  const blocked = !!data && !reversing && !active && data.available &&
-    (!data.root || !name.trim() || data.sharing || (hasIssues && !approved));
+  const needsStop = !!data?.available && data.sharing && (reversing || !active);
+  const blocked = needsStop || (!!data && !reversing && !active && data.available &&
+    (!data.root || !name.trim() || (hasIssues && !approved)));
 
   return <Dialog open={open && !noticeOpen} title={title} busy={!!busy} danger={reversing}
     confirmLabel={action} confirmDisabled={blocked} onConfirm={confirm}
     cancelLabel={undo ? "返回" : data?.phase || !data?.available ? "关闭" : "稍后升级"}
     onCancel={close}
-    secondaryLabel={data?.phase && !reversing ? "恢复旧库" : review ? "上一步" : undefined}
+    secondaryLabel={recovering && !reversing ? "放弃本次升级" : review ? "上一步" : undefined}
     onSecondary={() => {setError(""); if (data?.phase) setUndo(true); else setReview(undefined);}}>
     <div className="upgrade-body">
       {busy ? <div className="upgrade-busy" role="status">
@@ -165,17 +167,17 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
       </div> : <>
         {data && (reversing ? <>
           <p>将停止本次升级并恢复使用原数据库。已发布的图库副本和恢复备份会保留，原图不会移动。</p>
-          <p>如果升级后已经新增作品、修改图库或分配任务，程序会拒绝自动回退。</p>
+          <p>如果文件校验失败，程序会停止操作并保留现场。</p>
         </> : !data.available ? <p>还没有可升级的本地作品。请先设置图片目录并扫描作品。</p> : <>
           {active ? <p className="upgrade-line"><CheckCircle2/>{data.name} · 独立存储已启用</p> :
-            recovering ? <p>上次升级尚未完成。请继续校验，或恢复旧库后使用。{data.published && "已找到发布的副本，将重新核对后登记。"}</p> :
+            recovering ? <p>上次升级尚未完成。可以继续升级，也可以放弃本次升级并使用旧库。{data.published && "已找到发布的副本，将重新核对后登记。"}</p> :
             <p>将作品资料和图片放在同一目录，今后可以一起搬迁。账号和订阅记录继续保存在本机。</p>}
           {(!recovering || review) && <Stats totals={review ?? data}/>}
           {!data.phase && !review && <label className="grid gap-1">图库名称
             <Input maxLength={64} value={name} onChange={e=>setName(e.target.value)} placeholder="我的图库"/>
           </label>}
           <p className="upgrade-line"><FolderOpen/>{data.root || "请先在设置中选择图片目录"}</p>
-          {!active && <p className="upgrade-line"><ShieldCheck/>原图保留在原位，升级前会备份数据库。</p>}
+          {!active && <p className="upgrade-line"><ShieldCheck/>原图保留在原位，升级前会备份数据库。升级成功后无法自动回退。</p>}
           {review && <>
             <p>收藏订阅 {review.subscriptions} 条 · 下载记录 {review.downloads} 条。旧任务会暂停，升级后可指定执行账号。</p>
             <Files title="缺失的原图" files={review.missing}/>
@@ -185,7 +187,7 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
               保留缺图记录，未归属资源留在原处，不复制进新图库。
             </label>}
           </>}
-          {active && data.recovery && <p className="text-xs break-all">恢复备份<br/>{data.recovery}</p>}
+          {active && data.recovery && <p className="text-xs break-all">升级前的数据库备份<br/>{data.recovery}</p>}
           {active && data.pending.length>0 && <>
             <strong>待确认的本机任务 · {data.pending.length}</strong>
             <p>选择执行账号后，逐项点击分配。未分配的任务保持暂停，可稍后从「管理资料库」回来处理。</p>
@@ -197,12 +199,12 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
               <span>{task.kind==="Subscription"?"收藏订阅":"下载记录"} · {task.id}</span>
               <Button variant="outline" size="xs" disabled={!user} onClick={()=>user && void run("正在保存任务归属",async()=>{
                 const next=await call<Status>(CMD.libraryUpgradeAssign,{id:data.id,task,account,userId:user.pixiv_user_id});
-                setData(next);setChanged(true);
+                setData({...next,sharing:data.sharing});setChanged(true);
               },false)}>分配</Button>
             </li>)}</ul>
           </>}
         </>)}
-        {data?.sharing && (!active || reversing) && <div className="upgrade-line">
+        {needsStop && <div className="upgrade-line">
           <span>请先停止局域网共享。</span>
           <Button size="sm" variant="outline" onClick={()=>void run("正在停止共享",async()=>{
             await call(CMD.stopRemote);setData(await status());
