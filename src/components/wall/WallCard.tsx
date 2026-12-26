@@ -1,3 +1,5 @@
+import { Button } from "../shadcn/button";
+import { Badge } from "../shadcn/badge";
 import { BookOpen, Check, Layers, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
@@ -171,14 +173,14 @@ export function WallCard({
       />
       {grid ? (
         <>
-          <div className="relative aspect-square overflow-hidden rounded-thumb bg-surface-2">{media}</div>
-          <div className="mt-1.5">
+          <div className="px-cover relative aspect-square overflow-hidden rounded-thumb bg-surface-2">{media}</div>
+          <div className="px-caption">
             <div className="flex items-center justify-between gap-2">
               <p className="truncate-1 text-control-title">{title}</p>
               {badges.pages != null && (badges.manga || badges.pages > 1) && (
-                <span className="flex shrink-0 items-center gap-1 text-label text-text-2 tabular-nums" title={`${badges.manga ? "漫画 · " : ""}${badges.pages} 页`}>
+                <Badge variant="secondary" className="px-pages" title={`${badges.manga ? "漫画 · " : ""}${badges.pages} 页`}>
                   {badges.manga ? <BookOpen size={12} aria-label="漫画" /> : <Layers size={12} aria-hidden="true" />} {badges.pages}
-                </span>
+                </Badge>
               )}
             </div>
             {(author || stats) && <div className="text-text-2">{meta}</div>}
@@ -189,7 +191,7 @@ export function WallCard({
           {media}
           <div className="wall-tile-title">
             <div className="truncate-1">{title}</div>
-            {stats && meta}
+            {(author || stats) && meta}
           </div>
         </>
       )}
@@ -205,7 +207,7 @@ export function WallAction({ label, active, danger, onClick, children }: {
   children: ReactNode;
 }) {
   return (
-    <button
+    <Button variant="ghost" size="icon"
       type="button"
       className={danger ? "wall-action wall-action-danger" : "wall-action"}
       title={label}
@@ -218,6 +220,6 @@ export function WallAction({ label, active, danger, onClick, children }: {
       }}
     >
       {children}
-    </button>
+    </Button>
   );
 }

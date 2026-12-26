@@ -28,7 +28,7 @@ export function OnlineShell() {
     <OnlineAuthProvider key={session}>
       <div className="flex h-full overflow-hidden bg-paper text-text">
         <OnlineSidebar />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="online-workspace flex min-w-0 flex-1 flex-col">
           <OnlineTopbar />
           {/* 访问过的分区只切显示不卸载：切回来保留列表、游标与滚动位置 */}
           <ViewStack

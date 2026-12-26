@@ -16,11 +16,11 @@ export function AuthorRow({ name, avatar, onClick }: AuthorRowProps) {
           {avatar ? (
             <img src={avatar} alt="" className="h-full w-full object-cover" />
           ) : (
-            name.slice(0, 1)
+            Array.from(name)[0]
           )}
         </span>
       )}
-      <span className="text-body" style={{ color: "var(--viewer-text-2)" }}>
+      <span className="text-body truncate" style={{ color: "var(--viewer-text-2)" }}>
         {name}
       </span>
       {onClick && <ChevronRight size={12} className="shrink-0" style={{ color: "var(--viewer-text-2)" }} />}
@@ -28,12 +28,12 @@ export function AuthorRow({ name, avatar, onClick }: AuthorRowProps) {
   );
 
   if (!onClick) {
-    return <div className="mt-2 flex items-center gap-2">{inner}</div>;
+    return <div className="reader-author mt-2 flex items-center gap-2">{inner}</div>;
   }
   return (
     <button
       type="button"
-      className="mt-2 flex items-center gap-2 self-start text-left transition-opacity duration-200 hover:opacity-70"
+      className="reader-author mt-2 flex items-center gap-2 self-start text-left transition-opacity duration-200 hover:opacity-70"
       onClick={onClick}
       title={`查看作者「${name}」的作品`}
     >

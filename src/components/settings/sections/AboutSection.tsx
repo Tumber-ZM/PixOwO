@@ -1,7 +1,7 @@
 import type { AppInfo } from "../../../types/ipc";
 import { CMD, call, isAppError } from "../../../lib/ipc";
 import { useUi } from "../../../stores/ui";
-import { Button, Field, SectionCard } from "../../ui";
+import { Button, Field, SectionCard } from "../Controls";
 
 export interface AboutSectionProps {
   about: AppInfo | null;

@@ -1,9 +1,10 @@
+import { Input } from "../shadcn/input";
 import { useState } from "react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust, OnlineUser } from "../../types/ipc";
-import { Button } from "../ui";
+import { Button } from "../settings/Controls";
 
 /** 把详情接口返回的作品转成查看器需要的列表结构（列表字段用首图占位） */
 function toIllust(detail: OnlineDetail): OnlineIllust {
@@ -114,7 +115,7 @@ export function IdLookup({ onOpened }: { onOpened?: () => void }) {
         <label className="flex flex-col gap-1.5">
           <span className="text-micro text-text-2">作品 ID</span>
           <div className="flex items-center gap-2">
-            <input
+            <Input
               className="box-input w-[180px]"
               inputMode="numeric"
               placeholder="例如 12345678"
@@ -136,7 +137,7 @@ export function IdLookup({ onOpened }: { onOpened?: () => void }) {
         <label className="flex flex-col gap-1.5">
           <span className="text-micro text-text-2">作者 ID</span>
           <div className="flex items-center gap-2">
-            <input
+            <Input
               className="box-input w-[180px]"
               inputMode="numeric"
               placeholder="例如 1234567"

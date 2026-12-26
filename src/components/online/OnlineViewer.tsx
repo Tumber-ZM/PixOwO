@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bookmark,
+  Check,
+  Loader2,
+  RotateCw,
   Download,
   ExternalLink,
   Eye,
@@ -21,7 +24,8 @@ import type { OnlineDetail, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, TagList } from "../viewer/info";
 import { ViewerFrame } from "../viewer/ViewerFrame";
 import { CoverImage } from "../common/CoverImage";
-import { Button, IconButton, SegmentedControl } from "../ui";
+import { Button, IconButton } from "../viewer/ViewerControls";
+import { SegmentedControl } from "../settings/Controls";
 import { useOnlineAuth, useOnlineContentFilters } from "./OnlineAuth";
 import { OnlineComments } from "./OnlineComments";
 import { OnlineRelated } from "./OnlineRelated";
@@ -589,14 +593,15 @@ export function OnlineViewer() {
           />
         )}
         <div
+          key={"info-" + item.illust_id}
           className={
             panel === "comments" || relatedExpanded
               ? "hidden"
-              : "viewer-inspector-body"
+              : "viewer-inspector-body reader-online"
           }
         >
           <div className="flex items-start justify-between gap-3">
-            <h2 className="viewer-inspector-title truncate-1" title={title} style={{ color: "var(--viewer-text)" }}>
+            <h2 className="viewer-inspector-title" title={title} style={{ color: "var(--viewer-text)" }}>
               {title}
             </h2>
             {trail.length > 0 && (
@@ -613,8 +618,7 @@ export function OnlineViewer() {
             onClick={() => openAuthor(authorId, authorName)}
           />
 
-          {/* 徽章 */}
-          <div className="mt-2">
+          <div className="online-metrics">
             <BadgeRow
               r18={isR18}
               ai={item.ai_type === 2}
@@ -622,36 +626,29 @@ export function OnlineViewer() {
               manga={artworkType === "manga"}
               pages={pageCount}
             />
-          </div>
 
-          {/* 数据条：图标 + 千分位数字，一行放下，不再占一整块 */}
-          <div
-            className="mt-2 flex items-center gap-4 text-label"
-            style={{ color: "var(--viewer-text-2)" }}
-          >
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1" title="收藏数">
               <Heart size={14} />
-              {item.total_bookmarks.toLocaleString("en-US")}
+              {(detail?.total_bookmarks ?? item.total_bookmarks).toLocaleString("en-US")}
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1" title="浏览量">
               <Eye size={14} />
-              {item.total_view.toLocaleString("en-US")}
+              {(detail?.total_view ?? item.total_view).toLocaleString("en-US")}
             </span>
           </div>
 
           {/* 标签：可点搜索 */}
           {tags.length > 0 && (
             <section className="mt-3" aria-label="标签">
-              <TagList
+              <SectionTitle extra={<span className="reader-tag-total">{tags.length}</span>}>标签</SectionTitle>
+              <TagList key={item.illust_id}
                 tags={tags.map((tag) => ({
                   key: tag.name,
+                  value: tag.name,
                   label: tag.translated_name ?? tag.name,
                   title: `搜索 #${tag.name}`,
                 }))}
-                onTag={(label) => {
-                  // 列表显示翻译名，搜索仍用原始标签名（Pixiv 按原名匹配）
-                  const name =
-                    tags.find((tag) => (tag.translated_name ?? tag.name) === label)?.name ?? label;
+                onTag={(name) => {
                   close();
                   submitOnlineQuery({ conditions: [{ kind: "tag", name }], keyword: "" });
                 }}
@@ -667,6 +664,8 @@ export function OnlineViewer() {
             </section>
           )}
 
+          <section className="online-details">
+          <SectionTitle>作品</SectionTitle>
           <dl className="viewer-metadata tabular-nums">
             <div><dt>页数</dt><dd>{pageCount} 页</dd></div>
             <div><dt>尺寸</dt><dd>{(detail?.width ?? item.width) && (detail?.height ?? item.height)
@@ -674,6 +673,7 @@ export function OnlineViewer() {
             <div><dt>发布于</dt><dd>{(detail?.create_date ?? item.create_date)?.slice(0, 10) ?? "—"}</dd></div>
             <div><dt>Pixiv ID</dt><dd>{item.illust_id}</dd></div>
           </dl>
+          </section>
 
         </div>
 
@@ -695,8 +695,10 @@ export function OnlineViewer() {
           onOpen={openFromRelated}
         />
 
-        <div className="viewer-inspector-footer">
-          <Button variant="primary" icon={<Download size={16} />} disabled={downloadDisabled}
+        <div className="viewer-inspector-footer online-downloads">
+          <Button variant="primary" icon={downloaded ? <Check size={16} /> :
+              downloadDisabled ? <Loader2 className="animate-spin" size={16} /> :
+              status === "failed" ? <RotateCw size={16} /> : <Download size={16} />} disabled={downloadDisabled}
             onClick={() => downloadOnlineIllust(item)}>
             {/* 各状态叠在同一格，由最宽的文案撑开按钮。 */}
             <span className="inline-grid place-items-center whitespace-nowrap">

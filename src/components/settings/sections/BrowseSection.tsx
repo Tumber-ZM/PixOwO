@@ -1,6 +1,7 @@
+import { Input } from "../../shadcn/input";
 import { X } from "lucide-react";
 
-import { Button, Field, IconButton, SectionCard, SegmentedControl, Switch } from "../../ui";
+import { Button, Field, IconButton, SectionCard, SegmentedControl, Switch } from "../Controls";
 import { useUi } from "../../../stores/ui";
 
 const SAFE_MODE_OPTIONS = [
@@ -100,7 +101,7 @@ export function BrowseSection({
   return (
     <div className="flex flex-col gap-5">
       <SectionCard title="查看器">
-        <Field label="鼠标滚轮操作">
+        <Field label="鼠标滚轮操作" description="选择在作品查看器中滚动鼠标滚轮时缩放图片或翻页。">
           <SegmentedControl
             ariaLabel="鼠标滚轮操作"
             value={wheelPages ? "pages" : "zoom"}
@@ -150,7 +151,7 @@ export function BrowseSection({
             ariaLabel="安全模式策略"
           />
         </Field>
-        <Field label="显示 C 键预览提示" description="在模糊图片上提示如何临时预览和恢复模糊。">
+        <Field label="显示 C 键预览提示" description="在模糊图片上显示操作提示。按住 C 临时预览，松开后恢复模糊。">
           <Switch
             checked={showPreviewHint}
             onChange={setShowPreviewHint}
@@ -177,7 +178,7 @@ export function BrowseSection({
           <p className="text-label text-text">屏蔽标签</p>
           <div className="flex gap-2">
             <div className="min-w-0 flex-1">
-              <input
+              <Input
                 className="box-input"
                 placeholder="例如 男性向け、AI生成"
                 value={tagDraft}
@@ -218,7 +219,7 @@ export function BrowseSection({
           <p className="text-label text-text">屏蔽作者</p>
           <div className="flex gap-2">
             <div className="min-w-0 flex-1">
-              <input
+              <Input
                 className="box-input"
                 placeholder="Pixiv 用户 ID，例如 1234567"
                 value={userDraft}

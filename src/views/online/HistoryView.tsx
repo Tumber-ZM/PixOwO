@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { History } from "lucide-react";
-import { Button, Switch, TriButton } from "../../components/ui";
+import { Button, Switch } from "../../components/settings/Controls";
 import { Dialog } from "../../components/dialog/Dialog";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
@@ -58,7 +58,7 @@ function AccountHistory({ account }: { account: string }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 px-6 pt-4">
-        {ranges.map(name => <TriButton key={name} active={range === name} onClick={() => setRange(name)}>{name}</TriButton>)}
+        {ranges.map(name => <Button key={name} aria-pressed={range === name} variant={range === name ? "primary" : "outline"} onClick={() => setRange(name)}>{name}</Button>)}
         <span className="ml-auto text-label text-text-2">暂停记录</span>
         <Switch checked={pause} onChange={setPause} label="暂停记录浏览历史" />
         <Button disabled={busy} onClick={() => setConfirm(true)}>清空历史</Button>

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
-import { X } from "lucide-react";
+import { X, SlidersHorizontal, UsersRound, Images, HardDrive, Radio, Info, Settings2, Check, LoaderCircle } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Dialog } from "../dialog/Dialog";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton } from "./Controls";
+import { Button as NavButton } from "../shadcn/button";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { accountIpc, backupIpc } from "../../lib/ipcTyped";
 import { clearOnlineImageCache, maintainOnlineCache } from "../../lib/onlineCache";
@@ -32,12 +33,12 @@ import { StorageSection } from "./sections/StorageSection";
 const RemoteSection = lazy(() => import("./sections/RemoteSection"));
 
 const TABS = [
-  { key: "general", label: "通用" },
-  { key: "network", label: "网络与账号" },
-  { key: "browse", label: "浏览与内容" },
-  { key: "storage", label: "存储与备份" },
-  { key: "remote", label: "远程访问" },
-  { key: "about", label: "关于" },
+  { key: "general", icon: SlidersHorizontal, label: "通用" },
+  { key: "network", icon: UsersRound, label: "网络与账号" },
+  { key: "browse", icon: Images, label: "浏览与内容" },
+  { key: "storage", icon: HardDrive, label: "存储与备份" },
+  { key: "remote", icon: Radio, label: "远程访问" },
+  { key: "about", icon: Info, label: "关于" },
 ] as const;
 
 /** 已保存的设置快照，用来判断有没有未保存的修改 */
@@ -179,7 +180,7 @@ export function SettingsPanel() {
       const stats = await clearOnlineImageCache(category);
       setCacheStats(stats);
       const remaining = category ? stats.categories[category]?.files : stats.files;
-      pushToast({ title: remaining ? "已保留使用中的缓存" : "缓存已清理", tone: "info" });
+      pushToast({ title: remaining ? "已保留使用中的缓存" : "缓存已清理", tone: remaining ? "info" : "success" });
     } catch (reason) {
       setError(isAppError(reason) ? reason.message : String(reason));
       setCacheRevision((value) => value + 1);
@@ -405,7 +406,7 @@ export function SettingsPanel() {
       }
       // 当前账号的 token / 网页会话状态可能变了，账号列表跟着刷新
       void loadAccounts();
-      pushToast({ title: "设置已保存", tone: "info" });
+      pushToast({ title: "设置已保存", tone: "success" });
       return true;
     } catch (reason: unknown) {
       setError(isAppError(reason) ? reason.message : String(reason));
@@ -846,18 +847,18 @@ export function SettingsPanel() {
           aria-modal="true"
           aria-label="设置"
           tabIndex={-1}
-          className="settings-panel pop-shadow"
+          className="settings-panel pop-shadow ui-two"
           data-section={tab}
           onClick={(event) => event.stopPropagation()}
         >
           <nav className="settings-nav" aria-label="设置分类">
-            <p>设置</p>
-            {TABS.map((item) => (
-              <button key={item.key} type="button" className="nav-item w-full"
-                data-active={tab === item.key} aria-current={tab === item.key ? "true" : undefined}
-                onClick={() => setTab(item.key)}>
-                {item.label}
-              </button>
+            <header><Settings2 size={19}/>设置</header>
+            {TABS.map(item=>(
+              <NavButton key={item.key} type="button" variant="ghost"
+                aria-current={tab===item.key?"page":undefined}
+                onClick={()=>setTab(item.key)}>
+                <item.icon aria-hidden/>{item.label}
+              </NavButton>
             ))}
           </nav>
 
@@ -877,7 +878,7 @@ export function SettingsPanel() {
               {dirty ? (
                 <>
                   <Button disabled={busy} onClick={discardChanges}>放弃修改</Button>
-                  <Button variant="primary" disabled={busy} onClick={() => void saveAll()}>
+                  <Button variant="primary" icon={busy?<LoaderCircle className="animate-spin"/>:<Check/>} disabled={busy} onClick={() => void saveAll()}>
                     {busy ? "保存中…" : "保存"}
                   </Button>
                 </>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, CloudOff, Images } from "lucide-react";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import {
@@ -15,7 +15,7 @@ import { useUi } from "../../stores/ui";
 import type { AppError, OnlineIllust, OnlinePage } from "../../types/ipc";
 import { EmptyState } from "../common/EmptyState";
 import { useScrollToTop } from "../layout/ViewStack";
-import { Button } from "../ui";
+import { Button } from "../settings/Controls";
 import { SkeletonGrid } from "../wall/SkeletonGrid";
 import { useOnlineContentFilters } from "./OnlineAuth";
 import { TileRetryScope } from "./BulkRetryButton";
@@ -288,17 +288,17 @@ export function OnlineFeed({
 
   const sessionError = feed.error?.code === "WEB_SESSION_MISSING" || feed.error?.code === "WEB_SESSION_REJECTED";
   if (blockedView) return <div className="page-content flex min-h-full flex-col">{blockedView}</div>;
-  if (!currentFeed) return <div className="page-content"><SkeletonGrid count={12} /></div>;
+  if (!currentFeed) return <div className="page-content"><div role="status" aria-label="正在加载作品"><SkeletonGrid count={12} /></div></div>;
 
   // 虚拟作品墙不参与滚动锚定，底部加载区也必须排除，否则追加后浏览器会跟着它滚到底。
   return (
     <div className="page-content flex min-h-full flex-col gap-4" style={{ overflowAnchor: "none" }}>
       {bookmarkError && <p className="text-micro text-danger">{bookmarkError}</p>}
 
-      {visible.length === 0 && firstLoading && <SkeletonGrid count={12} />}
+      {visible.length === 0 && firstLoading && <div role="status" aria-label="正在加载作品"><SkeletonGrid count={12} /></div>}
 
       {feed.items.length === 0 && !firstLoading && feed.error && (
-        <EmptyState title={sessionError ? "需要更新网页会话" : "加载失败"} hint={feed.error.message}>
+        <EmptyState icon={CloudOff} title={sessionError ? "需要更新网页会话" : "加载失败"} hint={feed.error.message}>
           <div className="flex flex-wrap justify-center gap-2">
             <Button onClick={() => void retryPage()}>重试</Button>
             {sessionError && sessionAction}
@@ -307,7 +307,7 @@ export function OnlineFeed({
       )}
 
       {visible.length === 0 && !firstLoading && !feed.error && (
-        <EmptyState title={filteredEmpty ? "当前没有符合筛选条件的作品" : emptyTitle}
+        <EmptyState icon={Images} title={filteredEmpty ? "当前没有符合筛选条件的作品" : emptyTitle}
           hint={filteredEmpty ? filterHint ?? (manual ? "本批没有匹配作品，可以继续加载下一批。" : emptyHint) : emptyHint}>
           {!filteredEmpty && sessionAction && (
             <div className="flex flex-wrap justify-center gap-2">
@@ -360,7 +360,7 @@ export function OnlineFeed({
                 <Button disabled={savingContentFilters} onClick={clearContentFilters}>清除内容筛选</Button>
               )}
             </>
-          ) : <button type="button" className="quiet-link" onClick={loadMore}>加载更多</button>
+          ) : <Button onClick={loadMore}>加载更多</Button>
         )}
         {!loading && !feed.error && !feed.hasMore && feed.items.length > 0 && (
           <span className="text-micro text-text-3">没有更多了</span>

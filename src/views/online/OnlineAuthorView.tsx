@@ -1,15 +1,35 @@
-import { useEffect, useState } from "react";
-import { UserCheck, UserPlus } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowLeft, ExternalLink, UserCheck, UserPlus } from "lucide-react";
 
-import { PageBackButton } from "../../components/layout/PageBackButton";
+import { Button as Action } from "../../components/shadcn/button";
 import { useScrollToTop, useTabScroll } from "../../components/layout/ViewStack";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
-import { Button, SegmentedControl } from "../../components/ui";
+import { Button, SegmentedControl } from "../../components/settings/Controls";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
 import { openUserPage } from "../../lib/pixivWeb";
 import { useUi } from "../../stores/ui";
 import type { OnlinePage, OnlineUser } from "../../types/ipc";
+
+function Biography({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [long, setLong] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const measure = () => setLong(el.scrollHeight > el.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, [expanded, text]);
+  return <div className="profile-bio">
+    <p ref={ref} className={expanded ? "" : "line-clamp-2"}>{text}</p>
+    {long && <Action type="button" variant="ghost" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "收起简介" : "展开简介"}</Action>}
+  </div>;
+}
 
 /** 在线作者页：头像 + 作品数 + 关注 + 作品瀑布流 */
 export function OnlineAuthorView({
@@ -26,6 +46,7 @@ export function OnlineAuthorView({
   const [type, setType] = useState("illust");
   useTabScroll(type, active);
   const [user, setUser] = useState<OnlineUser | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [userError, setUserError] = useState<string | null>(null);
   const [followed, setFollowed] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
@@ -52,7 +73,7 @@ export function OnlineAuthorView({
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, attempt]);
 
   const toggleFollow = async () => {
     if (!user || followBusy) return;
@@ -70,50 +91,39 @@ export function OnlineAuthorView({
 
   return (
     <div className="flex flex-col">
-      <div className="flex flex-wrap items-center gap-4 px-6 pt-5">
-        {onBack && <PageBackButton onBack={onBack} />}
-        <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-subheading text-text-2">
-          {avatar ? (
-            <img
-              src={avatar}
-              alt=""
-              className="h-full w-full object-cover"
-              onError={handleAvatarError}
-            />
-          ) : (
-            ((user?.name ?? "").trim().charAt(0) || "?").toUpperCase()
-          )}
-        </span>
-        <div className="min-w-0">
-          <p className="truncate-1 text-subheading text-text">{user?.name ?? "…"}</p>
-          <p className="text-micro text-text-2">
-            {user
-              ? `${user.total_illusts} 插画${user.total_manga == null ? "" : " · " + user.total_manga + " 漫画"} · ${user.total_follows} 关注`
-              : "正在读取作者信息…"}
-          </p>
+      <header className="online-profile">
+        {onBack && <Button className="profile-back" icon={<ArrowLeft />} onClick={onBack}>返回</Button>}
+        <div className="profile-summary">
+          <span className="profile-avatar" aria-hidden>
+            {avatar ? <img src={avatar} alt="" onError={handleAvatarError} />
+              : Array.from(user?.name.trim() || "…")[0].toUpperCase()}
+          </span>
+          <div className="profile-identity">
+            <h2>{user?.name ?? (userError ? "作者信息加载失败" : "正在读取作者信息…")}</h2>
+            <p>UID {userId}</p>
+          </div>
+          <div className="profile-actions">
+            {onBack && <Button variant={followed ? "outline" : "primary"} disabled={!user || followBusy}
+              onClick={() => void toggleFollow()} aria-pressed={followed}
+              title={followed ? "取消关注（公开关注）" : "关注该作者（公开关注）"}
+              icon={followed ? <UserCheck /> : <UserPlus />}>
+              {followBusy ? "处理中…" : followed ? "已关注" : "关注"}
+            </Button>}
+            <Button icon={<ExternalLink />} onClick={() => openUserPage(userId)}
+              title="在系统浏览器打开作者主页">在浏览器打开</Button>
+          </div>
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <Button
-            disabled={!user || followBusy}
-            onClick={() => void toggleFollow()}
-            title={followed ? "取消关注（公开关注）" : "关注该作者（公开关注）"}
-            icon={followed ? <UserCheck size={14} /> : <UserPlus size={14} />}
-          >
-            {followed ? "已关注" : "关注"}
-          </Button>
-          <Button
-            onClick={() => openUserPage(userId)}
-            title="在系统浏览器打开作者主页"
-          >
-            在浏览器打开
-          </Button>
-        </div>
-      </div>
-
-      {userError && <p className="mt-2 px-6 text-micro text-danger">{userError}</p>}
-      {followError && <p className="mt-2 px-6 text-micro text-danger">{followError}</p>}
-
-      <div className="px-6 pt-4">
+        {user && <div className="profile-stats">
+          <span><b>{user.total_illusts.toLocaleString()}</b> 插画</span>
+          {user.total_manga != null && <span><b>{user.total_manga.toLocaleString()}</b> 漫画</span>}
+          <span><b>{user.total_follows.toLocaleString()}</b> 关注</span>
+        </div>}
+        {user?.comment?.trim() && <Biography key={userId} text={user.comment.trim()} />}
+        {userError && <p role="alert" className="text-label text-danger">{userError}
+          <Button onClick={() => setAttempt(n => n + 1)}>重试</Button></p>}
+        {followError && <p role="alert" className="text-label text-danger">{followError}</p>}
+      </header>
+      <div className="profile-types">
         <SegmentedControl ariaLabel="作品类型" value={type}
           options={[{ value: "illust", label: "插画" }, { value: "manga", label: "漫画" }]}
           onChange={setType} />

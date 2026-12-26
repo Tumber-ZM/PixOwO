@@ -22,7 +22,7 @@ export function WebSessionButton({ accountId, disabled, onUpdated }: Props) {
       if (state.onlineSession !== useUi.getState().onlineSession) return;
       useUi.setState((s) => ({ discoveryRevision: s.discoveryRevision + 1 }));
       onUpdated?.();
-      state.pushToast({ tone: "info", title: "当前账号的网页会话已更新" });
+      state.pushToast({ tone: "success", title: "当前账号的网页会话已更新" });
     } catch (error) {
       if (state.onlineSession !== useUi.getState().onlineSession) return;
       state.pushToast({

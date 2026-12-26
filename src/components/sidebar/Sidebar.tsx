@@ -20,7 +20,9 @@ import { taskIpc } from "../../lib/ipcTyped";
 import { planLocalSidebar } from "../../lib/viewNav";
 import { activeTaskOf, useUi, type ViewKey } from "../../stores/ui";
 import type { Stats } from "../../types/ipc";
-import { ActionMenu } from "../ui/ActionMenu";
+import {DropdownMenu,DropdownMenuContent,DropdownMenuTrigger,DropdownMenuItem,DropdownMenuSeparator} from "../shadcn/dropdown-menu";
+import {Button} from "../shadcn/button";
+import {Database,ChevronRight} from "lucide-react";
 import { SidebarFrame, SidebarItem } from "./SidebarFrame";
 
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
@@ -82,7 +84,7 @@ export function Sidebar() {
     if (syncing) return;
     if (activeTaskOf(tasks, "sync")) {
       pushToast({
-        tone: "info",
+        tone: "warning",
         title: "有同步任务在运行，请稍候",
         detail: "同类任务不能同时跑两次",
       });
@@ -94,7 +96,7 @@ export function Sidebar() {
       const report = await taskIpc.syncMetadata(full);
       const stats = `成功 ${report.synced} · 已删除 ${report.deleted} · 失败 ${report.failed}`;
       pushToast({
-        tone: report.auth_error ? "error" : "info",
+        tone: report.auth_error ? "error" : report.failed ? "warning" : "success",
         title: "同步完成",
         // 授权失败时把原因原文附在统计后面，换行显示
         detail: report.auth_error ? `${stats}\n${report.auth_error}` : stats,
@@ -117,7 +119,7 @@ export function Sidebar() {
     // 订阅与补缺页共用后端的下载槽，二者只能有一个在跑；同步可以并行
     if (activeTaskOf(tasks, ["subs", "repair"])) {
       pushToast({
-        tone: "info",
+        tone: "warning",
         title: "有下载任务在运行，请稍候",
         detail: "订阅更新与校验图片不能同时跑",
       });
@@ -131,7 +133,7 @@ export function Sidebar() {
       const newFound = results.reduce((sum, row) => sum + row.new_found, 0);
       const downloaded = results.reduce((sum, row) => sum + row.downloaded, 0);
       pushToast({
-        tone: failed > 0 ? "error" : "info",
+        tone: cancelled ? "warning" : failed > 0 ? "error" : "success",
         title: cancelled ? "订阅更新已取消" : failed > 0 ? "订阅更新未完整" : "订阅更新完成",
         detail: [
           `检查成功 ${checked} 条 · 异常 ${failed} 条 · 取消 ${interrupted} 条 · 未检查 ${unchecked} 条`,
@@ -156,7 +158,7 @@ export function Sidebar() {
     if (repairRunning) return;
     if (activeTaskOf(tasks, ["subs", "repair"])) {
       pushToast({
-        tone: "info",
+        tone: "warning",
         title: "有下载任务在运行，请稍候",
         detail: "订阅更新与校验图片不能同时跑",
       });
@@ -167,7 +169,7 @@ export function Sidebar() {
     try {
       const report = await taskIpc.repairImages();
       pushToast({
-        tone: "info",
+        tone: report.failed ? "warning" : "success",
         title: "校验完成",
         detail: `检查 ${report.checked} · 补齐 ${report.repaired} · 失败 ${report.failed}`,
       });
@@ -200,15 +202,21 @@ export function Sidebar() {
         </nav>
 
         <div className="rail-library">
-          <ActionMenu label="管理资料库" side="right" showLabel={!collapsed}
-            footer={stats && `${stats.artworks} 件作品 · ${stats.images} 张图 · ${stats.authors} 位作者`}
-            items={[
-              { label: "扫描图片", icon: <ScanLine size={16} />, onSelect: () => setScanOpen(true) },
-              { label: "同步元数据", icon: <RefreshCw size={16} />, disabled: syncing,
-                title: "按住 Shift 点击可全量同步", onSelect: (event) => void runSync(event.shiftKey) },
-              { label: "订阅更新", icon: <Bell size={16} />, disabled: subRunning, onSelect: runSubs },
-              { label: "校验图片", icon: <Wrench size={16} />, disabled: repairRunning, onSelect: runRepair },
-            ]} />
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="rail-link" title="管理资料库" aria-label="管理资料库">
+                <Database/>{!collapsed&&<><span>管理资料库</span><ChevronRight className="ml-auto"/></>}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right" align="start" className="px-library">
+              <DropdownMenuItem onSelect={()=>setScanOpen(true)}><ScanLine/>扫描图片</DropdownMenuItem>
+              <DropdownMenuItem disabled={syncing} title="按住 Shift 点击可全量同步"
+                onClick={event=>void runSync(event.shiftKey)}><RefreshCw/>同步元数据<small className="ml-auto">Shift 全量</small></DropdownMenuItem>
+              <DropdownMenuItem disabled={subRunning} onSelect={()=>void runSubs()}><Bell/>订阅更新</DropdownMenuItem>
+              <DropdownMenuItem disabled={repairRunning} onSelect={()=>void runRepair()}><Wrench/>校验图片</DropdownMenuItem>
+              {stats&&<><DropdownMenuSeparator/><div className="px-stat">{stats.artworks} 件作品 · {stats.images} 张图 · {stats.authors} 位作者</div></>}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </SidebarFrame>
 

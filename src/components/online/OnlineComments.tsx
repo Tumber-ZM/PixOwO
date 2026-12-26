@@ -4,19 +4,20 @@ import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";
 import type { OnlineComment, OnlineCommentPage, OnlineSelf } from "../../types/ipc";
 import { Dialog } from "../dialog/Dialog";
-import { Button } from "../ui";
+import { Button } from "../viewer/ViewerControls";
+import { Button as Action } from "../shadcn/button";
 
 interface OnlineCommentsProps {
   illustId: number;
 }
 
-/** 24px 圆头像：图还没到或没有头像时用名字首字占位，整行不至于空一块 */
+/** 圆头像：图还没到或没有头像时用名字首字占位，整行不至于空一块 */
 function CommentAvatar({ avatar, name }: { avatar: string | null; name: string }) {
   const image = useOnlineImage(avatar);
   return (
-    <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2">
+    <span className="comment-avatar flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2">
       {image.src ? (
-        <img src={image.src} alt="" className="h-full w-full object-cover" />
+        <img src={image.src} onError={image.handleImageError} alt="" className="h-full w-full object-cover" />
       ) : (
         <span className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
           {name.trim().slice(0, 1) || "?"}
@@ -73,8 +74,8 @@ function CommentItem({
 }: CommentItemProps) {
   const mine = selfUserId !== null && comment.user_id === selfUserId;
   return (
-    <div>
-      <div className="flex items-center gap-2">
+    <div className="comment-item">
+      <div className="comment-byline flex items-center gap-2">
         <CommentAvatar avatar={comment.user_avatar} name={comment.user_name} />
         <p className="min-w-0 flex-1 truncate text-body" style={{ color: "var(--viewer-text)" }}>
           {comment.user_name}
@@ -85,7 +86,7 @@ function CommentItem({
       </div>
       {comment.comment && (
         <p
-          className="mt-1 whitespace-pre-wrap break-words text-body"
+          className="comment-text mt-1 whitespace-pre-wrap break-words text-body"
           style={{ color: "var(--viewer-text-2)" }}
         >
           {comment.comment}
@@ -96,23 +97,23 @@ function CommentItem({
           <CommentStamp url={comment.stamp_url} />
         </div>
       )}
-      <div className="mt-1 flex items-center gap-3 text-micro">
-        <button type="button" className="text-text-3" onClick={() => onReply(comment)}>
+      <div className="comment-actions">
+        <Action variant="ghost" type="button" className="text-text-3" onClick={() => onReply(comment)}>
           回复
-        </button>
+        </Action>
         {depth === 0 && comment.has_replies && onToggleReplies && (
-          <button type="button" className="text-text-3" onClick={() => onToggleReplies(comment)}>
+          <Action variant="ghost" type="button" className="text-text-3" onClick={() => onToggleReplies(comment)}>
             {expanded ? "收起回复" : "查看回复"}
-          </button>
+          </Action>
         )}
         {mine && (
-          <button type="button" className="text-danger" onClick={() => onDelete(comment)}>
+          <Action variant="ghost" type="button" className="text-danger" onClick={() => onDelete(comment)}>
             删除
-          </button>
+          </Action>
         )}
       </div>
       {depth === 0 && expanded && (
-        <div className="mt-2 ml-8">
+        <div className="comment-replies">
           <CommentReplies
             commentId={comment.id}
             version={version}
@@ -381,8 +382,8 @@ export function OnlineComments({ illustId }: OnlineCommentsProps) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-3">
+    <div className="reader-comments flex min-h-0 flex-1 flex-col">
+      <div className="comment-scroll min-h-0 flex-1 overflow-y-auto">
         {loading && items.length === 0 && (
           <p className="text-micro" style={{ color: "var(--viewer-text-2)" }}>
             加载中…
@@ -390,7 +391,7 @@ export function OnlineComments({ illustId }: OnlineCommentsProps) {
         )}
 
         {!loading && items.length === 0 && !error && (
-          <p className="text-micro text-text-3">还没有评论</p>
+          <p className="comment-empty">还没有评论</p>
         )}
 
         {items.length > 0 && (
@@ -432,16 +433,16 @@ export function OnlineComments({ illustId }: OnlineCommentsProps) {
         )}
       </div>
 
-      <div className="shrink-0 border-t p-4" style={{ borderColor: "var(--viewer-line)" }}>
+      <div className="comment-composer shrink-0 border-t p-4" style={{ borderColor: "var(--viewer-line)" }}>
         {replyTo && (
           <div
             className="mb-2 flex items-center gap-2 text-micro"
             style={{ color: "var(--viewer-text-2)" }}
           >
-            <span>回复 @{replyTo.user_name}</span>
-            <button type="button" onClick={() => setReplyTo(null)} className="text-text-3">
+            <span className="truncate">回复 @{replyTo.user_name}</span>
+            <Action variant="ghost" type="button" onClick={() => setReplyTo(null)} className="text-text-3">
               取消
-            </button>
+            </Action>
           </div>
         )}
         <textarea

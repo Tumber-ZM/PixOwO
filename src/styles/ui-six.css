@@ -1,0 +1,16 @@
+.app-tip[data-slot=tooltip-content]{
+ z-index:1200;max-width:min(320px,calc(100vw - 24px));width:fit-content;overflow-wrap:anywhere;
+ border-radius:8px;padding:7px 11px;background:#20232a;color:#fafafa;
+ font-size:12px;line-height:1.65;font-weight:450;white-space:pre-line;
+ box-shadow:0 3px 14px #0002;transform-origin:var(--radix-tooltip-content-transform-origin);
+ animation:tip-enter .12s ease-out
+}
+[data-theme=dark] .app-tip[data-slot=tooltip-content]{background:#e9ebf0;color:#171921}
+.app-tip kbd{display:inline-block;margin-left:9px;border:1px solid currentColor;opacity:.78;padding:0 5px;min-width:19px;text-align:center;font:inherit;font-size:11px;border-radius:4px}
+.pref-help{display:inline-flex;align-items:center;gap:6px;font:inherit;color:inherit;background:none;border:0;padding:2px 0;border-radius:4px;text-align:left;cursor:help}
+.pref-help>svg{flex:none;color:var(--color-text-2)}
+.pref-help:is(:hover,:focus-visible,[data-state=delayed-open],[data-state=instant-open])>svg{color:var(--color-accent-text)}
+.pref-help:focus-visible{outline:2px solid var(--color-accent-text);outline-offset:3px}
+.pref-important{font-size:12px;line-height:1.6;color:var(--color-text-2);margin:6px 0}
+@keyframes tip-enter{from{opacity:0;transform:scale(.97)}}
+@media(prefers-reduced-motion:reduce){.app-tip[data-slot=tooltip-content]{animation:none}}

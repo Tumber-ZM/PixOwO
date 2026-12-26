@@ -2,11 +2,10 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 const fixture = `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { Sidebar } from "./src/components/sidebar/Sidebar";
 import { ArtworkList } from "./src/components/wall/ArtworkList";
 import { useUi } from "./src/stores/ui";
-import "./src/styles/global.css";
 
 const root = document.querySelector(".view-scroll");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -56,7 +55,7 @@ async function check(layout, short = false, depth = 0) {
   const mount = document.createElement("div");
   mount.style.height = "100%";
   root.replaceChildren(mount);
-  const app = createRoot(mount);
+  const app = createUiRoot(mount);
   app.render(<>{measure && <div hidden><Sidebar /></div>}<ArtworkList refreshOnImport={measure} /></>);
   const until = async condition => {
     for (let n = 0; n < 100; n++) {
@@ -96,7 +95,8 @@ async function check(layout, short = false, depth = 0) {
       imports++;
       useUi.getState().markArtworkImported();
     }
-    await until(() => root.innerText.includes((size * 40 + imports) + " 件作品"));
+    // At the fixture's 1100px viewport the count is visually hidden, but it still has to refresh.
+    await until(() => root.querySelector(".px-count")?.textContent === (size * 40 + imports) + " 件作品");
     const elapsed = Math.round(performance.now() - start);
     await wait(500);
     if (Math.abs(root.scrollTop - top) > 1 || !root.querySelector("[data-selecting]")) {

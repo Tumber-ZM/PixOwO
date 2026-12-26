@@ -90,75 +90,6 @@ a {
    规则：字重 200/300（控件 400、角标 400）、边框只有 1px、
    阴影仅 --shadow-pop（只用于浮层）、过渡 180/240ms。数据刷新不加过渡。 */
 
-/* 次要按钮（默认）：白盒 + 1px 控件边框 */
-.btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-height: var(--control-h);
-  padding: 5px var(--s-3);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-btn);
-  color: var(--color-text);
-  font-size: var(--text-body);
-  font-weight: var(--fw-control);
-  line-height: var(--lh-body);
-  background: var(--color-surface);
-  white-space: nowrap;
-  transition: border-color var(--dur-hover) var(--ease),
-    color var(--dur-hover) var(--ease),
-    background var(--dur-hover) var(--ease);
-}
-
-.btn:hover {
-  background: var(--color-surface-2);
-}
-
-.btn:disabled {
-  color: var(--color-text-3);
-  border-color: var(--color-border);
-  cursor: default;
-}
-
-/* 主按钮：实心强调面 */
-.btn-primary {
-  color: var(--color-on-accent);
-  border-color: transparent;
-  background: var(--color-accent-text);
-}
-
-.btn-primary:hover {
-  background: color-mix(in srgb, var(--color-accent-text) 92%, #000);
-}
-
-.btn-danger {
-  color: var(--color-danger-text);
-  border-color: var(--color-danger-soft);
-}
-
-.btn-danger:hover {
-  border-color: var(--color-danger);
-}
-
-/* 危险实心按钮：批量操作条里的「删除」等破坏性操作 */
-.btn-danger-solid {
-  color: var(--color-on-danger);
-  border-color: transparent;
-  background: var(--color-danger);
-}
-
-.btn-danger-solid:hover {
-  background: color-mix(in srgb, var(--color-danger) 92%, #000);
-}
-
-/* 实心按钮的 busy/disabled 态：退回浅底灰字，避免深底灰字 */
-.btn-primary:disabled,
-.btn-danger-solid:disabled {
-  background: var(--color-surface-3);
-  color: var(--color-text-3);
-  border-color: var(--color-border);
-}
-
 /* 图标按钮 32×32 */
 .icon-btn {
   display: inline-flex;
@@ -183,7 +114,7 @@ a {
   color: var(--color-accent-text);
 }
 
-:is(.icon-btn, .tri-btn, .switch, .nav-item):disabled {
+:is(.icon-btn, .tri-btn, .nav-item):disabled {
   opacity: 0.55;
   cursor: default;
 }
@@ -308,66 +239,6 @@ a {
 .tri-btn[data-active="true"] {
   color: var(--color-accent-text);
   background: var(--color-accent-soft);
-}
-
-/* ── 开关 ──────────────────────────────────────────────── */
-.switch {
-  position: relative;
-  width: 32px;
-  height: 18px;
-  border-radius: var(--radius-full);
-  background: var(--color-switch-track);
-  transition: background var(--dur-hover) var(--ease);
-}
-
-.switch[aria-checked="true"] {
-  background: var(--color-accent-text);
-}
-
-.switch-thumb {
-  position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: var(--radius-full);
-  background: var(--color-surface);
-  transition: transform var(--dur-hover) var(--ease);
-}
-
-.switch[aria-checked="true"] .switch-thumb {
-  transform: translateX(14px);
-}
-
-/* ── 分段控件 ───────────────────────────────────────────── */
-.seg {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  min-height: var(--control-h);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-2);
-  border-radius: var(--radius-btn);
-}
-
-.seg-item {
-  padding: 4px 12px;
-  border-radius: var(--radius-thumb);
-  font-size: var(--text-label);
-  color: var(--color-text-2);
-  background: transparent;
-  transition: background var(--dur-hover) var(--ease),
-    color var(--dur-hover) var(--ease);
-}
-
-.seg-item:hover {
-  color: var(--color-text);
-}
-
-.seg-item[data-active="true"] {
-  background: var(--color-surface);
-  color: var(--color-accent-text);
-  font-weight: var(--fw-control);
 }
 
 /* ── 设置行：左标签/描述，右控件 ─────────────────────────── */
@@ -816,9 +687,9 @@ a {
 
 /* ── 统一键盘焦点 ────────────────────────────────────────
    放在卡片规则之后，保证覆盖各组件自己的 outline 设定。 */
-:where(.btn, .icon-btn, .nav-item, .tri-btn, .page-btn, .viewer-chip,
+:where(.icon-btn, .nav-item, .tri-btn, .page-btn, .viewer-chip,
        .ctx-item, .wall-card, .wall-tile, .tag-tile, .author-card,
-       .switch, .seg-item, .checkbox, .wall-check, .wall-action,
+       .checkbox, .wall-check, .wall-action,
        .wall-open, .favorite-cover-button, .viewer-nav, .viewer-stage):focus-visible {
   outline: 1px solid var(--color-focus);
   outline-offset: 2px;

@@ -285,8 +285,13 @@ export function ArtworkList({
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || hasKeyboardLayer() || isEditingText(event.target)) return;
-      if (document.querySelector(":popover-open")) return;
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+      // Radix portals do not match the native :popover-open pseudo-class.
+      const selectAllKey = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a";
+      if (document.querySelector(':popover-open, [data-slot="popover-content"][data-state="open"], [data-slot="dropdown-menu-content"][data-state="open"]')) {
+        if (selectAllKey) event.preventDefault();
+        return;
+      }
+      if (selectAllKey) {
         event.preventDefault();
         selectAll();
       } else if (event.key === "Escape" && selected.size > 0) {

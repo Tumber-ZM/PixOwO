@@ -1,11 +1,10 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("online-cache", `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { StorageSection } from "./src/components/settings/sections/StorageSection";
 import { resolveOnlineImage, useOnlineImage } from "./src/lib/onlineImage";
 import { cachedPath, clearOnlineImageCache, maintainOnlineCache } from "./src/lib/onlineCache";
-import "./src/styles/global.css";
 
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -40,7 +39,7 @@ function Visible() {
   await resolveOnlineImage(url(9488));
   await resolveOnlineImage(url(10000));
   check(cachedPath(url(9488), true) && !cachedPath(url(9489)), "最近访问未保留");
-  const root = createRoot(document.querySelector(".view-scroll"));
+  const root = createUiRoot(document.querySelector(".view-scroll"));
   const render = show => root.render(<>
     {show && <Visible />}
     <StorageSection sizes={null} cacheStats={stats} cacheLimit="512" cacheBusy={false}

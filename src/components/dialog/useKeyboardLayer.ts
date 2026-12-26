@@ -71,7 +71,7 @@ export function useKeyboardLayer<T extends HTMLElement>(
     const handleKey = (event: KeyboardEvent) => {
       if (topLayer() !== layer || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
-        if (document.querySelector(":popover-open")) return;
+        if (document.querySelector(':popover-open, [data-slot="dropdown-menu-content"][data-state="open"]')) return;
         event.preventDefault();
         handlers.current.onEscape(event);
         return;

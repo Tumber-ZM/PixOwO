@@ -1,7 +1,7 @@
 import { Lock } from "lucide-react";
 
 import { useUi } from "../../stores/ui";
-import { IconButton } from "../ui";
+import { IconButton } from "./ViewerControls";
 
 export function ViewerSafeModeButton({ className }: { className?: string }) {
   const safeMode = useUi((state) => state.safeMode);

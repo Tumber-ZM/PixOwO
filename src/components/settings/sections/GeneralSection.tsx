@@ -1,7 +1,8 @@
+import { Input } from "../../shadcn/input";
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { CMD, call } from "../../../lib/ipc";
-import { Button, Field, SectionCard, SegmentedControl, Switch } from "../../ui";
+import { Button, Field, SectionCard, SegmentedControl, Switch } from "../Controls";
 import { useUi, type Theme } from "../../../stores/ui";
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
@@ -127,7 +128,7 @@ export function GeneralSection({
         >
           <div className="flex w-[320px] max-w-full items-center gap-2">
             <div className="min-w-0 flex-1">
-              <input
+              <Input
                 className="box-input"
                 aria-label="本地图片位置"
                 placeholder="例如 D:\\Pictures\\pixiv"
@@ -162,7 +163,7 @@ export function GeneralSection({
             ariaLabel="主题"
           />
         </Field>
-        <Field label="启动时检查更新">
+        <Field label="启动时检查更新" description="打开应用后自动检查新版本。已忽略的版本不会再次提醒。">
           <Switch
             checked={checkOnStart}
             onChange={onCheckOnStartChange}

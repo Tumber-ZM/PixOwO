@@ -1,9 +1,10 @@
+import { Button as Control } from "../shadcn/button";
 import { useEffect, useLayoutEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Minus, Plus } from "lucide-react";
 
 import { PageNavigation } from "./PageNavigation";
 import { useUi } from "../../stores/ui";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton } from "./ViewerControls";
 
 /** 供查看器把键盘 `+` / `-` 转成缩放操作 */
 export interface ViewerImageHandle {
@@ -334,28 +335,28 @@ export function ViewerImage({
         )}
         {showPreviewHint && previewing && <p className="viewer-preview-notice" role="status">松开 C 键恢复模糊</p>}
 
-        <button type="button" className="viewer-nav absolute left-5 top-1/2 -translate-y-1/2"
+        <Control variant="ghost" size="icon" type="button" className="viewer-nav absolute left-5 top-1/2 -translate-y-1/2"
           onClick={onPrevArtwork} disabled={!canPrevArtwork} aria-label="上一个作品" title="上一个作品">
           <ChevronLeft size={19} />
-        </button>
-        <button type="button" className="viewer-nav absolute right-5 top-1/2 -translate-y-1/2"
+        </Control>
+        <Control variant="ghost" size="icon" type="button" className="viewer-nav absolute right-5 top-1/2 -translate-y-1/2"
           onClick={onNextArtwork} disabled={!canNextArtwork} aria-label="下一个作品" title="下一个作品">
           <ChevronRight size={19} />
-        </button>
+        </Control>
       </div>
       <div className="viewer-bottom">
         {pageCount > 1 && (
           <PageNavigation key={artworkKey} page={pageIndex} count={pageCount}
             thumbnail={thumbnail} onChange={onPageChange} />
         )}
-        <div className="viewer-zoom" aria-label="图片缩放">
-          <IconButton label="缩小图片" disabled={!src || scale <= MIN_SCALE} onClick={() => zoomBy(1 / ZOOM_STEP)}>
+        <div className="viewer-zoom" role="group" aria-label="图片缩放">
+          <IconButton label="缩小图片" aria-keyshortcuts="-" disabled={!src || scale <= MIN_SCALE} onClick={() => zoomBy(1 / ZOOM_STEP)}>
             <Minus size={16} />
           </IconButton>
-          <button type="button" className="quiet-link tabular-nums" aria-label="适应窗口" disabled={!src} onClick={reset}>
+          <Control variant="ghost" type="button" title="适应窗口" className="reader-reset tabular-nums" aria-label="适应窗口" disabled={!src} onClick={reset}>
             {scale === 1 ? "适应窗口" : `${Math.round(scale * 100)}%`}
-          </button>
-          <IconButton label="放大图片" disabled={!src || scale >= MAX_SCALE} onClick={() => zoomBy(ZOOM_STEP)}>
+          </Control>
+          <IconButton label="放大图片" aria-keyshortcuts="+" disabled={!src || scale >= MAX_SCALE} onClick={() => zoomBy(ZOOM_STEP)}>
             <Plus size={16} />
           </IconButton>
         </div>

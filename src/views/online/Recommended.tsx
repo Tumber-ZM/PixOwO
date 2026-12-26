@@ -6,7 +6,7 @@ import { WebSessionButton } from "../../components/online/WebSessionButton";
 import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth, useOnlineContentFilters } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
-import { Button } from "../../components/ui";
+import { Button } from "../../components/settings/Controls";
 import { CMD, call } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { OnlinePage } from "../../types/ipc";

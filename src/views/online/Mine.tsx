@@ -5,7 +5,7 @@ import { EmptyState } from "../../components/common/EmptyState";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call, isAppError } from "../../lib/ipc";
-import { Button } from "../../components/ui";
+import { Button } from "../../components/settings/Controls";
 import { useUi } from "../../stores/ui";
 import type { OnlineSelf } from "../../types/ipc";
 import { OnlineAuthorView } from "./OnlineAuthorView";

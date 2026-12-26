@@ -1,7 +1,7 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("manga", `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { OnlineAuthProvider } from "./src/components/online/OnlineAuth";
 import { OnlineAuthorView } from "./src/views/online/OnlineAuthorView";
 import { Recommended } from "./src/views/online/Recommended";
@@ -10,7 +10,6 @@ import { WallCard } from "./src/components/wall/WallCard";
 import { ViewStack } from "./src/components/layout/ViewStack";
 import { isRankMode, DEFAULT_RANK_MODES } from "./src/components/online/rankModes";
 import { useUi } from "./src/stores/ui";
-import "./src/styles/global.css";
 
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
 const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -43,7 +42,7 @@ window.__TAURI_INTERNALS__ = {
 const find = sel => document.querySelector(sel);
 const button = name => [...document.querySelectorAll("button")].find(el => el.textContent === name);
 const feed = cmd => calls.filter(c => c.cmd === cmd);
-const root = createRoot(find(".view-scroll"));
+const root = createUiRoot(find(".view-scroll"));
 (async () => {
   check(isRankMode("day_manga") && !DEFAULT_RANK_MODES.includes("day_manga"), "漫画日榜默认配置");
   root.render(<>{["grid","masonry"].map(layout =>

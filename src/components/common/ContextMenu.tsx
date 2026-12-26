@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
@@ -20,9 +20,7 @@ interface ContextMenuProps {
   onClose: () => void;
 }
 
-const MENU_WIDTH = 168;
-const ITEM_HEIGHT = 30;
-const SEPARATOR_HEIGHT = 9;
+const EDGE = 8;
 
 /**
  * 右键菜单。挂在 body 上，避免被容器的 overflow 裁掉；
@@ -30,7 +28,34 @@ const SEPARATOR_HEIGHT = 9;
  */
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  useKeyboardLayer(ref, { level: 3, onEscape: onClose });
+  useKeyboardLayer(ref, {
+    level: 3, onEscape: onClose,
+    onKeyDown(event) {
+      if (!ref.current || !["ArrowDown","ArrowUp","Home","End"].includes(event.key)) return;
+      const rows = Array.from(ref.current.querySelectorAll<HTMLButtonElement>("button:enabled"));
+      if (!rows.length) return;
+      event.preventDefault();
+      const i = rows.findIndex(row => row === document.activeElement);
+      const last = rows.length - 1;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? last
+        : event.key === "ArrowDown" ? (i + 1) % rows.length : i <= 0 ? last : i - 1;
+      rows[next].focus();
+    },
+  });
+
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    const reposition = () => {
+      const { width, height } = menu.getBoundingClientRect();
+      menu.style.left = Math.max(EDGE, Math.min(x, innerWidth - width - EDGE)) + "px";
+      menu.style.top = Math.max(EDGE, Math.min(y, innerHeight - height - EDGE)) + "px";
+    };
+    reposition();
+    const observer = new ResizeObserver(reposition);
+    observer.observe(menu);
+    return () => observer.disconnect();
+  }, [x, y]);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -47,19 +72,11 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
     };
   }, [onClose]);
 
-  const height = items.reduce(
-    (total, item) => total + ITEM_HEIGHT + (item.separatorBefore ? SEPARATOR_HEIGHT : 0),
-    8,
-  );
-  const left = Math.max(4, Math.min(x, window.innerWidth - MENU_WIDTH - 4));
-  const top = Math.max(4, Math.min(y, window.innerHeight - height - 4));
-
   return createPortal(
     <div
       ref={ref}
       tabIndex={-1}
       className="ctx-menu pop-shadow"
-      style={{ left, top }}
       role="menu"
       onContextMenu={(event) => event.preventDefault()}
     >

@@ -1,9 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type MouseEventHandler, type ReactNode } from "react";
-import { ArrowLeft, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { ArrowLeft, Maximize2, Minimize2, PanelRightClose, PanelRightOpen } from "lucide-react";
 
 import { useUi, type ListPagination } from "../../stores/ui";
 import { isEditingText, useKeyboardLayer } from "../dialog/useKeyboardLayer";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton } from "./ViewerControls";
+import { Badge } from "../shadcn/badge";
 import { ViewerImage, type ViewerImageHandle } from "./ViewerImage";
 import { ViewerSafeModeButton } from "./ViewerSafeModeButton";
 
@@ -43,6 +44,12 @@ export function ViewerFrame({
   const stageRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<ViewerImageHandle>(null);
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [immersive, setImmersive] = useState(false);
+  const showInspector = inspectorOpen && !immersive;
+  const changeMode = (next:boolean) => {
+    setImmersive(next);
+    stageRef.current?.focus({preventScroll:true});
+  };
   const [previewTarget, setPreviewTarget] = useState<string | null>(null);
   const mode = useUi((state) => state.mode);
   const safeMode = useUi((state) => state.safeMode);
@@ -88,7 +95,9 @@ export function ViewerFrame({
     open: visible,
     initialFocus: stageRef,
     onEscape: (event) => {
-      if (!isEditingText(event.target)) onClose();
+      if (isEditingText(event.target)) return;
+      if (immersive) changeMode(false);
+      else onClose();
     },
     onKeyDown: (event) => {
       if (isEditingText(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -141,16 +150,16 @@ export function ViewerFrame({
 
   return (
     <div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}
-      className="pa-viewer fixed inset-0 z-40 flex" onBlur={() => setPreviewTarget(null)} onContextMenu={onContextMenu}>
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="viewer-toolbar">
+      data-immersive={immersive} className="pa-viewer fixed inset-0 z-40 flex" onBlur={() => setPreviewTarget(null)} onContextMenu={onContextMenu}>
+      <div className="viewer-workspace flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="viewer-toolbar" aria-label="查看器工具栏" role="group">
           <div className="flex min-w-0 items-center gap-2">
             <Button className="viewer-back" icon={<ArrowLeft size={16} aria-hidden="true" />} onClick={onClose}
-              title="关闭查看器（Esc）">{online ? "在线浏览" : "画廊"}</Button>
-            {count > 0 && <span className="shrink-0 text-label tabular-nums">{index + 1} / {count}</span>}
+              title={immersive?"关闭查看器":"关闭查看器（Esc）"}>{online ? "在线浏览" : "画廊"}</Button>
+            {count > 0 && <Badge variant="secondary" className="viewer-position" aria-label={`第 ${index + 1} 件，共 ${count} 件`}>{index + 1} / {count}</Badge>}
             {error && <span className="truncate text-label text-danger-text" role="alert" title={error}>{error}</span>}
           </div>
-          {!inspectorOpen && <p className="truncate-1 text-center text-body" title={title}>{title}</p>}
+          {!showInspector && <p className="truncate-1 text-center text-body" title={title}>{title}</p>}
           <div className="viewer-toolbar-buttons">
             {mediaStatus}
             {atEnd && pagination && (
@@ -161,9 +170,16 @@ export function ViewerFrame({
               </Button>
             )}
             <ViewerSafeModeButton />
-            <IconButton label={inspectorOpen ? "收起检视栏" : "展开检视栏"} aria-expanded={inspectorOpen}
-              aria-controls={inspectorId} active={inspectorOpen} onClick={() => setInspectorOpen((open) => !open)}>
-              {inspectorOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
+            <IconButton label={immersive ? "退出沉浸浏览" : "沉浸浏览"} active={immersive}
+              title={immersive ? "退出沉浸浏览（Esc）" : "沉浸浏览"} onClick={() => changeMode(!immersive)}>
+              {immersive ? <Minimize2/> : <Maximize2/>}
+            </IconButton>
+            <IconButton label={showInspector ? "收起检视栏" : "展开检视栏"} aria-expanded={showInspector}
+              aria-controls={inspectorId} active={showInspector} onClick={() => {
+                if (immersive) changeMode(false);
+                setInspectorOpen(!showInspector);
+              }}>
+              {showInspector ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
             </IconButton>
           </div>
         </div>
@@ -172,7 +188,7 @@ export function ViewerFrame({
           pageIndex={page} pageCount={pageCount} onPageChange={onPage}
           onPrevArtwork={onPrev} onNextArtwork={onNext} canPrevArtwork={canPrev} canNextArtwork={canNext} />
       </div>
-      <aside id={inspectorId} aria-label="作品检视栏" className="viewer-inspector" hidden={!inspectorOpen}>
+      <aside id={inspectorId} aria-label="作品检视栏" className="viewer-inspector" hidden={!showInspector}>
         {info}
       </aside>
       {children}

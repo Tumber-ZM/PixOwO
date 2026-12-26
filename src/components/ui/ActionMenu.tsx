@@ -1,3 +1,4 @@
+import { Hint } from "../shadcn/tooltip";
 import { useId, useRef, type MouseEventHandler, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 
@@ -22,16 +23,15 @@ export function ActionMenu({ label, items, showLabel = false, side = "bottom", f
 
   return (
     <>
-      <button
+      <Hint text={label} side={side}><button
         type="button"
         className={showLabel ? "nav-item" : "icon-btn"}
         aria-label={label}
-        title={label}
         popoverTarget={id}
       >
         <Ellipsis size={16} aria-hidden="true" />
         {showLabel && <span>{label}</span>}
-      </button>
+      </button></Hint>
       <div ref={panel} id={id} popover="auto" className="app-popover action-menu" data-side={side} role="group" aria-label={label}>
         {items.map((item) => (
           <button

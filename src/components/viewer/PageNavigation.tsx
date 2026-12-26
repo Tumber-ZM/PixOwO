@@ -1,7 +1,8 @@
+import { Input } from "../shadcn/input";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { ChevronLeft, ChevronRight, LayoutGrid } from "lucide-react";
-import { IconButton } from "../ui";
+import { IconButton } from "./ViewerControls";
 import { ThumbnailStrip } from "./ThumbnailStrip";
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
 
@@ -67,7 +68,7 @@ function PageJump({ page, count, onChange }: { page: number; count: number; onCh
       if (draft && Number.isInteger(value)) onChange(Math.max(1, Math.min(value, count)) - 1);
       event.currentTarget.querySelector("input")?.blur();
     }}>
-      <input aria-label="跳转到页" title="输入页码并按 Enter 跳转，Esc 取消" inputMode="numeric"
+      <Input aria-label="跳转到页" title="输入页码并按 Enter 跳转，Esc 取消" inputMode="numeric"
         value={draft ?? String(page + 1)} style={{ width: Math.max(2, String(count).length) + 1 + "ch" }}
         onFocus={(event) => event.currentTarget.select()}
         onChange={(event) => {
@@ -80,7 +81,7 @@ function PageJump({ page, count, onChange }: { page: number; count: number; onCh
           }
         }}
         onBlur={() => setDraft(null)} />
-      <span> / {count}</span>
+      <span aria-hidden="true">/</span><span>{count}</span>
     </form>
   );
 }
@@ -113,8 +114,8 @@ export function PageNavigation({ page, count, thumbnail, onChange }: Props) {
   };
 
   return (
-    <div className="viewer-pagination" aria-label="作品页码" ref={panel}>
-      <IconButton label="上一页" onClick={() => jump(page - 1)} disabled={page <= 0}>
+    <div className="viewer-pagination" role="group" aria-label="作品页码" ref={panel}>
+      <IconButton label="上一页" aria-keyshortcuts="ArrowUp" onClick={() => jump(page - 1)} disabled={page <= 0}>
         <ChevronLeft size={16} />
       </IconButton>
       <ThumbnailStrip sheetOpen={open} start={start} count={count} page={page} thumbnail={thumbnail}
@@ -123,7 +124,7 @@ export function PageNavigation({ page, count, thumbnail, onChange }: Props) {
           selected.current = index === page ? null : index;
           onChange(index);
         }} />
-      <IconButton label="下一页" onClick={() => jump(page + 1)} disabled={page >= count - 1}>
+      <IconButton label="下一页" aria-keyshortcuts="ArrowDown" onClick={() => jump(page + 1)} disabled={page >= count - 1}>
         <ChevronRight size={16} />
       </IconButton>
       {count > 20 && (

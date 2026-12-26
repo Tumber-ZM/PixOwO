@@ -2,14 +2,22 @@ import { Globe, HardDrive, Lock, Monitor, Moon, PanelLeftClose, PanelLeftOpen, S
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
 import { useUi } from "../../stores/ui";
-import { IconButton, SegmentedControl } from "../ui";
+import { Button } from "../shadcn/button";
+import { ToggleGroup, ToggleGroupItem } from "../shadcn/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../shadcn/tooltip";
+import { Separator } from "../shadcn/separator";
+import logo from "../../../src-tauri/icons/PixOwO.svg";
+
+function RailTool({label, ...props}: ButtonHTMLAttributes<HTMLButtonElement> & {label:string}) {
+  return <Button {...props} type="button" variant="ghost" size="icon" aria-label={label} />;
+}
 
 const THEME_META = {
   light: { label: "浅色", Icon: Sun },
   dark: { label: "深色", Icon: Moon },
   system: { label: "跟随系统", Icon: Monitor },
 };
-const MODE_OPTIONS = [{ value: "local", label: "本地" }, { value: "online", label: "在线" }];
+
 
 interface SidebarItemProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
@@ -19,19 +27,15 @@ interface SidebarItemProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 export function SidebarItem({ label, icon: Icon, active, title = label, className, ...props }: SidebarItemProps) {
   const collapsed = useUi((state) => state.sidebarCollapsed);
-  return (
-    <button
-      {...props}
-      type="button"
-      className={className ? `nav-item ${className}` : "nav-item"}
-      data-active={active}
-      aria-label={label}
-      title={title}
-    >
-      <Icon size={16} aria-hidden="true" />
-      {!collapsed && <span>{label}</span>}
-    </button>
-  );
+  const body = <Button {...props} variant="ghost" type="button"
+    className={["rail-link",className].filter(Boolean).join(" ")}
+    data-active={active} aria-label={label}>
+    <Icon size={17} aria-hidden="true" />
+    {!collapsed && <span>{label}</span>}
+    {!collapsed && label==="安全模式" && <small>{active?"已开":"已关"}</small>}
+  </Button>;
+  return collapsed || title !== label ? <Tooltip><TooltipTrigger asChild>{body}</TooltipTrigger>
+    <TooltipContent side="right">{title}</TooltipContent></Tooltip> : body;
 }
 
 export function SidebarFrame({ online = false, status, children }: {
@@ -50,18 +54,29 @@ export function SidebarFrame({ online = false, status, children }: {
   const { label: themeLabel, Icon: ThemeIcon } = THEME_META[theme];
 
   return (
+
     <aside className="app-rail" data-collapsed={collapsed}>
+      <div className="rail-brand">
+        <img src={logo} alt="" />
+        {!collapsed && <strong>PixOwO</strong>}
+        <RailTool label={collapsed ? "展开侧栏" : "折叠侧栏"} aria-expanded={!collapsed} onClick={toggleSidebar}>
+          {collapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}
+        </RailTool>
+      </div>
       <div className="rail-mode">
         {collapsed ? (
           <SidebarItem label={online ? "返回本地" : "切换到在线模式"} icon={online ? HardDrive : Globe}
             onClick={() => setMode(online ? "local" : "online")} />
         ) : (
-          <SegmentedControl ariaLabel="浏览模式" value={online ? "online" : "local"} options={MODE_OPTIONS}
-            onChange={(value) => setMode(value === "online" ? "online" : "local")} />
+          <ToggleGroup type="single" className="px-segments" aria-label="浏览模式" value={online ? "online" : "local"}
+            onValueChange={v => {if(v==="local"||v==="online") setMode(v)}}>
+            <ToggleGroupItem value="local"><HardDrive/>本地</ToggleGroupItem>
+            <ToggleGroupItem value="online"><Globe/>在线</ToggleGroupItem>
+          </ToggleGroup>
         )}
       </div>
-      <div className="rail-navigation">{children}</div>
-      <div className="rail-footer">
+      <div className="rail-navigation">{!collapsed && <h2>{online?"在线浏览":"资料库"}</h2>}{children}</div>
+      <div className="rail-footer"><Separator/>
         {!collapsed && status && <p className="rail-status">{status}</p>}
         <SidebarItem
           label="安全模式"
@@ -73,12 +88,9 @@ export function SidebarFrame({ online = false, status, children }: {
         />
         <div className="rail-settings">
           <SidebarItem label="设置" icon={Settings} onClick={() => setSettingsOpen(true)} />
-          <IconButton label={`主题：${themeLabel}，点击切换`} onClick={cycleTheme}>
+          <RailTool label={`主题：${themeLabel}，点击切换`} onClick={cycleTheme}>
             <ThemeIcon size={15} aria-hidden="true" />
-          </IconButton>
-          <IconButton label={collapsed ? "展开侧栏" : "折叠侧栏"} aria-expanded={!collapsed} onClick={toggleSidebar}>
-            {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </IconButton>
+          </RailTool>
         </div>
       </div>
     </aside>

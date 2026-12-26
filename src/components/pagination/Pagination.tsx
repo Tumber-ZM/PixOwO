@@ -1,5 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
+import { Button } from "../shadcn/button";
+
 interface PaginationProps {
   page: number;
   totalPages: number;
@@ -37,16 +39,16 @@ export function Pagination({ page, totalPages, total, onChange }: PaginationProp
   }
 
   return (
-    <div className="flex h-14 items-center justify-center gap-1">
-      <button
+    <nav aria-label="分页" className="px-pagination">
+      <Button size="icon" variant="ghost"
         type="button"
-        className="page-btn"
+        className="px-page"
         disabled={page <= 1}
         onClick={() => onChange(page - 1)}
         aria-label="上一页"
       >
         <ChevronLeft size={14} />
-      </button>
+      </Button>
 
       {pageItems(page, totalPages).map((item, index) =>
         item === "ellipsis" ? (
@@ -54,29 +56,29 @@ export function Pagination({ page, totalPages, total, onChange }: PaginationProp
             …
           </span>
         ) : (
-          <button
+          <Button size="icon" variant="ghost"
             key={item}
             type="button"
-            className="page-btn"
-            data-active={item === page}
+            className="px-page"
+            aria-current={item===page?"page":undefined}
             onClick={() => onChange(item)}
           >
             {item}
-          </button>
+          </Button>
         ),
       )}
 
-      <button
+      <Button size="icon" variant="ghost"
         type="button"
-        className="page-btn"
+        className="px-page"
         disabled={page >= totalPages}
         onClick={() => onChange(page + 1)}
         aria-label="下一页"
       >
         <ChevronRight size={14} />
-      </button>
+      </Button>
 
       <span className="ml-3 text-micro text-text-2">共 {total} 件</span>
-    </div>
+    </nav>
   );
 }

@@ -25,7 +25,7 @@ function RefreshAvatarsButton() {
     try {
       const updated = await taskIpc.refreshAvatars();
       bumpAuthors();
-      pushToast({ tone: "info", title: `已更新 ${updated} 个头像` });
+      pushToast({ tone: "success", title: `已更新 ${updated} 个头像` });
     } catch (reason: unknown) {
       pushToast({ tone: "error", title: "更新头像失败", detail: isAppError(reason) ? reason.message : String(reason) });
     } finally {

@@ -1,4 +1,4 @@
-import { Bookmark, Download } from "lucide-react";
+import { Bookmark, Download, Heart } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 
 import { downloadOnlineIllust } from "../../lib/onlineDownload";
@@ -12,7 +12,7 @@ import type { Layout } from "../../stores/ui";
 import type { OnlineDetail, OnlineIllust } from "../../types/ipc";
 import { ContextMenu, type MenuItem } from "../common/ContextMenu";
 import { Dialog } from "../dialog/Dialog";
-import { TriButton } from "../ui";
+import { Button } from "../shadcn/button";
 import { WallAction, WallCard } from "../wall/WallCard";
 import { useOnlineAuth } from "./OnlineAuth";
 
@@ -96,7 +96,11 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
         rank={rank}
         title={item.title || `Pixiv ${item.illust_id}`}
         author={item.user_name || "未知作者"}
-        stats={String(item.total_bookmarks)}
+        stats={Number.isFinite(item.total_bookmarks) && (
+          <span className="online-bookmarks" title="收藏数">
+            <Heart size={12} aria-hidden />{item.total_bookmarks.toLocaleString()}
+          </span>
+        )}
         src={src}
         aspectRatio={ratio}
         badges={{ r18: item.is_r18, ai: item.ai_type === 2, gif: item.is_ugoira, manga: item.artwork_type === "manga", pages: item.page_count }}
@@ -143,9 +147,9 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
           </p>
           <div className="flex flex-wrap gap-2">
             {item.tags.map((tag) => (
-              <TriButton
+              <Button variant="outline" type="button" className="px-tool"
                 key={tag}
-                active={mutedHere.has(tag)}
+                data-active={mutedHere.has(tag)}
                 disabled={mutedHere.has(tag)}
                 onClick={() => {
                   setMutedHere((previous) => new Set(previous).add(tag));
@@ -160,7 +164,7 @@ function OnlineCardView({ item, layout, rank, onOpen, onBookmark, bookmarked, on
                 }}
               >
                 {tag}
-              </TriButton>
+              </Button>
             ))}
           </div>
           {muteError && <p className="text-micro text-danger">{muteError}</p>}

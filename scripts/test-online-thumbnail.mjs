@@ -1,10 +1,9 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("online-thumbnail", `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { WallCard } from "./src/components/wall/WallCard";
 import { OnlineCard } from "./src/components/online/OnlineCard";
-import "./src/styles/global.css";
 
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
 window.addEventListener("error", e => send({ error: e.message }));
@@ -18,7 +17,7 @@ const until = async (test, msg) => {
   throw Error(msg);
 };
 
-const root = createRoot(document.querySelector(".view-scroll"));
+const root = createUiRoot(document.querySelector(".view-scroll"));
 const image = () => document.querySelector("img.online-tile-img");
 const gif = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
 let errors = 0;

@@ -5,7 +5,7 @@ import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call } from "../../lib/ipc";
-import { TriButton } from "../../components/ui";
+import { SegmentedControl } from "../../components/settings/Controls";
 import { useUi } from "../../stores/ui";
 import type { OnlinePage } from "../../types/ipc";
 import { OnlineEmpty } from "./OnlineEmpty";
@@ -23,12 +23,9 @@ export function Bookmarks() {
   return (
     <div className="flex flex-col">
       <div className="flex flex-wrap items-center gap-2 px-6 pt-4">
-        <TriButton active={restrict === "public"} onClick={() => setRestrict("public")}>
-          公开
-        </TriButton>
-        <TriButton active={restrict === "private"} onClick={() => setRestrict("private")}>
-          私密
-        </TriButton>
+        <SegmentedControl ariaLabel="收藏可见范围" value={restrict}
+          options={[{value:"public",label:"公开"},{value:"private",label:"私密"}]}
+          onChange={v => setRestrict(v === "private" ? "private" : "public")} />
         <span className="text-micro text-text-3">私密收藏只有当前账号能读</span>
       </div>
       <OnlineFeed

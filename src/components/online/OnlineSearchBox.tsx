@@ -1,4 +1,6 @@
-import { Search, X } from "lucide-react";
+import { Input } from "../shadcn/input";
+import { Button } from "../shadcn/button";
+import { Search, X, Hash, AtSign } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { CMD, call } from "../../lib/ipc";
 import { addCondition, emptySearch, field, rankAuthors, type Condition } from "../../lib/onlineSearch";
@@ -76,6 +78,19 @@ export function OnlineSearchBox({ formId }: { formId: string }) {
     if (open && selected) document.getElementById(list + index)?.scrollIntoView({ block: "nearest" });
   }, [index, list, open, selected]);
 
+  useEffect(() => {
+    const begin = (event: Event) => {
+      const prefix = (event as CustomEvent<string>).detail;
+      if (prefix !== "#" && prefix !== "@") return;
+      setText(previous => prefix + previous.replace(/^[#@＃＠]/, ""));
+      setClosed(false);
+      setIndex(-1);
+      input.current?.focus();
+    };
+    window.addEventListener("pixowo:search-field", begin);
+    return () => window.removeEventListener("pixowo:search-field", begin);
+  }, []);
+
   function confirm(item: Condition) {
     setConditions(addCondition(conditions, item));
     setText("");
@@ -109,12 +124,12 @@ export function OnlineSearchBox({ formId }: { formId: string }) {
         <Search size={15} aria-hidden />
         {conditions.length > 0 && <div className="query-chips">
           {conditions.map((c, i) => (
-            <button key={i} type="button" title={c.kind === "author" && c.id ? c.name + " · UID " + c.id : c.name} aria-label={"移除 " + c.name} onClick={() => remove(i)}>
+            <Button variant="ghost" key={i} type="button" title={c.kind === "author" && c.id ? c.name + " · UID " + c.id : c.name} aria-label={"移除 " + c.name} onClick={() => remove(i)}>
               <span className="truncate-1">{c.kind === "tag" ? "#" : "@"}{c.name}</span><X size={12} />
-            </button>
+            </Button>
           ))}
         </div>}
-        <input ref={input} role="combobox" autoComplete="off" aria-label="搜索作品、标签或作者"
+        <Input ref={input} role="combobox" autoComplete="off" aria-label="搜索作品、标签或作者"
           aria-expanded={open} aria-controls={open ? list : undefined} aria-autocomplete="list"
           aria-activedescendant={open && selected ? list + index : undefined}
           value={text} placeholder={conditions.length ? "追加条件" : "搜索作品、#标签、@作者"}
@@ -136,23 +151,24 @@ export function OnlineSearchBox({ formId }: { formId: string }) {
               e.preventDefault(); remove(conditions.length - 1);
             }
           }} />
-        {(conditions.length > 0 || text) && <button type="button" aria-label="清除搜索" onClick={() => {
+        {(conditions.length > 0 || text) && <Button variant="ghost" type="button" size="icon" aria-label="清除搜索" onClick={() => {
           setConditions([]); setText(""); submit(emptySearch); input.current?.focus();
-        }}><X size={15} /></button>}
+        }}><X size={15} /></Button>}
       </div>
       {open && <div className="query-menu" onMouseDown={(e) => e.preventDefault()}>
+        <h3>{kind === "tag" ? "标签建议" : "作者建议"}</h3>
         <div role="listbox" id={list}>
           {!rows.length && <p role="status">{hint}</p>}
           {rows.map(({ item, detail }, i) => (
             <div role="option" key={i} id={list + i} aria-selected={index === i}
               onMouseMove={() => setIndex(i)} onClick={() => confirm(item)}>
-              <span>{kind === "tag" ? "#" : "@"}</span>
+              {kind === "tag" ? <Hash size={15} /> : <AtSign size={15} />}
               <span className="truncate-1 flex-1">{item.name}</span>
               <small className="truncate-1">{detail}</small>
             </div>
           ))}
         </div>
-        <footer>↑ ↓ 选择　Enter 确认或搜索　Tab 补全　Esc 关闭</footer>
+        <footer><kbd>↑ ↓</kbd> 选择 <kbd>Enter</kbd> 确认 <kbd>Tab</kbd> 补全 <kbd>Esc</kbd> 关闭</footer>
       </div>}
     </form>
   );

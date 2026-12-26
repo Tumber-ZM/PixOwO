@@ -8,7 +8,7 @@ import { TileRetryScope } from "../../components/online/BulkRetryButton";
 import { useFailedTileRetry } from "../../lib/failedTiles";
 import { useScrollToTop } from "../../components/layout/ViewStack";
 import { useOnlineAuth, useOnlineContentFilters } from "../../components/online/OnlineAuth";
-import { Button } from "../../components/ui";
+import { Button } from "../../components/settings/Controls";
 import { ONLINE_LABELS } from "../../components/online/nav";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useOnlineImage } from "../../lib/onlineImage";

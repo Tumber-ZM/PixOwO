@@ -1,10 +1,9 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("subscription-preview", `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { BookmarkSubs } from "./src/views/BookmarkSubs";
 import { useUi } from "./src/stores/ui";
-import "./src/styles/global.css";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
@@ -56,7 +55,7 @@ async function open() {
 }
 (async () => {
   useUi.setState({ mode: "local", view: "bookmarkSubs" });
-  createRoot(find(".view-scroll")).render(<BookmarkSubs />);
+  createUiRoot(find(".view-scroll")).render(<BookmarkSubs />);
   await until(() => find("tbody tr"));
   const trigger = await open();
   for (const bad of ["0", "1e3", "2.1", "9007199254740992", "https://evilpixiv.net/users/1", "https://www.pixiv.net/artworks/42"]) {

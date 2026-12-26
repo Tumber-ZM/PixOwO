@@ -1,0 +1,44 @@
+.sub-list{border:1px solid var(--color-line);border-radius:14px;background:var(--color-surface);overflow:hidden}
+.sub-list table{table-layout:fixed;width:100%;border-collapse:collapse;text-align:left}
+.sub-list th{background:var(--rail);font-weight:500;color:var(--color-text-2);font-size:12px;padding:11px 18px}
+.sub-list td{padding:13px 18px;border-top:1px solid var(--color-line);vertical-align:middle}
+.sub-list tbody tr:hover{background:color-mix(in srgb,var(--well) 55%,transparent)}
+.sub-list :is([data-status=running],[data-status=encoding],[data-status=importing]) .queue-state{background:var(--color-accent-soft);color:var(--color-accent-text)}
+.sub-list [data-status=done] .queue-state{background:#15956b18;color:#087551}
+.sub-list [data-status=failed] .queue-state{background:var(--color-danger-soft);color:var(--color-danger-text)}
+
+.sub-content{container-type:inline-size}
+.sub-tabs,.sub-source,.sub-actions{display:flex;align-items:center;gap:8px}
+.sub-tabs{flex-wrap:wrap;justify-content:space-between;margin-bottom:16px}
+.sub-tabs>span,.sub-source,.sub-last p,.sub-guide,.sub-results dt{font-size:12px;color:var(--color-text-2)}
+.sub-list th:first-child{width:35%}
+.sub-list th:nth-child(3){width:105px}
+.sub-list th:last-child{width:176px;text-align:right}
+.sub-records th:first-child{width:32%}
+.sub-records th:nth-child(2){width:21%}
+.sub-records th:nth-child(3){width:auto}
+.sub-records th:last-child{width:148px}
+.sub-name{font-size:14px;font-weight:600}
+.sub-source{flex-wrap:wrap;margin-top:4px;font-variant-numeric:tabular-nums}
+.sub-source [data-slot=badge]{background:var(--well);color:var(--color-text-2);font-size:11px;gap:4px;padding:2px 6px}
+.sub-source svg{width:12px;height:12px}
+.sub-last{overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.sub-last p{margin-top:4px}
+.sub-actions{justify-content:flex-end}
+.sub-actions [aria-haspopup=menu]{color:var(--color-text-2);background:transparent}
+.sub-actions [aria-haspopup=menu]:is(:hover,[data-state=open]){background:var(--well);color:var(--color-text)}
+.sub-options .sub-remove{color:var(--color-danger-text)}
+.sub-guide{margin-bottom:12px;line-height:1.6}
+.sub-results{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;background:var(--well);padding:14px;border-radius:10px;margin-bottom:14px}
+.sub-results dd{font-size:20px;font-weight:600}
+@container (max-width:760px){
+ .sub-list thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+ .sub-list :is(table,tbody){display:block}
+ .sub-list tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:14px;gap:10px}
+ .sub-list tbody tr+tr{border-top:1px solid var(--color-line)}
+ .sub-list td{display:block;min-width:0;padding:0;border:0;grid-column:1}
+ .sub-list .sub-auto{grid-area:1/2;display:flex;align-items:center;justify-content:flex-end;gap:8px}
+ .sub-auto::before{content:"自动下载";font-size:12px;color:var(--color-text-2)}
+ .sub-list td:last-child{grid-area:2/2}
+ .sub-records td:last-child{grid-area:1/2/4/3}
+}

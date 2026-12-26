@@ -1,9 +1,10 @@
 import { useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Search } from "lucide-react";
 
 import { PixivAvatar } from "../components/common/PixivAvatar";
 import { Dialog } from "../components/dialog/Dialog";
-import { Button } from "../components/ui";
+import { Button } from "../components/settings/Controls";
+import { Input } from "../components/shadcn/input";
 import { CMD, call, isAppError } from "../lib/ipc";
 import type { BookmarkSub, SubPreview } from "../types/ipc";
 
@@ -84,8 +85,9 @@ export function AddSubscriptionDialog({ rows, onClose, onAdded, onLocate }: Prop
       confirmLabel={saving ? "正在添加…" : existing ? "查看已有订阅" : unverified ? "仍按 ID 添加" : "订阅"}
       confirmDisabled={!existing && !preview}
       onCancel={onClose} onConfirm={confirm}>
+      <p className="sub-guide">订阅用户的公开收藏。识别为当前账号时，也会检查私密收藏。</p>
       <div className="flex items-center gap-2">
-        <input className="box-input min-w-0 flex-1" aria-label="Pixiv 用户 ID 或主页链接"
+        <Input className="box-input sub-input min-w-0 flex-1" aria-label="Pixiv 用户 ID 或主页链接"
           placeholder="Pixiv 用户 ID 或主页链接" value={input} disabled={saving}
           aria-invalid={invalid} aria-describedby="sub-preview"
           onChange={(event) => change(event.currentTarget.value)}
@@ -98,7 +100,7 @@ export function AddSubscriptionDialog({ rows, onClose, onAdded, onLocate }: Prop
           }}
         />
         <Button className="shrink-0" disabled={!id || !!existing || querying || saving}
-          icon={querying ? <Loader2 size={14} className="animate-spin" /> : undefined}
+          icon={querying ? <Loader2 size={14} className="animate-spin" /> : <Search />}
           onClick={lookup}>{querying ? "查询中…" : "查询"}</Button>
       </div>
       <div id="sub-preview" aria-live="polite" className="mt-3 text-label">

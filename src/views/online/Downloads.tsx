@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { Check, CircleAlert, CircleX, Clock, Download, FolderOpen, Loader2, Pause, Play, RotateCw, Trash2, X } from "lucide-react";
 
 import { CoverImage } from "../../components/common/CoverImage";
 import { EmptyState } from "../../components/common/EmptyState";
-import { Button, IconButton } from "../../components/ui";
+import { Button, IconButton, SegmentedControl } from "../../components/settings/Controls";
+import { Badge } from "../../components/shadcn/badge";
+import { Dialog } from "../../components/dialog/Dialog";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { downloadOnlineIllust, pauseAll, startAll, stopDownload, useLiveDownload } from "../../lib/onlineDownload";
 import { useOnlineImage } from "../../lib/onlineImage";
@@ -31,32 +34,32 @@ function DownloadStatus({ task }: { task: OnlineDownloadTask }) {
   const paused = task.status === "paused";
   const running = task.status === "running";
   const progress = paused ? task.snapshot : running ? live ?? task.snapshot : undefined;
-  if (!progress) {
-    return (
-      <span className="inline-flex items-center gap-2 text-text-2">
-        <Icon size={16} aria-hidden="true" className={color} />
-        <span className={task.status === "failed" ? "text-danger-text" : undefined}>{running ? "准备中" : label}</span>
-      </span>
-    );
-  }
-
-  const { completed, pages, percent } = progress;
-  const title = paused ? "已暂停" : !live ? "准备中" : pages > 1 ? "" : label;
+  const state = task.control === "cancel" ? "正在取消" : task.control === "pause" ? "正在暂停"
+    : running && !live ? "准备中" : label;
+  const percent = progress?.percent;
   return (
-    <div className="max-w-sm text-text-2 tabular-nums">
-      <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <span>{title}{pages > 1 && ` ${completed} / ${pages} 页`}</span>
-        {running && live && <span className="text-label">{formatSpeed(live.bytes_per_second)}</span>}
+    <div className="queue-status">
+      <div className="queue-summary">
+        <Badge variant="secondary" className="queue-state">
+          <Icon size={14} aria-hidden className={color} />{state}
+        </Badge>
+        {progress && progress.pages > 1 && <span>{progress.completed} / {progress.pages} 页</span>}
+        {running && live && <span>{formatSpeed(live.bytes_per_second)}</span>}
+        {percent != null && <strong>{percent}%</strong>}
       </div>
-      <div className="mt-1 flex items-center gap-2 text-label">
-        {percent === null && paused
-          ? <div className="h-1 w-full rounded-full bg-surface-2" />
-          : <progress aria-label={paused ? "暂停时进度" : "下载进度"} max={100} value={percent ?? undefined}
-              className="h-1.5 min-w-0 flex-1" style={{ accentColor: paused ? "var(--color-text-2)" : "var(--color-accent)" }} />}
-        {percent !== null && <span>{percent}%</span>}
-      </div>
+      {progress && (percent == null && paused ? <div className="queue-track" /> :
+        <progress className="queue-track" max={100} value={percent ?? undefined}
+          aria-label={paused ? "暂停时进度" : "下载进度"} />)}
+      {(task.status === "failed" || task.status === "interrupted") && task.message &&
+        <p className="queue-error">{task.message}</p>}
     </div>
   );
+}
+
+function groupOf(task: OnlineDownloadTask) {
+  if (isOnlineDownloadActive(task.status)) return "active";
+  if (task.status === "paused" || task.status === "done") return task.status;
+  return "retry";
 }
 
 function DownloadRow({ task }: { task: OnlineDownloadTask }) {
@@ -64,7 +67,7 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
   const pushToast = useUi((state) => state.pushToast);
   const canPause = task.status === "waiting" || task.status === "running";
   const canCancel = canPause || task.status === "paused" || task.status === "encoding";
-  const retry = task.status === "failed" || task.status === "interrupted" || task.status === "cancelled";
+  const retry = groupOf(task) === "retry";
   const remove = () => useUi.setState(({ onlineDownloads }) => ({
     onlineDownloads: onlineDownloads.filter((row) => row !== task),
   }));
@@ -76,30 +79,29 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
   };
 
   return (
-    <tr>
+    <tr data-status={task.status}>
       <td>
         <div className="flex items-center gap-3">
-          <span className="relative h-12 w-12 shrink-0 overflow-hidden rounded-thumb bg-surface-2">
+          <span className="queue-cover relative h-12 w-12 shrink-0 overflow-hidden rounded-thumb bg-surface-2">
             <CoverImage src={image.src} isR18={task.is_r18} onError={image.handleImageError} />
           </span>
           <div className="min-w-0">
-            <p className="truncate-1 text-body" title={task.title}>{task.title || `Pixiv ${task.illust_id}`}</p>
-            <p className="text-label text-text-2 tabular-nums">{task.status === "done" ? task.message : `Pixiv ${task.illust_id}`}</p>
+            <p className="queue-title truncate-1 text-body" title={task.title}>{task.title || `Pixiv ${task.illust_id}`}</p>
+            <p className="text-label text-text-2 tabular-nums">{task.status === "done" && task.message ? task.message : `Pixiv ${task.illust_id}`}</p>
           </div>
         </div>
       </td>
       <td>
         <DownloadStatus task={task} />
-        {task.status === "failed" && task.message && <p className="break-words text-label text-text-2">{task.message}</p>}
       </td>
-      <td className="text-right">
-        <div className="flex justify-end gap-2">
+      <td className="queue-actions text-right">
+        <div className="flex justify-end gap-1">
           {canPause && <IconButton label="暂停" disabled={!!task.control} onClick={() => stopDownload(task.illust_id, "pause")}><Pause size={16} /></IconButton>}
-          {task.status === "paused" && <IconButton label="开始" disabled={!!task.control} onClick={() => downloadOnlineIllust(task)}><Play size={16} /></IconButton>}
-          {canCancel && <IconButton label="取消下载" disabled={!!task.control} onClick={() => stopDownload(task.illust_id, "cancel")}><X size={16} /></IconButton>}
+          {task.status === "paused" && <IconButton label="继续下载" disabled={!!task.control} onClick={() => downloadOnlineIllust(task)}><Play size={16} /></IconButton>}
+          {canCancel && <IconButton danger label="取消下载" disabled={!!task.control} onClick={() => stopDownload(task.illust_id, "cancel")}><X size={16} /></IconButton>}
           {retry && <>
             <IconButton label={task.status === "cancelled" ? "重新下载" : "重试"} onClick={() => downloadOnlineIllust(task)}><RotateCw size={16} /></IconButton>
-            <IconButton label="移除记录" onClick={remove}><Trash2 size={16} /></IconButton>
+            <IconButton danger label="移除记录" onClick={remove}><Trash2 size={16} /></IconButton>
           </>}
         </div>
         {task.status === "done" && task.directory && (
@@ -112,25 +114,59 @@ function DownloadRow({ task }: { task: OnlineDownloadTask }) {
 
 export function Downloads() {
   const tasks = useUi((state) => state.onlineDownloads);
-  const clearHistory = useUi((state) => state.clearOnlineDownloadHistory);
-
-  if (tasks.length === 0) {
+  if (!tasks.length) {
     return <EmptyState title="还没有下载任务" hint="从作品卡片或查看器下载作品，成功后可在本地画廊查看。" icon={Download} />;
   }
 
+  return <Queue tasks={tasks} />;
+}
+
+function Queue({ tasks }: { tasks: OnlineDownloadTask[] }) {
+  const clearHistory = useUi((state) => state.clearOnlineDownloadHistory);
+
+  const [filter, setFilter] = useState("all");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const counts = { active: 0, paused: 0, retry: 0, done: 0 };
+  for (const task of tasks) counts[groupOf(task)]++;
+  const visible = filter === "all" ? tasks : tasks.filter(task => groupOf(task) === filter);
+  const canPause = tasks.some(t => !t.control && (t.status === "waiting" || t.status === "running"));
+  const canResume = tasks.some(t => !t.control && t.status === "paused");
+
   return (
-    <div className="page-content">
-      <div className="mb-3 flex justify-end gap-2">
-        <Button onClick={pauseAll} disabled={!tasks.some((t) => !t.control && (t.status === "waiting" || t.status === "running"))}>全部暂停</Button>
-        <Button onClick={startAll} disabled={!tasks.some((t) => !t.control && t.status === "paused")}>全部开始</Button>
-        <Button onClick={clearHistory} disabled={tasks.every((task) => task.status === "paused" || isOnlineDownloadActive(task.status))}>
-          清空记录
-        </Button>
+    <div className="page-content queue-page">
+      <div className="queue-tools">
+        <SegmentedControl ariaLabel="下载状态" value={filter} onChange={setFilter} options={[
+          { value: "all", label: "全部 " + tasks.length },
+          { value: "active", label: "进行中 " + counts.active },
+          { value: "paused", label: "已暂停 " + counts.paused },
+          { value: "retry", label: "可重试 " + counts.retry },
+          { value: "done", label: "已入库 " + counts.done },
+        ]} />
+        <div className="queue-bulk">
+          <Button icon={<Pause />} onClick={pauseAll} disabled={!canPause}>全部暂停</Button>
+          <Button icon={<Play />} onClick={startAll} disabled={!canResume}>全部开始</Button>
+          <Button icon={<Trash2 />} onClick={() => setConfirmClear(true)} disabled={!counts.retry && !counts.done}>
+            清空记录
+          </Button>
+        </div>
       </div>
-      <table className="library-table download-table">
-        <thead><tr><th scope="col">作品</th><th scope="col">状态</th><th scope="col"><span className="sr-only">操作</span></th></tr></thead>
-        <tbody>{tasks.map((task) => <DownloadRow key={task.illust_id} task={task} />)}</tbody>
-      </table>
+      {visible.length ? (
+        <div className="queue-list">
+          <table aria-label="下载队列">
+            <thead><tr><th scope="col">作品</th><th scope="col">状态与进度</th><th scope="col">操作</th></tr></thead>
+            <tbody>{visible.map(task => <DownloadRow key={task.illust_id} task={task} />)}</tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState title="当前分类没有任务" icon={Download}>
+          <Button onClick={() => setFilter("all")}>查看全部任务</Button>
+        </EmptyState>
+      )}
+      <Dialog open={confirmClear} title="清空下载记录" confirmLabel="清空记录" danger
+        onCancel={() => setConfirmClear(false)}
+        onConfirm={() => { setConfirmClear(false); setFilter("all"); clearHistory(); }}>
+        <p>将清空所有分类中已入库、失败、已中断和已取消的记录。已下载的文件、进行中和暂停的任务都会保留。</p>
+      </Dialog>
     </div>
   );
 }

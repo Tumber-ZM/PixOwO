@@ -3,7 +3,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { CMD, call } from "../../lib/ipc";
 import type { SettingsView, UpdateInfo } from "../../types/ipc";
-import { Button, IconButton } from "../ui";
+import { ArrowUpRight, PackageOpen, X } from "lucide-react";
+import { Button, IconButton } from "../settings/Controls";
 import { NotificationCard } from "../ui/NotificationStack";
 
 /** 启动后延迟多久检查：错开首屏加载，晚一点再联网。 */
@@ -55,23 +56,18 @@ export function UpdateToast() {
 
   return (
     <NotificationCard>
-    <div className="rounded-card border border-line bg-surface p-4 shadow-lg">
-      <p className="text-label text-text">发现新版本 {info.latest}</p>
-      <p className="mt-1 text-micro text-text-2">当前版本 v{info.current}</p>
-      <div className="mt-3 flex items-center gap-2">
-        <Button
-          onClick={() => {
-            void openUrl(info.url);
-          }}
-        >
-          前往下载
-        </Button>
-        <Button onClick={ignore}>忽略此版本</Button>
-        <IconButton className="ml-auto" label="关闭" onClick={() => setInfo(null)}>
-          ×
-        </IconButton>
+      <div className="notice" data-tone="info" role="status">
+        <PackageOpen className="notice-icon" aria-hidden />
+        <div>
+          <strong>发现新版本 {info.latest}</strong>
+          <p>当前版本 v{info.current}</p>
+          <div className="notice-actions">
+            <Button variant="primary" icon={<ArrowUpRight />} onClick={() => void openUrl(info.url)}>前往下载</Button>
+            <Button onClick={ignore}>忽略此版本</Button>
+          </div>
+        </div>
+        <IconButton label="关闭" onClick={() => setInfo(null)}><X /></IconButton>
       </div>
-    </div>
     </NotificationCard>
   );
 }

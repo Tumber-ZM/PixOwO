@@ -119,11 +119,9 @@ export interface ToastItem {
   id: number;
   title: string;
   detail?: string;
-  tone: "info" | "error";
+  tone: "info" | "success" | "warning" | "error";
 }
 
-/** 通知自动消失时间 */
-const TOAST_AUTO_DISMISS_MS = 8000;
 let nextToastId = 1;
 
 interface UiState {
@@ -532,9 +530,6 @@ export const useUi = create<UiState>()(
       pushToast: (toast) => {
         const id = nextToastId++;
         set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
-        window.setTimeout(() => {
-          set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) }));
-        }, TOAST_AUTO_DISMISS_MS);
       },
       dismissToast: (id) =>
         set((state) => ({ toasts: state.toasts.filter((item) => item.id !== id) })),

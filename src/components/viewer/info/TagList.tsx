@@ -1,28 +1,38 @@
+import { useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { Badge } from "../../shadcn/badge";
+import { Button } from "../../shadcn/button";
+
 export interface TagItem {
   key: string;
   label: string;
   title?: string;
+  value?: string;
 }
 
-/** 标签：超过 6 个时限高滚动（隐藏滚动条） */
-export function TagList({ tags, onTag }: { tags: TagItem[]; onTag?: (label: string) => void }) {
-  if (tags.length === 0) return null;
-  const scrollable = tags.length > 6;
+const PREVIEW_COUNT = 6;
+
+/** 只折叠完整的标签，长译名允许换行，由检视栏统一滚动。 */
+export function TagList({ tags, onTag }: { tags: TagItem[]; onTag?: (value: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!tags.length) return null;
   return (
-    <div className={scrollable ? "scroll-y-hidden max-h-[116px] overflow-y-auto" : ""}>
+    <div className="reader-tags">
       <div className="flex flex-wrap gap-1.5">
-        {tags.map((tag) => (
-          <button
-            key={tag.key}
-            type="button"
-            className="viewer-chip"
-            onClick={() => onTag?.(tag.label)}
-            title={tag.title}
-          >
-            {tag.label}
-          </button>
+        {(expanded ? tags : tags.slice(0, PREVIEW_COUNT)).map(tag => (
+          <Badge key={tag.key} variant="secondary" asChild>
+            <button type="button" className="viewer-chip" title={tag.title}
+              onClick={() => onTag?.(tag.value ?? tag.label)}>{tag.label}</button>
+          </Badge>
         ))}
       </div>
+      {tags.length > PREVIEW_COUNT && (
+        <Button type="button" variant="ghost" aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? <ChevronUp /> : <ChevronDown />}
+          {expanded ? "收起标签" : "展开全部 " + tags.length + " 个标签"}
+        </Button>
+      )}
     </div>
   );
 }

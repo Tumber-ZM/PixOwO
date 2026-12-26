@@ -1,5 +1,5 @@
 import type { CacheKind, DataSizes, OnlineCacheStats } from "../../../types/ipc";
-import { Button, Field, NumberField, SectionCard } from "../../ui";
+import { Button, Field, NumberField, SectionCard } from "../Controls";
 
 function formatSize(bytes: number | undefined): string {
   if (!bytes) return "0 B";
@@ -50,13 +50,13 @@ export function StorageSection({
   return (
     <div className="flex flex-col gap-5">
       <SectionCard title="存储占用">
-        <Field label="数据库">
+        <Field label="数据库" description="当前图库数据库文件占用的磁盘空间。">
           <span className="text-label text-text-2">{formatSize(sizes?.db)}</span>
         </Field>
-        <Field label="缩略图">
+        <Field label="缩略图" description="用于列表预览的缩略图占用的磁盘空间。">
           <span className="text-label text-text-2">{formatSize(sizes?.thumbnails)}</span>
         </Field>
-        <Field label="元数据">
+        <Field label="元数据" description="作品信息文件占用的磁盘空间。">
           <span className="text-label text-text-2">{formatSize(sizes?.metadata)}</span>
         </Field>
       </SectionCard>

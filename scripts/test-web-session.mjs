@@ -1,12 +1,11 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("web-session", `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { OnlineAuthProvider } from "./src/components/online/OnlineAuth";
 import { NetworkSection } from "./src/components/settings/sections/NetworkSection";
 import { Recommended } from "./src/views/online/Recommended";
 import { useUi } from "./src/stores/ui";
-import "./src/styles/global.css";
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
@@ -57,7 +56,7 @@ window.__TAURI_INTERNALS__ = {
 (async () => {
   useUi.setState({ mode: "online", onlineView: "recommended" });
   const session = useUi.getState().onlineSession;
-  createRoot(document.querySelector(".view-scroll")).render(<>
+  createUiRoot(document.querySelector(".view-scroll")).render(<>
     <div id="feed"><OnlineAuthProvider><Recommended /></OnlineAuthProvider></div>
     <div id="network"><NetworkSection accounts={[{id:"a1",name:"Alice",has_token:true,is_active:true}]}
       onRefreshAccounts={() => refreshed++} onDialogOpenChange={() => {}} token="" /></div>

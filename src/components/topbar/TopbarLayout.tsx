@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { Search, X } from "lucide-react";
 
-import { IconButton } from "../ui";
+import { Button } from "../shadcn/button";
+import { Badge } from "../shadcn/badge";
+import { Input } from "../shadcn/input";
 
 interface TopbarLayoutProps {
   title: string;
@@ -17,7 +19,7 @@ export function TopbarLayout({ title, count, back, search, children }: TopbarLay
       <div className="page-topbar-heading">
         {back}
         <h1 className="truncate-1" title={title}>{title}</h1>
-        {count && <span className="tabular-nums">{count}</span>}
+        {count && <Badge variant="secondary" className="px-count">{count}</Badge>}
       </div>
       {(search || children) && (
         <div className="page-topbar-tools">
@@ -39,18 +41,18 @@ export function ToolbarSearch({ value, onChange, placeholder, label = placeholde
   return (
     <div className="toolbar-search">
       <Search size={16} aria-hidden="true" />
-      <input
+      <Input
         type="search"
-        className="box-input"
+        className="box-input px-query"
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         aria-label={label}
         placeholder={placeholder}
       />
       {value && onClear && (
-        <IconButton className="toolbar-search-clear" label="清除搜索" onClick={onClear}>
+        <Button variant="ghost" type="button" size="icon" className="toolbar-search-clear" aria-label="清除搜索" onClick={onClear}>
           <X size={14} aria-hidden="true" />
-        </IconButton>
+        </Button>
       )}
     </div>
   );

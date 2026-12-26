@@ -1,0 +1,84 @@
+/* Common control states. Keep the compact artwork and reader overlays independent. */
+:root {
+  --menu-radius: 12px;
+  --menu-item-radius: 7px;
+  --menu-row: 35px;
+  --control-radius: 8px;
+}
+:is(.pref-select,.pref-btn,.px-tool,.toolbar-button,.icon-btn)[data-slot],
+.tri-btn.toolbar-button,.icon-btn { border-radius:var(--control-radius) }
+:is(.ui-two,.pref-dialog) [data-slot=input],
+:is(.ui-two,.pref-dialog) :is(.pref-btn,.pref-select)[data-slot] {
+  min-height:35px;
+  border-radius:var(--control-radius);
+}
+:is(.ui-two,.pref-dialog) [data-slot=input]:hover:not(:focus,:disabled) { border-color:var(--color-line-hover) }
+:is(.pref-select,.px-tool:not([data-active=true]))[data-slot]:is(:hover,[data-state=open]):not(:disabled) {
+  border-color:var(--color-line-hover);
+  color:var(--color-text);
+  background:var(--color-surface-2);
+}
+.px-segments [data-slot=toggle-group-item][data-state=off]:hover:not(:disabled) {
+  background:color-mix(in srgb,var(--selected) 60%,transparent);
+  color:var(--color-text);
+}
+:is(.tri-btn,.icon-btn,.ctx-item,.checkbox-box,[data-slot=button],[data-slot=toggle-group-item],[data-slot=input]) {
+  transition-property:background-color,color,border-color,box-shadow,opacity;
+  transition-duration:120ms;
+}
+:is(.icon-btn,.tri-btn,.wall-action,.wall-check,.wall-open,.viewer-chip,.pref-btn,.pref-select):focus-visible {
+  outline:2px solid var(--color-focus);
+  outline-offset:2px;
+}
+:is(.ui-two,.subscriptions) [data-slot=switch]:hover:enabled { box-shadow:0 0 0 3px var(--well) }
+[data-theme=dark] :is(.ui-two,.subscriptions) [data-slot=switch][data-state=unchecked] {background:#595e6b}
+:is(.ui-two,.subscriptions) [data-slot=switch]:focus-visible {outline:2px solid var(--color-focus);outline-offset:3px}
+.checkbox:has(input:focus-visible) .checkbox-box {outline:2px solid var(--color-focus);outline-offset:2px}
+.online-filters .artwork-filter-row .pref-select[data-slot] {width:54%;min-width:0;min-height:34px;padding-inline:9px}
+.online-filters .artwork-filter-row .box-input {height:34px;border-radius:var(--control-radius)}
+.online-filters .artwork-filter-row .box-input:focus-visible {outline:2px solid var(--color-focus);outline-offset:1px}
+
+.ctx-menu,.app-popover,[data-slot=dropdown-menu-content],[data-slot=popover-content] {
+  border:1px solid var(--color-border);
+  border-radius:var(--menu-radius);
+  box-shadow:var(--shadow-pop);
+  scrollbar-width:thin;
+  scrollbar-color:var(--color-line-hover) transparent;
+}
+.ctx-menu,.action-menu,[data-slot=dropdown-menu-content] {padding:5px}
+.ctx-menu,.action-menu {
+  min-width:min(184px,calc(100vw - 16px));
+  max-width:calc(100vw - 16px);
+  max-height:calc(100dvh - 16px);
+  overflow:auto;
+  overscroll-behavior:contain;
+  width:max-content;
+}
+.ctx-menu:focus {outline:none}
+.ctx-menu .ctx-item,.action-menu .ctx-item,[data-slot=dropdown-menu-item] {
+  min-height:var(--menu-row);border-radius:var(--menu-item-radius);padding:6px 10px;
+  font-size:13px;font-weight:500;line-height:20px;cursor:pointer;
+}
+.ctx-menu .ctx-item>span {margin-left:16px;font-size:12px}
+.action-menu .ctx-item {gap:10px;white-space:normal}
+.ctx-item:is(:hover,:focus-visible):enabled,[data-slot=dropdown-menu-item][data-highlighted] {
+  color:var(--color-text);background:var(--color-surface-2);
+}
+.ctx-item[data-danger=true]:is(:hover,:focus-visible):enabled,.sub-options .sub-remove[data-highlighted] {
+  color:var(--color-danger-text);background:var(--color-danger-soft);
+}
+.ctx-item:focus-visible,[data-slot=dropdown-menu-item]:focus-visible {
+  outline:2px solid var(--color-focus);outline-offset:-2px;
+}
+.ctx-item:disabled,[data-slot=dropdown-menu-item][data-disabled] {
+  color:var(--color-text-2);opacity:.55;cursor:default;background:transparent;
+}
+@media(prefers-reduced-motion:reduce){
+  :is(.tri-btn,.icon-btn,.ctx-item,.checkbox-box,[data-slot=button],[data-slot=toggle-group-item],[data-slot=input]){transition:none}
+}
+
+.px-layout [data-slot=toggle-group-item][aria-checked=true] {
+  color:var(--color-accent-text);
+  background:var(--selected);
+  box-shadow:0 1px 3px #09090b17,0 0 0 1px #09090b06;
+}

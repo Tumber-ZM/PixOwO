@@ -1,10 +1,9 @@
 import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("viewer", `
-import { createRoot } from "react-dom/client";
+import { createUiRoot } from "./src/uiRoot";
 import { OnlineViewer } from "./src/components/online/OnlineViewer";
 import { useUi } from "./src/stores/ui";
-import "./src/styles/global.css";
 import "./src/lib/contextMenu";
 
 const send = data => fetch("/result", { method: "POST", body: JSON.stringify(data) });
@@ -80,7 +79,7 @@ const jump = page => {
 };
 (async () => {
   useUi.setState({ mode: "online", wheelPages: false });
-  createRoot(find(".view-scroll")).render(<OnlineViewer />);
+  createUiRoot(find(".view-scroll")).render(<OnlineViewer />);
   open(1);
   await until(() => showing("1p1") && requests.includes("1p4") && document.querySelectorAll(".viewer-thumbnail img").length === 5, "首屏");
   check(requests.length === 9 && !requests.includes("1p5"), "首屏仅取五张小图和四张大图");

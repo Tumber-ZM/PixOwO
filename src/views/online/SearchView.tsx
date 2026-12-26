@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { Search, Hash, AtSign, History, X } from "lucide-react";
 
 import { OnlineFeed } from "../../components/online/OnlineFeed";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
@@ -9,7 +9,7 @@ import {
   addCondition, describe, emptySearch, matchesSearch, mergedSearch, normalize,
   rankAuthors, readHistory, type SearchQuery,
 } from "../../lib/onlineSearch";
-import { Button, TriButton } from "../../components/ui";
+import { Button } from "../../components/settings/Controls";
 import { useUi } from "../../stores/ui";
 import type { OnlinePage, OnlineUserBrief, OnlineUserPage } from "../../types/ipc";
 import { OnlineEmpty } from "./OnlineEmpty";
@@ -57,12 +57,12 @@ function Authors({ query, word, related, active }: {
     <section className="page-content flex flex-wrap items-center gap-2 text-label">
       <span className="text-text-2">{related ? "相关作者" : "选择作者"}</span>
       {(related ? users.slice(0, 4) : users).map((user) => (
-        <TriButton key={user.user_id} active={false} onClick={() => submit({
+        <Button key={user.user_id} onClick={() => submit({
           ...query, keyword: related ? "" : query.keyword,
           conditions: addCondition(query.conditions, { kind: "author", id: user.user_id, name: user.name }),
         })}>
           {user.name} · UID {user.user_id}
-        </TriButton>
+        </Button>
       ))}
       {error ? <Button onClick={() => { setError(false); setRequest({ cursor: next ?? undefined }); }}>作者加载失败，重试</Button>
         : request ? <span>正在查找作者…</span>
@@ -95,21 +95,26 @@ export function SearchView() {
     try { localStorage.setItem(HISTORY_KEY, JSON.stringify(history)); } catch { /* 可禁用历史存储 */ }
   }, [history]);
 
+  function startField(prefix: string) {
+    window.dispatchEvent(new CustomEvent("pixowo:search-field", {detail:prefix}));
+  }
   if (!hasToken) return <OnlineEmpty label={ONLINE_LABELS.search} icon={Search} query={label} />;
   if (!label) return (
-    <div className="page-content flex flex-col gap-4">
-      <p className="text-subheading text-text">搜索 Pixiv</p>
-      <p className="text-label text-text-2">输入 @作者或 #标签，用 ↑ ↓ 选择候选，回车确认。按 Tab 固定条件后可继续输入关键词。</p>
+    <section className="online-explore">
+      <h2>搜索 Pixiv</h2>
+      <p>直接输入关键词，或先选择一个条件。按 Tab 确认后可继续组合搜索。</p>
+      <div className="query-shortcuts">
+        <Button onClick={() => startField("#")}><Hash />标签<span>输入标签名</span></Button>
+        <Button onClick={() => startField("@")}><AtSign />作者<span>输入昵称或 UID</span></Button>
+      </div>
       {!!history.length && <>
-        <p className="text-micro text-text-3">最近搜索</p>
-        <div className="flex flex-wrap gap-2">
-          {history.map((q) => <TriButton key={JSON.stringify(q)} active={false} onClick={() => submit(q)}>
-            {describe(q)}
-          </TriButton>)}
-          <Button onClick={() => setHistory([])}>清空记录</Button>
-        </div>
+        <header><h3>最近搜索</h3><Button onClick={() => setHistory([])}>清空记录</Button></header>
+        {history.map((q,i) => <div className="recent-query" key={JSON.stringify(q)}>
+          <Button onClick={() => submit(q)}><History /><span className="truncate">{describe(q)}</span></Button>
+          <Button aria-label={"删除记录 " + describe(q)} onClick={() => setHistory(old => old.filter((_,j)=>i!==j))}><X /></Button>
+        </div>)}
       </>}
-    </div>
+    </section>
   );
 
   const author = query.conditions.find((c) => c.kind === "author");

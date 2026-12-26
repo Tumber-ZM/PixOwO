@@ -1,3 +1,6 @@
+import { ArrowRightLeft, Pencil, Trash2, UserRoundPlus, Globe2, KeyRound, CheckCircle2 } from "lucide-react";
+import { Badge } from "../../shadcn/badge";
+import { Input } from "../../shadcn/input";
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
@@ -9,7 +12,7 @@ import { changeOnlineSession } from "../../../lib/onlineSession";
 import { useUi } from "../../../stores/ui";
 import type { AccountView } from "../../../types/ipc";
 import { WebSessionButton } from "../../online/WebSessionButton";
-import { Button, Field, NumberField, SectionCard, Select } from "../../ui";
+import { Button, Field, NumberField, SectionCard, Select } from "../Controls";
 
 const MODE_OPTIONS = [
   { value: "direct", label: "直连（普通 HTTPS）" },
@@ -107,7 +110,7 @@ export function NetworkSection({
       try {
         await changeOnlineSession(() => accountIpc.switchTo(account.id));
         onRefreshAccounts();
-        pushToast({ title: `已切换到 ${account.name}`, tone: "info" });
+        pushToast({ title: `已切换到 ${account.name}`, tone: "success" });
       } catch (reason: unknown) {
         setAccountError(isAppError(reason) ? reason.message : String(reason));
       } finally {
@@ -137,7 +140,7 @@ export function NetworkSection({
         await accountIpc.rename(target.id, name);
         setRenameTarget(null);
         onRefreshAccounts();
-        pushToast({ title: "账号名已更新", tone: "info" });
+        pushToast({ title: "账号名已更新", tone: "success" });
       } catch (reason: unknown) {
         setAccountError(isAppError(reason) ? reason.message : String(reason));
         setRenameTarget(null);
@@ -159,7 +162,7 @@ export function NetworkSection({
         else await remove();
         setRemoveTarget(null);
         onRefreshAccounts();
-        pushToast({ title: "账号已删除", tone: "info" });
+        pushToast({ title: "账号已删除", tone: "success" });
       } catch (reason: unknown) {
         setAccountError(isAppError(reason) ? reason.message : String(reason));
         setRemoveTarget(null);
@@ -172,17 +175,17 @@ export function NetworkSection({
   return (
     <div className="flex flex-col gap-5">
       <SectionCard
-        title="账号"
-        description="Windows 会为当前用户加密保存 Token 和网页会话。换电脑或更换 Windows 用户后，请重新登录。"
+        title="Pixiv 账号"
+        description="切换、重命名和删除立即生效。Windows 为当前用户加密保存凭据，换设备或 Windows 用户后需重新登录。"
       >
         <div className="flex flex-col gap-2 pt-3">
           {accounts.length === 0 && (
-            <p className="text-micro text-text-2">还没有账号，粘贴 refresh token 添加</p>
+            <div className="pref-no-account"><UserRoundPlus/>还没有账号，可在下方通过网页登录或 Token 添加。</div>
           )}
           {accounts.map((account) => (
             <div
               key={account.id}
-              className="flex flex-wrap items-center gap-3 rounded-card border border-line px-3 py-2"
+              className="pref-account" data-current={account.is_active}
             >
               <PixivAvatar
                 path={account.avatar_path}
@@ -190,28 +193,28 @@ export function NetworkSection({
                 active={!sessionChanging}
               />
               <div className="min-w-0 flex-1">
-                <p className="truncate text-body text-text">
-                  {account.name}
+                <div className="pref-account-name">
+                  <strong className="truncate" title={account.name}>{account.name}</strong>
                   {account.is_active && (
-                    <span className="ml-2 text-micro text-text-2">当前</span>
+                    <Badge variant="secondary"><CheckCircle2/>当前</Badge>
                   )}
-                </p>
-                <p className="mt-0.5 text-micro text-text-2">
+                </div>
+                <p className="mt-0.5 text-label text-text-2">
                   {account.has_token ? "Token 已保存" : "凭据不可用，请重新登录"} ·{" "}
                   {account.has_web_session ? "网页会话已保存" : "无网页会话"}
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {!account.is_active && (
-                  <Button disabled={accountBusy} onClick={() => switchAccount(account)}>
+                  <Button icon={<ArrowRightLeft/>} disabled={accountBusy} onClick={() => switchAccount(account)}>
                     切换
                   </Button>
                 )}
-                <Button disabled={accountBusy} onClick={() => openRename(account)}>
+                <Button icon={<Pencil/>} disabled={accountBusy} onClick={() => openRename(account)}>
                   重命名
                 </Button>
                 <Button
-                  variant="danger"
+                  variant="danger" icon={<Trash2/>}
                   disabled={accountBusy}
                   onClick={() => setRemoveTarget(account)}
                 >
@@ -223,7 +226,7 @@ export function NetworkSection({
         </div>
         {accountError && <p className="mt-2 break-all text-micro text-danger">{accountError}</p>}
 
-        <Field label="Pixiv 浏览偏好">
+        <Field label="Pixiv 浏览偏好" description="在默认浏览器中打开 Pixiv 的浏览与显示设置。">
           <Button onClick={() => {
             void openUrl("https://www.pixiv.net/settings/viewing").catch((error: unknown) => {
               pushToast({ title: "打开 Pixiv 设置失败", detail: String(error), tone: "error" });
@@ -231,13 +234,15 @@ export function NetworkSection({
           }}>打开 Pixiv 浏览与显示</Button>
         </Field>
 
+      </SectionCard>
+      <SectionCard title="添加账号与登录">
         <Field
-          label="添加账号（Refresh Token）"
+          label={<span className="pref-inline"><KeyRound size={15}/>Refresh Token</span>}
           description="粘贴另一个 Pixiv 账号的 refresh token，点底部「保存」后加入账号列表并切换。"
         >
-          <input
+          <Input
             className="box-input w-[320px]"
-            type="password"
+            type="password" aria-label="Refresh Token" autoComplete="new-password"
             placeholder="粘贴 refresh_token"
             value={token}
             onChange={(event) => onTokenChange(event.currentTarget.value)}
@@ -247,7 +252,7 @@ export function NetworkSection({
         <div className="flex flex-wrap items-center gap-2 pt-3">
           <Button
             disabled={webLoginBusy || busy || updatingSession}
-            onClick={onWebLogin}
+            icon={<Globe2/>} onClick={onWebLogin}
             title="登录 Pixiv 后保存凭据并切换到该账号"
           >
             {webLoginBusy ? "等待登录…" : "网页登录添加账号"}
@@ -275,7 +280,7 @@ export function NetworkSection({
       </SectionCard>
 
       <SectionCard title="连接">
-        <Field label="连接模式">
+        <Field label="连接模式" description="选择应用连接 Pixiv 的方式。使用代理时，需要填写代理地址。">
           <div className="w-[220px]">
             <Select
               value={mode}
@@ -287,8 +292,8 @@ export function NetworkSection({
         </Field>
 
         {mode === "proxy" && (
-          <Field label="代理地址">
-            <input
+          <Field label="代理地址" description="填写代理服务提供的完整地址，包含协议和端口。">
+            <Input
               className="box-input w-[320px]"
               placeholder="http://127.0.0.1:7890"
               value={proxy}
@@ -297,8 +302,8 @@ export function NetworkSection({
           </Field>
         )}
 
-        <Field label="图片镜像（可选）">
-          <input
+        <Field label="图片镜像（可选）" description="只需填写镜像域名。留空时使用官方图片域名。">
+          <Input
             className="box-input w-[320px]"
             placeholder="如 i.example.com，留空则直连官方域名"
             value={mirror}
@@ -381,10 +386,10 @@ export function NetworkSection({
         onCancel={() => setRenameTarget(null)}
         onConfirm={renameAccount}
       >
-        <input
+        <Input
           className="box-input w-full"
           value={renameDraft}
-          placeholder="账号名"
+          aria-label="账号名" placeholder="账号名"
           onChange={(event) => setRenameDraft(event.currentTarget.value)}
         />
       </Dialog>

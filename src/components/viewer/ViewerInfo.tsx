@@ -1,10 +1,11 @@
+import { Badge } from "../shadcn/badge";
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, Copy, FolderOpen, Link, Star, Trash2 } from "lucide-react";
 
 import { CMD, call } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";
 import type { ArtworkDetail, FavoriteRef } from "../../types/ipc";
-import { Button, IconButton } from "../ui";
+import { Button, IconButton } from "./ViewerControls";
 import { ActionMenu } from "../ui/ActionMenu";
 import { AuthorRow, BadgeRow, DescBlock, SectionTitle, SkeletonInfo, TagList } from "./info";
 
@@ -39,7 +40,7 @@ function MetaRow({
   title?: string;
 }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-0.5">
+    <div className="reader-row flex items-baseline justify-between gap-3 py-0.5">
       <span className="shrink-0 text-label" style={{ color: "var(--viewer-text-2)" }}>
         {label}
       </span>
@@ -65,9 +66,9 @@ function Chip({
   title?: string;
 }) {
   return (
-    <button type="button" className="viewer-chip" onClick={onClick} title={title}>
+    <Badge asChild variant="secondary"><button type="button" className="viewer-chip" onClick={onClick} title={title}>
       {children}
-    </button>
+    </button></Badge>
   );
 }
 
@@ -95,25 +96,24 @@ export function ViewerInfo({
     if (!text) return;
     navigator.clipboard
       ?.writeText(text)
-      .then(() => useUi.getState().pushToast({ title: `${label}已复制`, tone: "info" }))
+      .then(() => useUi.getState().pushToast({ title: `${label}已复制`, tone: "success" }))
       .catch(() => useUi.getState().pushToast({ title: "复制失败", tone: "error" }));
   };
 
   return (
     <>
-      <div className="viewer-inspector-body">
+      <div className="viewer-inspector-body reader-local">
         {/* 标题 */}
         <h2
-          className="viewer-inspector-title truncate-1"
+          className="viewer-inspector-title"
           title={title}
           style={{ color: "var(--viewer-text)" }}
         >
           {title}
         </h2>
 
-        {/* 作者行：无头像（P1 补），可点进作者页 */}
         <AuthorRow
-          name={authorName}
+          name={authorName} avatar={null}
           onClick={
             detail.author_id !== null
               ? () => onOpenAuthor(detail.author_id as number, authorName)
@@ -137,19 +137,15 @@ export function ViewerInfo({
         {/* 标签 */}
         {detail.tags.length > 0 && (
           <section className="mt-3" aria-label="标签">
-            <TagList
+            <SectionTitle extra={<span className="reader-tag-total">{detail.tags.length}</span>}>标签</SectionTitle>
+            <TagList key={detail.id}
               tags={detail.tags.map((tag) => ({
                 key: String(tag.id),
+                value: tag.name,
                 label: tag.translated_name ?? tag.name,
                 title: `查看 #${tag.translated_name ?? tag.name} 的作品`,
               }))}
-              onTag={(label) => {
-                // 列表里显示翻译名，跳转仍要用原始日文标签名查库
-                const tag = detail.tags.find(
-                  (item) => (item.translated_name ?? item.name) === label,
-                );
-                onOpenTag(tag?.name ?? label);
-              }}
+              onTag={onOpenTag}
             />
           </section>
         )}
@@ -183,7 +179,7 @@ export function ViewerInfo({
         {/* 作品 */}
         <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
           <SectionTitle>作品</SectionTitle>
-          <div className="flex flex-col gap-1">
+          <div className="reader-metadata flex flex-col gap-1">
             <MetaRow label="页数" value={`${detail.page_count} 页`} />
             <MetaRow
               label="尺寸"
@@ -201,7 +197,7 @@ export function ViewerInfo({
         {/* 本地：状态 + 更多信息折叠 */}
         <section className="mt-4 border-t pt-4" style={{ borderColor: "var(--viewer-line)" }}>
           <SectionTitle>本地</SectionTitle>
-          <div className="flex flex-col gap-1">
+          <div className="reader-metadata flex flex-col gap-1">
             <MetaRow
               label="状态"
               value={detail.pixiv_status === "deleted" ? "已删除" : "正常"}
@@ -211,6 +207,7 @@ export function ViewerInfo({
             type="button"
             className="mt-2 flex items-center gap-1 text-micro"
             style={{ color: "var(--viewer-text-2)" }}
+            aria-expanded={moreOpen}
             onClick={() => setMoreOpen((value) => !value)}
           >
             {moreOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}

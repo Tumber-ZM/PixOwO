@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 const NotificationContainer = createContext<HTMLDivElement | null>(null);
@@ -10,7 +10,7 @@ export function NotificationStack({ children }: { children: ReactNode }) {
     <NotificationContainer.Provider value={container}>
       <div
         ref={setContainer}
-        className="fixed bottom-4 right-4 z-[70] flex max-h-[calc(100dvh-2rem)] w-[320px] max-w-[calc(100vw-2rem)] flex-col gap-2 overflow-y-auto empty:hidden"
+        className="notice-stack"
         aria-label="通知"
         role="region"
       />
@@ -19,18 +19,41 @@ export function NotificationStack({ children }: { children: ReactNode }) {
   );
 }
 
-export function NotificationCard({ children, className = "", role }: {
+// Each card owns its timer so other tasks' progress events cannot postpone dismissal.
+export function NotificationCard({ children, duration, onDismiss, closing = false }: {
   children: ReactNode;
-  className?: string;
-  role?: "status";
+  duration?: number;
+  onDismiss?: () => void;
+  closing?: boolean;
 }) {
   const container = useContext(NotificationContainer);
+  const [expired, setExpired] = useState(false);
+  const leaving = closing || expired;
+  const dismiss = useRef(onDismiss);
+  useLayoutEffect(() => { dismiss.current = onDismiss; }, [onDismiss]);
 
   useLayoutEffect(() => {
     if (container) container.scrollTop = container.scrollHeight;
   }, [container]);
 
-  return container
-    ? createPortal(<div className={`shrink-0 ${className}`} role={role}>{children}</div>, container)
-    : null;
+  useEffect(() => {
+    if (!duration || leaving) return;
+    const timer = window.setTimeout(() => setExpired(true), duration);
+    return () => window.clearTimeout(timer);
+  }, [duration, leaving]);
+
+  // Fallback for disabled animations and background WebViews.
+  useEffect(() => {
+    if (!leaving) return;
+    const timer = window.setTimeout(() => dismiss.current?.(), 200);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
+
+  return container ? createPortal(
+    <div className="notice-card" data-leaving={leaving} inert={leaving}
+      onAnimationEnd={event => {
+        if (leaving && event.animationName === "notice-out") onDismiss?.();
+      }}>
+      {children}
+    </div>, container) : null;
 }

@@ -1,9 +1,10 @@
+import { Input } from "../../shadcn/input";
 import { memo, useEffect, useState } from "react";
 import { Copy, ExternalLink } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { call, CMD, isAppError } from "../../../lib/ipc";
 import { lanQr } from "../../../lib/lanQr";
-import { Button, Field, SectionCard, Select, Switch } from "../../ui";
+import { Button, Field, SectionCard, Select, Switch } from "../Controls";
 
 type Options = {
   root: string; adapter: string; port: number; startup: boolean; password: boolean; confirmed: boolean;
@@ -105,8 +106,10 @@ export default function RemoteSection() {
   }
 
   return <>
-    <SectionCard title="局域网共享" description="通过 HTTP 只读浏览当前图库。连接和密码未经传输加密，请仅在可信网络使用。">
-      <Field label="启用局域网共享" description="同一网络的设备可访问此目录下全部已入库作品，包括桌面端隐藏内容。关闭共享会断开所有设备。">
+    <SectionCard title="局域网共享">
+      <p className="pref-important">通过 HTTP 只读浏览当前图库。连接和密码未经传输加密，请仅在可信网络使用。</p>
+      <p className="pref-important">同一网络的设备可访问此目录下全部已入库作品，包括桌面端隐藏内容。</p>
+      <Field label="启用局域网共享" description="关闭共享会断开所有设备。">
         <Switch label="启用局域网共享" checked={running} disabled={busy || (!running && !o.root)} onChange={() => toggle()} />
       </Field>
       <Field label="共享目录" description="使用通用设置中已保存的图片目录。新增或移动作品后重新开启共享以刷新列表。">
@@ -127,7 +130,8 @@ export default function RemoteSection() {
             <Button icon={<Copy size={14} />} onClick={() => copy(share.url)}>{copied === share.url ? "已复制" : "复制"}</Button>
           </div>
         </Field>
-        <Field label="扫码访问" description="扫码直接进入图库。启用密码时，二维码附带一次性登录凭证，最长有效 2 分钟，使用后自动更新。请勿分享截图。">
+        <p className="pref-important">扫码可直接访问图库，请勿分享二维码截图。</p>
+        <Field label="扫码访问" description="扫码直接进入图库。启用密码时，二维码附带一次性登录凭证，最长有效 2 分钟，使用后自动更新。">
           <AddressCode url={share.ticket ? share.url + "#" + share.ticket : share.url} />
         </Field>
         <Field label="在线设备" description="按最近 65 秒访问图库或发送心跳的 IP 去重统计。共用地址的设备只计一次。">
@@ -140,7 +144,7 @@ export default function RemoteSection() {
         <Switch label="访问密码" checked={o.password} disabled={busy || running} onChange={value => update({password:value})} />
       </Field>
       {o.password && !running && <Field label="设置密码" description="最多 128 个字符，使用 Windows 当前用户凭据加密保存。HTTP 传输仍为明文。">
-        <input type="password" autoComplete="new-password" aria-label="设置密码" className="box-input" maxLength={128}
+        <Input type="password" autoComplete="new-password" aria-label="设置密码" className="box-input" maxLength={128}
           value={password} placeholder={savedPassword ? "留空沿用已保存密码" : "输入独立访问密码"} onChange={e => setPassword(e.target.value)} />
       </Field>}
     </SectionCard>
@@ -148,7 +152,7 @@ export default function RemoteSection() {
       <summary className="cursor-pointer text-body text-text">高级设置</summary>
       <SectionCard title="连接" description="端口和网卡在开启共享时保存。修改前请先关闭共享。">
         <Field label="监听端口" description="默认 18766。被占用时最多向后尝试 99 个端口，以访问地址为准。">
-          <input className="box-input w-[110px]" aria-label="监听端口" type="number" min="1024" max="65535" disabled={busy || running} value={port} onChange={e => setPort(e.target.value)} />
+          <Input className="box-input w-[110px]" aria-label="监听端口" type="number" min="1024" max="65535" disabled={busy || running} value={port} onChange={e => setPort(e.target.value)} />
         </Field>
         <Field label="网络适配器" description="自动选择已连接的有线或无线网卡。可手动选择虚拟网卡，指定网卡断开时等待其恢复。">
           {running || busy ? <span className="text-label">{choices.find(c => c.value === o.adapter)?.label}</span> :

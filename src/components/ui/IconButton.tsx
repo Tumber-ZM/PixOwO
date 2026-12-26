@@ -1,3 +1,4 @@
+import { Hint } from "../shadcn/tooltip";
 import type { ButtonHTMLAttributes, CSSProperties } from "react";
 
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -24,17 +25,17 @@ export function IconButton({
     : style;
 
   return (
-    <button
+    <Hint text={rest.title || label}><button
       {...rest}
       type={type}
       className={classes}
       aria-label={label}
-      title={label}
+      title={undefined}
       aria-pressed={active}
       data-active={active}
       style={mergedStyle}
     >
       {children}
-    </button>
+    </button></Hint>
   );
 }

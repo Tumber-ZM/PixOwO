@@ -2,7 +2,7 @@ import { Cloud, Link2, type LucideIcon } from "lucide-react";
 
 import { EmptyState } from "../../components/common/EmptyState";
 import { useOnlineAuth } from "../../components/online/OnlineAuth";
-import { Button } from "../../components/ui";
+import { Button } from "../../components/settings/Controls";
 import { useUi } from "../../stores/ui";
 
 interface OnlineEmptyProps {

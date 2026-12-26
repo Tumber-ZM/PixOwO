@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { Download, FolderOpen, Loader2 } from "lucide-react";
-import { Button } from "../components/ui";
+import { Download, FolderOpen, Loader2, RotateCw, Trash2, Check, CircleAlert, Clock, CircleX } from "lucide-react";
+import { Button } from "../components/settings/Controls";
+import { Badge } from "../components/shadcn/badge";
 import { Dialog } from "../components/dialog/Dialog";
 import { EmptyState } from "../components/common/EmptyState";
 import { CoverImage } from "../components/common/CoverImage";
@@ -23,6 +24,16 @@ interface RecordRow {
   path: string | null;
   cover: string | null;
   r18: boolean;
+}
+
+const icons = { waiting: Clock, running: Loader2, encoding: Loader2, importing: Loader2,
+  done: Check, failed: CircleAlert, cancelled: CircleX };
+
+function Status({ status }: { status: RecordRow["status"] }) {
+  const Icon = icons[status];
+  return <Badge className="queue-state" variant="secondary">
+    <Icon className={Icon === Loader2 ? "animate-spin" : undefined} />{labels[status]}
+  </Badge>;
 }
 
 const size = 50;
@@ -87,7 +98,7 @@ export function SubscriptionDownloads({ query, active }: { query: string; active
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <span className="text-label text-text-2">每件作品显示最近一次下载状态，待下载的作品会在检查订阅时继续处理。</span>
-        <Button onClick={() => setConfirm(true)} disabled={!rows?.length}>清空已结束记录</Button>
+        <Button icon={<Trash2 />} onClick={() => setConfirm(true)} disabled={!rows?.length}>清空已结束记录</Button>
       </div>
       {error ? <EmptyState title="读取记录失败" hint={error}>
         <Button onClick={() => setRevision(n => n + 1)}>重试</Button>
@@ -96,22 +107,21 @@ export function SubscriptionDownloads({ query, active }: { query: string; active
           hint={query ? "可以搜索作品标题、作品 ID、订阅名称或 UID。" : "检查收藏订阅后，需要下载或补页的作品会出现在这里。"} />
       ) : (
         <>
-          <table className="library-table download-table">
-            <thead><tr><th>作品</th><th>收藏来源</th><th>状态</th><th><span className="sr-only">操作</span></th></tr></thead>
+          <div className="sub-list sub-records"><table aria-label="订阅下载记录">
+            <thead><tr><th>作品</th><th>收藏来源</th><th>状态</th><th>操作</th></tr></thead>
             <tbody>{rows.slice(0, size).map(row => (
-              <tr key={row.id}>
+              <tr key={row.id} data-status={row.status}>
                 <td><div className="flex items-center gap-3">
                   <span className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-thumb bg-surface-2">
                     {row.cover ? <CoverImage src={convertFileSrc(row.cover)} isR18={row.r18} /> : <Download size={16} />}
                   </span>
-                  <div className="min-w-0"><p className="truncate-1" title={row.title}>{row.title || "Pixiv " + row.id}</p>
+                  <div className="min-w-0"><p className="sub-name truncate-1" title={row.title}>{row.title || "Pixiv " + row.id}</p>
                     <p className="text-label text-text-2">PID {row.id}</p></div>
                 </div></td>
                 <td><p className="truncate-1" title={row.source}>{row.source}</p>
                   {row.source_id && <p className="text-label text-text-2">UID {row.source_id}</p>}</td>
-                <td><div className="flex items-center gap-1">
-                  {["running", "encoding", "importing"].includes(row.status) && <Loader2 size={14} className="animate-spin" />}
-                  <span className={row.status === "failed" ? "text-danger-text" : ""}>{labels[row.status]}</span>
+                <td><div className="flex flex-wrap items-center gap-1">
+                  <Status status={row.status} />
                   {row.status === "done" && <span className="text-label text-text-2">{row.message}</span>}
                 </div>
                   {row.status === "failed" && <p className="break-all text-label text-danger-text">{row.message}</p>}
@@ -120,13 +130,13 @@ export function SubscriptionDownloads({ query, active }: { query: string; active
                 <td className="text-right">
                   {row.status === "done" && row.path && <Button icon={<FolderOpen size={16} />} onClick={() => open(row.path!)}>定位文件</Button>}
                   {["failed", "cancelled", "waiting"].includes(row.status) &&
-                    <Button disabled={running || retrying !== null} onClick={() => void retry(row.id)}>
+                    <Button icon={row.id === retrying ? <Loader2 className="animate-spin" /> : row.status === "waiting" ? <Download /> : <RotateCw />} disabled={running || retrying !== null} onClick={() => void retry(row.id)}>
                       {row.id === retrying ? "下载中" : row.status === "waiting" ? "立即下载" : "重试"}
                     </Button>}
                 </td>
               </tr>
             ))}</tbody>
-          </table>
+          </table></div>
           {(page > 0 || rows.length > size) && <div className="mt-4 flex items-center justify-center gap-3">
             <Button disabled={!page} onClick={() => setPage(page - 1)}>上一页</Button>
             <span>第 {page + 1} 页</span>

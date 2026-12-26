@@ -1,43 +1,31 @@
-import { X } from "lucide-react";
-
-import { useUi } from "../../stores/ui";
-import { IconButton } from "./IconButton";
+import { useCallback, useState } from "react";
+import { CircleCheck, CircleAlert, Info, TriangleAlert, X } from "lucide-react";
+import { useUi, type ToastItem } from "../../stores/ui";
+import { IconButton } from "../settings/Controls";
 import { NotificationCard } from "./NotificationStack";
 
-/** 右下角通知堆叠：挂在应用根节点内，数据来自 ui store。 */
-export function ToastHost() {
-  const toasts = useUi((state) => state.toasts);
-  const dismissToast = useUi((state) => state.dismissToast);
+const icons = { info: Info, error: CircleAlert, warning: TriangleAlert, success: CircleCheck };
 
-  if (toasts.length === 0) return null;
-
+function Toast({ item }: { item: ToastItem }) {
+  const dismiss = useUi(state => state.dismissToast);
+  const remove = useCallback(() => dismiss(item.id), [dismiss, item.id]);
+  const [closing, setClosing] = useState(false);
+  const Icon = icons[item.tone];
   return (
-    <>
-      {toasts.map((toast) => (
-        <NotificationCard key={toast.id}>
-        <div
-          role="status"
-          className="pop-shadow relative rounded-card border border-line bg-surface p-4 pr-10"
-        >
-          <p
-            className="text-body text-text"
-            style={toast.tone === "error" ? { color: "var(--color-danger)" } : undefined}
-          >
-            {toast.title}
-          </p>
-          {toast.detail && (
-            <p className="mt-1 whitespace-pre-line text-micro text-text-2">{toast.detail}</p>
-          )}
-          <IconButton
-            label="关闭通知"
-            className="absolute right-1 top-1"
-            onClick={() => dismissToast(toast.id)}
-          >
-            <X size={14} />
-          </IconButton>
+    <NotificationCard duration={8000} closing={closing} onDismiss={remove}>
+      <div className="notice" data-tone={item.tone} role={item.tone === "error" ? "alert" : "status"}>
+        <Icon className="notice-icon" aria-hidden />
+        <div>
+          <strong>{item.title}</strong>
+          {item.detail && <p>{item.detail}</p>}
         </div>
-        </NotificationCard>
-      ))}
-    </>
+        <IconButton label="关闭通知" onClick={() => setClosing(true)}><X /></IconButton>
+      </div>
+    </NotificationCard>
   );
+}
+
+export function ToastHost() {
+  const toasts = useUi(state => state.toasts);
+  return <>{toasts.map(item => <Toast key={item.id} item={item} />)}</>;
 }
