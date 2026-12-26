@@ -42,7 +42,8 @@ pub(crate) struct Executor<'a> {
     pub user_id: i64,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", content = "id")]
 pub(crate) enum LegacyTask {
     Subscription(i64),
     Download(i64),

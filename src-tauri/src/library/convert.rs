@@ -37,13 +37,13 @@ pub(crate) struct Stage {
     pub missing: Vec<String>,
 }
 
-pub(super) fn hash(path: &Path) -> AppResult<String> {
+pub(crate) fn hash(path: &Path) -> AppResult<String> {
     let mut digest = Sha256::new();
     io::copy(&mut fs::File::open(path)?, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))
 }
 
-pub(super) fn offline(path: &Path) -> AppResult<fs::Metadata> {
+pub(crate) fn offline(path: &Path) -> AppResult<fs::Metadata> {
     for suffix in ["library.db-wal", "library.db-shm", "library.db-journal"] {
         if entry(&path.with_file_name(suffix))?.is_some() {
             return Err(AppError::invalid("请关闭旧库，保留日志并使用完整静止副本"));

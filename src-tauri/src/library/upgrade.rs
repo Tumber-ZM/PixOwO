@@ -24,7 +24,7 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Phase {
+pub(crate) enum Phase {
     Started,
     BackedUp,
     Converted,
@@ -50,7 +50,7 @@ struct Journal {
 }
 
 // The startup UI reads identifiers only. Resume must revalidate the paths and lock the device.
-pub(super) fn progress(device: &DevicePaths) -> AppResult<Option<(Uuid, Phase, PathBuf, String)>> {
+pub(crate) fn progress(device: &DevicePaths) -> AppResult<Option<(Uuid, Phase, PathBuf, String)>> {
     let file = device.0.join("upgrade.json");
     if entry(&file)?.is_none() {
         return Ok(None);
@@ -60,6 +60,15 @@ pub(super) fn progress(device: &DevicePaths) -> AppResult<Option<(Uuid, Phase, P
         return Err(invalid());
     }
     Ok(Some((j.id, j.phase, j.root, j.name)))
+}
+
+pub(crate) fn review_key(source: &str, root: &Path, stage: &convert::Stage) -> AppResult<String> {
+    let mut missing = stage.missing.clone();
+    let mut unassigned = stage.unassigned.clone();
+    missing.sort();
+    unassigned.sort();
+    let bytes = serde_json::to_vec(&(source, root, missing, unassigned)).map_err(|_| invalid())?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
 }
 
 fn invalid() -> AppError {
@@ -147,7 +156,7 @@ fn compare(src: &Connection, dst: &Connection, root: &MediaRoot) -> AppResult<()
                 ) {
                     let path = x
                         .get::<_, Option<String>>(i)?
-                        .map(|p| root.relative(Path::new(&p)))
+                        .map(|p| root.relative_checked(Path::new(&p)))
                         .transpose()?;
                     if path != y.get::<_, Option<String>>(i)? {
                         return Err(invalid());
@@ -175,7 +184,7 @@ fn verified_digest(
     media: &MediaRoot,
     src: &Connection,
     id: Uuid,
-    flush: bool,
+    staging_missing: Option<&[String]>,
 ) -> AppResult<String> {
     if !matches!(probe::inspect(base, Some(id)), Probe::Ready(_)) {
         return Err(invalid());
@@ -192,7 +201,7 @@ fn verified_digest(
         if !m.is_file() {
             return Err(invalid());
         }
-        if flush {
+        if staging_missing.is_some() {
             sync_file(path)?;
         }
         let key = path
@@ -205,12 +214,42 @@ fn verified_digest(
     let dst = open_probe(&folder.join("library.db"))?;
     compare(src, &dst, media)?;
     let mut paths=dst.prepare("SELECT path FROM images UNION SELECT local_path FROM artworks WHERE local_path IS NOT NULL ORDER BY 1")?;
+    let expected =
+        staging_missing.map(|items| items.iter().collect::<std::collections::HashSet<_>>());
     for raw in paths.query_map([], |r| r.get::<_, String>(0))? {
         let raw = raw?;
         let path = media.resolve(Path::new(&raw), true)?;
-        digest_item(&mut d, &raw, &path)?;
+        let present = entry(&path)?.is_some();
+        if expected
+            .as_ref()
+            .is_some_and(|missing| missing.contains(&raw) == present)
+        {
+            return Err(invalid());
+        }
+        if present {
+            d.update([1]);
+            digest_item(&mut d, &raw, &path)?;
+        } else {
+            d.update([0]);
+            d.update((raw.len() as u64).to_le_bytes());
+            d.update(raw.as_bytes());
+        }
     }
     Ok(format!("{:x}", d.finalize()))
+}
+
+pub(super) fn lock(device: &DevicePaths) -> AppResult<fs::File> {
+    let lock_path = device.0.join("upgrade.lock");
+    entry(&lock_path)?;
+    let lock = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    lock.try_lock()
+        .map_err(|_| AppError::invalid("请先停止共享并等待扫描、下载和其他图库任务结束，再重试"))?;
+    Ok(lock)
 }
 
 struct Run<'a> {
@@ -250,16 +289,7 @@ impl<'a> Run<'a> {
         if device.0.canonicalize()?.starts_with(root.canonicalize()?) {
             return Err(invalid());
         }
-        let lock_path = device.0.join("upgrade.lock");
-        entry(&lock_path)?;
-        let lock = fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lock_path)?;
-        lock.try_lock()
-            .map_err(|_| AppError::invalid("另一个图库升级正在进行"))?;
+        let lock = lock(device)?;
         let file = device.0.join("upgrade.json");
         let backup = device.0.join(format!("recovery-{id}"));
         if !resume_only {
@@ -377,6 +407,17 @@ fn run(
     root: &Path,
     id: Uuid,
     name: &str,
+    checkpoint: impl FnMut(Phase) -> AppResult<()>,
+) -> AppResult<()> {
+    run_reviewed(device, root, id, name, None, checkpoint)
+}
+
+pub(crate) fn run_reviewed(
+    device: &DevicePaths,
+    root: &Path,
+    id: Uuid,
+    name: &str,
+    review: Option<&str>,
     mut checkpoint: impl FnMut(Phase) -> AppResult<()>,
 ) -> AppResult<()> {
     let mut r = Run::open(device, root, id, name, false)?;
@@ -404,7 +445,11 @@ fn run(
         }
         let stage =
             convert::from_snapshot(device, root, root, id, name, &r.backup.join("library.db"))?;
-        if !stage.missing.is_empty() || !stage.unassigned.is_empty() {
+        if let Some(token) = review {
+            if token != review_key(&r.journal.source, root, &stage)? {
+                return Err(AppError::invalid("资料库或待核对清单已变化，请重新预检"));
+            }
+        } else if !stage.missing.is_empty() || !stage.unassigned.is_empty() {
             return Err(AppError::invalid(format!(
                 "需核对 {} 个缺失文件及 {} 个未归属资源",
                 stage.missing.len(),
@@ -418,7 +463,13 @@ fn run(
         checkpoint(Phase::Imported)?;
         tasks.verify_import(&src, id)?;
         r.mark(Phase::Imported)?;
-        r.journal.published = Some(verified_digest(stage.dir.path(), &media, &src, id, true)?);
+        r.journal.published = Some(verified_digest(
+            stage.dir.path(),
+            &media,
+            &src,
+            id,
+            Some(&stage.missing),
+        )?);
         r.mark(Phase::Verified)?;
         checkpoint(Phase::Verified)?;
         r.unchanged()?;
@@ -430,7 +481,7 @@ fn run(
     } else if !matches!(r.journal.phase, Phase::Verified | Phase::Published) {
         return Err(invalid());
     }
-    if r.journal.published.as_deref() != Some(&verified_digest(root, &media, &src, id, false)?) {
+    if r.journal.published.as_deref() != Some(&verified_digest(root, &media, &src, id, None)?) {
         return Err(invalid());
     }
     tasks.verify_import(&src, id)?;
@@ -442,7 +493,7 @@ fn run(
 }
 
 // Retain both copies. Changed libraries require a separate backup and a user decision.
-pub(super) fn rollback(device: &DevicePaths, root: &Path, id: Uuid, name: &str) -> AppResult<()> {
+pub(crate) fn rollback(device: &DevicePaths, root: &Path, id: Uuid, name: &str) -> AppResult<()> {
     let mut r = Run::open(device, root, id, name, true)?;
     if r.journal.phase == Phase::Reverted {
         return Ok(());
@@ -459,8 +510,7 @@ pub(super) fn rollback(device: &DevicePaths, root: &Path, id: Uuid, name: &str) 
         let base = if published { root } else { saved.as_path() };
         let src = open_probe(&r.backup.join("library.db"))?;
         let media = MediaRoot::new(root)?;
-        if r.journal.published.as_deref() != Some(&verified_digest(base, &media, &src, id, false)?)
-        {
+        if r.journal.published.as_deref() != Some(&verified_digest(base, &media, &src, id, None)?) {
             return Err(invalid());
         }
         Tasks::open(device)?.verify_import(&src, id)?;
@@ -529,6 +579,21 @@ mod tests {
         });
         assert!(hit, "failed before {at:?}: {result:?}");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn missing_after_import_blocks_publication() {
+        let (_temp, d, root) = fixture();
+        let result = run(&d, &root, ID, NAME, |phase| {
+            if phase == Phase::Imported {
+                fs::remove_file(root.join("图.jpg"))?;
+            }
+            Ok(())
+        });
+        assert!(!root.join("图.jpg").exists());
+        assert!(result.is_err());
+        assert!(!root.join(".pixowo").exists());
+        assert_eq!(Registry::load(&d).unwrap().active_id(), None);
     }
 
     #[test]

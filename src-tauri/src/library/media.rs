@@ -111,6 +111,11 @@ impl MediaRoot {
 
     pub(crate) fn relative(&self, path: &Path) -> AppResult<String> {
         let file = self.existing(path).ok_or_else(invalid)?;
+        self.relative_checked(&file)
+    }
+
+    pub(super) fn relative_checked(&self, path: &Path) -> AppResult<String> {
+        let file = self.resolve(path, false)?;
         Ok(file
             .strip_prefix(&self.root)
             .map_err(|_| invalid())?

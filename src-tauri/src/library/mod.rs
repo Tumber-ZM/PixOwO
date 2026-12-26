@@ -5,6 +5,7 @@ pub(crate) mod registry;
 pub(crate) mod runtime;
 pub(crate) mod tasks;
 pub(crate) mod upgrade;
+pub(crate) mod wizard;
 
 use std::path::{Path, PathBuf};
 

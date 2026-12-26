@@ -214,6 +214,10 @@ export function Sidebar() {
                 onClick={event=>void runSync(event.shiftKey)}><RefreshCw/>同步元数据<small className="ml-auto">Shift 全量</small></DropdownMenuItem>
               <DropdownMenuItem disabled={subRunning} onSelect={()=>void runSubs()}><Bell/>订阅更新</DropdownMenuItem>
               <DropdownMenuItem disabled={repairRunning} onSelect={()=>void runRepair()}><Wrench/>校验图片</DropdownMenuItem>
+              <DropdownMenuSeparator/>
+              <DropdownMenuItem onSelect={() => window.dispatchEvent(new Event("pixowo:library-upgrade"))}>
+                <Database/>图库升级与恢复
+              </DropdownMenuItem>
               {stats&&<><DropdownMenuSeparator/><div className="px-stat">{stats.artworks} 件作品 · {stats.images} 张图 · {stats.authors} 位作者</div></>}
             </DropdownMenuContent>
           </DropdownMenu>

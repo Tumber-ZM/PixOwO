@@ -18,10 +18,23 @@ type LiveDownload = Extract<OnlineDownloadProgress, { phase: "transfer" }> & { i
 export const useLiveDownload = create<{ current: LiveDownload | null }>(() => ({ current: null }));
 
 let active: Attempt | undefined;
+let upgrading = false;
+
+// The Rust lock protects running transfers. Waiting and paused items only exist here.
+export function freezeForUpgrade() {
+  const state = useUi.getState();
+  if (upgrading || active || state.onlineSessionChanging || state.onlineDownloads.some(
+    task => task.control || task.status === "paused" || isOnlineDownloadActive(task.status)
+  )) throw new Error("请先完成或取消在线下载，包括等待和暂停中的任务。");
+  upgrading = true;
+  return () => { upgrading = false; };
+}
+
 let sequence = Date.now();
 const find = (id: number) => useUi.getState().onlineDownloads.find((task) => task.illust_id === id);
 
 export function downloadOnlineIllust(item: DownloadItem) {
+  if (upgrading) return;
   const { onlineSessionChanging, addOnlineDownload, patchOnlineDownload } = useUi.getState();
   const existing = find(item.illust_id);
   if (onlineSessionChanging || existing?.control || isOnlineDownloadActive(existing?.status)) return;
@@ -36,7 +49,7 @@ export function downloadOnlineIllust(item: DownloadItem) {
 
 // 列表顺序就是调度顺序。等待后端结束当前请求后再放行下一件。
 function pump() {
-  if (active) return;
+  if (upgrading || active) return;
   const next = useUi.getState().onlineDownloads.find((task) => task.status === "waiting" && !task.control);
   if (!next) return;
   active = { id: next.illust_id, token: ++sequence, ready: false };
@@ -88,6 +101,7 @@ export function pauseAll() {
 }
 
 export function startAll() {
+  if (upgrading) return;
   if (useUi.getState().onlineSessionChanging) return;
   useUi.setState(({ onlineDownloads }) => ({
     onlineDownloads: onlineDownloads.map((task) =>

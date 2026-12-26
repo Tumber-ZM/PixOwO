@@ -4,6 +4,7 @@ import { TaskProgress } from "./components/scan/TaskProgress";
 import { ToastHost } from "./components/ui";
 import { NotificationStack } from "./components/ui/NotificationStack";
 import { UpdateToast } from "./components/update/UpdateToast";
+import { UpgradeWizard } from "./components/upgrade/UpgradeWizard";
 import { ScanDialog } from "./components/scan/ScanDialog";
 import { ScanResultDialog } from "./components/scan/ScanResultDialog";
 import { Dialog } from "./components/dialog/Dialog";
@@ -139,6 +140,7 @@ export default function App() {
       <SettingsPanel />
       <ScanDialog />
       <ScanResultDialog />
+      <UpgradeWizard noticeOpen={startupNotice !== null} />
       <NotificationStack>
         <TaskProgress />
         <UpdateToast />

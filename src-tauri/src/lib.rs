@@ -155,6 +155,11 @@ pub fn run() {
             commands::favorites::remove_from_favorite,
             commands::log::log_directory,
             commands::log::log_frontend,
+            library::wizard::library_upgrade_status,
+            library::wizard::library_upgrade_review,
+            library::wizard::library_upgrade_apply,
+            library::wizard::library_upgrade_rollback,
+            library::wizard::library_upgrade_assign,
             commands::migration::import_legacy,
             commands::migration::data_sizes,
             commands::migration::export_data_bundle,
@@ -242,7 +247,7 @@ fn focus_main(app: &tauri::AppHandle) {
 }
 
 /// asset 协议只需要访问图片。即使用户把图片目录选在数据目录上层，也拒绝读取配置。
-fn allow_image_dir(app: &tauri::AppHandle) {
+pub(crate) fn allow_image_dir(app: &tauri::AppHandle) {
     if let Ok(data) = platform::paths::data_dir() {
         let scope = app.asset_protocol_scope();
         let _ = scope.forbid_file(data.join(commands::settings::SETTINGS_FILE_NAME));
