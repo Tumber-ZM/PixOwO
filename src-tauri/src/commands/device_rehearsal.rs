@@ -127,7 +127,9 @@ fn portable_backup_keeps_favorites_and_separates_devices() -> AppResult<()> {
     let zip = tmp.path().join("portable.zip");
     write_bundle(&stage, &zip)?;
     let restore = root.join(".pixowo");
-    read_bundle(&restore, &zip, false)?;
+    let staged = tmp.path().join("restore-staging");
+    read_bundle(&staged, &zip, false)?;
+    std::fs::rename(&staged, &restore)?;
     let library = restore.join("library.db");
     let conn = Connection::open(&library)?;
     assert_eq!(validate_database(&conn)?, (3, 4));

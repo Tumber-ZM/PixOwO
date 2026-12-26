@@ -3,6 +3,32 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 #[test]
+fn portable_share_resolves_files_and_skips_escaped_rows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let dir = root.join(".pixowo");
+    std::fs::create_dir(&dir).unwrap();
+    let file = root.join("item.jpg");
+    std::fs::write(&file, b"sample").unwrap();
+    let conn = rusqlite::Connection::open(dir.join("library.db")).unwrap();
+    conn.execute_batch(crate::db::schema::SCHEMA_SQL).unwrap();
+    conn.execute_batch(
+        "INSERT INTO artworks(id,pixiv_id) VALUES(1,44),(2,55);
+        INSERT INTO images(artwork_id,page,path) VALUES(1,0,'item.jpg'),(2,0,'../other.jpg');",
+    )
+    .unwrap();
+    let lib = super::library::Library::load(
+        &conn,
+        root.to_owned(),
+        dir.join("thumbnails"),
+        &false.into(),
+    )
+    .unwrap();
+    assert_eq!(lib.works.len(), 1);
+    assert_eq!(lib.media(0, Some(0)).unwrap().0, file);
+}
+
+#[test]
 fn tickets_expire_rotate_and_cannot_be_replayed() {
     let mut a = Activity::default();
     let code = a.ticket().unwrap();

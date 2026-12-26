@@ -51,6 +51,7 @@ pub(super) fn review(
     cancel: &AtomicBool,
     report: &mut ScanReport,
 ) -> AppResult<()> {
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
     let seen: HashSet<_> = files.iter().map(PathBuf::as_path).collect();
     let mut stmt =
         conn.prepare("SELECT id, artwork_id, page, path FROM images ORDER BY artwork_id, page")?;
@@ -65,7 +66,8 @@ pub(super) fn review(
             .get_ref(3)?
             .as_str()
             .map_err(|_| AppError::invalid("图片路径无效"))?;
-        let path = Path::new(raw);
+        let resolved = stored.read(raw)?;
+        let path = Path::new(&resolved);
         if seen.contains(path) || !in_scope(path, options) {
             continue;
         }
@@ -74,7 +76,7 @@ pub(super) fn review(
                 id: row.get(0)?,
                 artwork_id: row.get(1)?,
                 page: row.get(2)?,
-                path: raw.to_owned(),
+                path: resolved,
                 total: 0,
             }),
             Ok(false) => (),
@@ -164,20 +166,25 @@ pub(super) fn relink(
     let Some((id, artwork, path)) = old else {
         return Ok(false);
     };
-    let path = Path::new(&path);
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
+    let original = path;
+    let resolved = stored.read(&original)?;
+    let path = Path::new(&resolved);
     let absent_here = in_scope(path, options) && matches!(absent(&options.root, path), Ok(true));
-    if !absent_here && !moved_root(path, Path::new(new_path), options, scanned) {
+    if !absent_here
+        && (stored.is_portable() || !moved_root(path, Path::new(new_path), options, scanned))
+    {
         return Ok(false);
     }
     let tx = conn.unchecked_transaction()?;
     let changed = tx.execute(
         "UPDATE images SET path=?1 WHERE id=?2 AND path=?3 AND sha256=?4 AND artwork_id=?5",
-        params![new_path, id, path.to_string_lossy(), hash, artwork],
+        params![new_path, id, original, hash, artwork],
     )?;
     if changed == 1 {
         tx.execute(
             "UPDATE artworks SET local_path=?1 WHERE id=?2 AND local_path=?3",
-            params![new_path, artwork, path.to_string_lossy()],
+            params![new_path, artwork, original],
         )?;
     }
     tx.commit()?;
@@ -210,6 +217,7 @@ pub(super) fn cleanup(
             .push(entry);
     }
 
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
     let mut covers = Vec::new();
     let tx = conn.unchecked_transaction()?;
     for (artwork, missing) in groups {
@@ -231,7 +239,12 @@ pub(super) fn cleanup(
             if item.total != count
                 || tx.execute(
                     "DELETE FROM images WHERE id=?1 AND artwork_id=?2 AND path=?3 AND page=?4",
-                    params![item.id, artwork, item.path, item.page],
+                    params![
+                        item.id,
+                        artwork,
+                        stored.missing(&options.root, Path::new(&item.path))?,
+                        item.page
+                    ],
                 )? != 1
             {
                 return Err(stale());
@@ -256,7 +269,7 @@ pub(super) fn cleanup(
                 params![first, artwork],
             )?;
             if lost_cover {
-                covers.push((pixiv_id, first));
+                covers.push((pixiv_id, stored.read(&first)?));
             }
         }
     }

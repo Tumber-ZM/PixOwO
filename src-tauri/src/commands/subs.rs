@@ -37,6 +37,12 @@ pub struct SubResult {
 }
 
 pub(super) fn open_library() -> AppResult<db::LibraryConnection> {
+    let conn = open_media()?;
+    crate::library::tasks::bind(&conn)?;
+    Ok(conn)
+}
+
+fn open_media() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     let data_dir = paths::library_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
@@ -256,6 +262,10 @@ async fn run_checks(
     let data_dir = paths::library_data_dir()?;
 
     let mut conn = open_library()?;
+    if crate::library::tasks::scoped(&conn) {
+        let (uid, _) = client.self_user().await?;
+        crate::library::tasks::verify_executor(&conn, uid)?;
+    }
     sub_downloads::init(&conn)?;
     let mut local_pages = local_page_counts(&conn)?;
     let mut results = Vec::with_capacity(total);
@@ -272,17 +282,18 @@ async fn run_checks(
             .query_row(
                 "SELECT COALESCE(name, ''), COALESCE(restrict, 'public')
                    FROM bookmark_subs WHERE pixiv_user_id = ?1",
-                [user_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-            )
-            .unwrap_or_else(|_| (String::new(), "public".to_string()));
+            [user_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
         result.name = name;
 
         // 订阅名缺失（老数据 / 订阅时离线）时顺手补一次，检查结果里也能显示真名
         if result.name.trim().is_empty() {
             if let Ok(Some(name)) = client.user_name(*user_id).await {
                 let _ = conn.execute(
-                    "UPDATE bookmark_subs SET name = ?1 WHERE pixiv_user_id = ?2",
+                    crate::library::tasks::statement(&conn,
+        "UPDATE bookmark_subs SET name = ?1 WHERE pixiv_user_id = ?2",
+        "UPDATE task_store.bookmark_subs SET name = ?1 WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?2"),
                     rusqlite::params![name, user_id],
                 );
                 result.name = name;
@@ -329,8 +340,11 @@ async fn run_checks(
             result.new_found, result.downloaded, result.failed
         );
         let _ = conn.execute(
-            "UPDATE bookmark_subs SET last_checked = datetime('now'), last_result = ?1 \
+            crate::library::tasks::statement(&conn,
+        "UPDATE bookmark_subs SET last_checked = datetime('now'), last_result = ?1 \
              WHERE pixiv_user_id = ?2",
+        "UPDATE task_store.bookmark_subs SET last_checked = datetime('now'), last_result = ?1 \
+             WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?2"),
             rusqlite::params![sub_summary(&result, &summary), user_id],
         );
 
@@ -728,7 +742,7 @@ async fn repair_inner(task: &TaskSlot<'_>) -> AppResult<RepairReport> {
         .map(std::path::PathBuf::from)
         .ok_or_else(|| AppError::invalid("还没有设置图片目录（设置 → 基础）"))?;
     let data_dir = paths::library_data_dir()?;
-    let mut conn = open_library()?;
+    let mut conn = open_media()?;
 
     let targets = repair_targets(&conn)?;
 

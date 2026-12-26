@@ -425,6 +425,9 @@ fn to_view(file: &SettingsFile) -> SettingsView {
 
 /// 扫描与「收藏订阅」下载共用的图片目录。没配置时返回 None。
 pub fn image_source_dir() -> AppResult<Option<String>> {
+    if let Some(active) = crate::library::runtime::current()? {
+        return Ok(Some(active.root.to_string_lossy().into_owned()));
+    }
     let _guard = lock_settings_io();
     Ok(non_empty(read_file()?.image_source_dir))
 }
@@ -437,7 +440,7 @@ pub(super) fn ffmpeg_dir() -> AppResult<Option<String>> {
 /// 供其它模块读取当前配置（网络客户端等）。
 pub fn view() -> AppResult<SettingsView> {
     let _guard = lock_settings_io();
-    Ok(to_view(&read_file()?))
+    effective_view(&read_file()?)
 }
 
 /// 原始 refresh token，只给网络客户端用，不通过 IPC 暴露。
@@ -493,6 +496,20 @@ fn apply_account_refresh(
         changed = true;
     }
     changed
+}
+
+/// 同时绑定设备账号编号与 Pixiv 身份，避免删除账号后编号被复用。
+pub(crate) fn task_account() -> AppResult<(String, i64)> {
+    let _guard = lock_settings_io();
+    let file = read_file()?;
+    let account = active_account(&file)
+        .filter(|a| !a.refresh_token.trim().is_empty())
+        .ok_or_else(|| AppError::invalid("请先登录执行订阅的账号"))?;
+    let uid = account
+        .user_id
+        .filter(|id| *id > 0)
+        .ok_or_else(|| AppError::invalid("请先确认当前 Pixiv 账号身份"))?;
+    Ok((account.id.clone(), uid))
 }
 
 /// 登录窗口打开前和写入前都需要确认仍是同一个本地账号。
@@ -635,7 +652,13 @@ fn apply_settings_input(input: SettingsInput, confirmed: Option<String>) -> AppR
     let token_saved = input.refresh_token.is_some();
 
     if let Some(value) = input.image_source_dir {
-        file.image_source_dir = non_empty(Some(value));
+        if let Some(active) = crate::library::runtime::current()? {
+            if Path::new(&value) != active.root {
+                return Err(AppError::invalid("独立图库请通过图库管理更改位置"));
+            }
+        } else {
+            file.image_source_dir = non_empty(Some(value));
+        }
     }
     // token 输入框现在只用于「添加账号」：粘贴新 token 就新增一条并切换过去。
     if let Some(value) = input.refresh_token {
@@ -787,7 +810,15 @@ pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppRe
         .await;
     }
 
-    Ok(to_view(&file))
+    effective_view(&file)
+}
+
+fn effective_view(file: &SettingsFile) -> AppResult<SettingsView> {
+    let mut view = to_view(file);
+    if let Some(active) = crate::library::runtime::current()? {
+        view.image_source_dir = Some(active.root.to_string_lossy().into_owned());
+    }
+    Ok(view)
 }
 
 fn account_views(file: &SettingsFile) -> Vec<AccountView> {

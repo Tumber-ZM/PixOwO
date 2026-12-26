@@ -109,9 +109,13 @@ fn read_pages(conn: &Connection, query: &ListQuery, page_count: u32) -> AppResul
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(rusqlite::params_from_iter(bound.iter()), map_card)?;
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
     let mut items = Vec::with_capacity(limit as usize);
     for row in rows {
-        items.push(row?);
+        let mut item = row?;
+        stored.optional(&mut item.cover_path)?;
+        stored.optional(&mut item.source_path)?;
+        items.push(item);
     }
 
     let total_pages = if total == 0 {
@@ -315,7 +319,15 @@ pub fn get_artwork_with(conn: &Connection, artwork_id: i64) -> AppResult<Artwork
         .tags
         .iter()
         .any(|tag| tag.name == "R-18" || tag.name == "R-18G");
-    detail.is_webm = detail.images.iter().any(|image| super::webm::is_webm(image.path.as_ref()));
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
+    stored.optional(&mut detail.local_path)?;
+    for image in &mut detail.images {
+        image.path = stored.read(&image.path)?;
+    }
+    detail.is_webm = detail
+        .images
+        .iter()
+        .any(|image| super::webm::is_webm(image.path.as_ref()));
     detail.is_gif = detail
         .images
         .iter()
@@ -333,7 +345,7 @@ fn delete_artwork_with(
 ) -> AppResult<DeletedResult> {
     let tx = conn.unchecked_transaction()?;
     // 旧库可能让多件作品共用同一路径。仅最后一个引用移除时才允许删除原图。
-    let images = if delete_files {
+    let mut images = if delete_files {
         let mut stmt = tx.prepare(
             "SELECT DISTINCT i.path FROM images i WHERE i.artwork_id = ?1
              AND NOT EXISTS (SELECT 1 FROM images other
@@ -358,8 +370,11 @@ fn delete_artwork_with(
     };
 
     // Reject untrusted rows before touching either the work or its files.
-    for path in &images {
-        root.ok_or_else(|| AppError::invalid("未设置图片目录"))?.resolve(Path::new(path), false)?;
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
+    for path in &mut images {
+        *path = stored.read(path)?;
+        root.ok_or_else(|| AppError::invalid("未设置图片目录"))?
+            .resolve(Path::new(path), false)?;
     }
     tx.execute("DELETE FROM artwork_tags WHERE artwork_id = ?1", [artwork_id])?;
     tx.execute("DELETE FROM images WHERE artwork_id = ?1", [artwork_id])?;

@@ -326,6 +326,83 @@ impl Tasks {
     }
 }
 
+// Each task connection pins one device account and library for its entire lifetime.
+// Read-only temp views preserve the legacy SELECTs, writes explicitly target the device DB.
+pub(crate) fn bind(conn: &Connection) -> AppResult<()> {
+    if !scoped(conn) {
+        return Ok(());
+    }
+    let active = super::runtime::current()?.ok_or_else(|| AppError::invalid("图库已切换"))?;
+    let (account, user_id) = crate::commands::settings::task_account()?;
+    attach(
+        conn,
+        &DevicePaths(crate::platform::paths::data_dir()?),
+        active.id,
+        &Executor {
+            account: &account,
+            user_id,
+        },
+    )
+}
+
+pub(crate) fn scoped(conn: &Connection) -> bool {
+    conn.path()
+        .is_some_and(|p| super::runtime::portable(std::path::Path::new(p)))
+}
+
+pub(crate) fn statement<'a>(conn: &Connection, legacy: &'a str, device: &'a str) -> &'a str {
+    if scoped(conn) {
+        device
+    } else {
+        legacy
+    }
+}
+
+pub(crate) fn verify_executor(conn: &Connection, user: i64) -> AppResult<()> {
+    if !scoped(conn) {
+        return Ok(());
+    }
+    let (account, uid) = crate::commands::settings::task_account()?;
+    if user != uid
+        || !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM task_store.owners
+        WHERE id=(SELECT id FROM temp.task_context) AND account=? AND user_id=?)",
+            params![account, user],
+            |r| r.get::<_, bool>(0),
+        )?
+    {
+        return Err(AppError::invalid("任务执行账号已变化，请重新确认"));
+    }
+    Ok(())
+}
+
+pub(crate) fn attach(
+    conn: &Connection,
+    device: &DevicePaths,
+    id: Uuid,
+    who: &Executor,
+) -> AppResult<()> {
+    if id.is_nil() || who.user_id <= 0 || who.account.trim().is_empty() {
+        return Err(AppError::invalid("任务执行账号未确认"));
+    }
+    let store = Tasks::open(device)?;
+    let key = owner(&store.0, id, who.account, who.user_id)?;
+    drop(store);
+    conn.execute(
+        "ATTACH DATABASE ? AS task_store",
+        [device
+            .tasks()
+            .to_str()
+            .ok_or_else(|| AppError::invalid("设备任务库路径无效"))?],
+    )?;
+    conn.execute_batch("CREATE TEMP TABLE task_context(id INTEGER PRIMARY KEY);
+        CREATE TEMP VIEW bookmark_subs AS SELECT * FROM task_store.bookmark_subs WHERE owner=(SELECT id FROM task_context);
+        CREATE TEMP VIEW download_queue AS SELECT * FROM task_store.download_queue WHERE owner=(SELECT id FROM task_context);
+        CREATE TEMP VIEW sub_downloads AS SELECT * FROM task_store.sub_downloads WHERE owner=(SELECT id FROM task_context);")?;
+    conn.execute("INSERT INTO temp.task_context VALUES(?)", [key])?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -520,7 +520,11 @@ pub fn import_downloaded(
         });
     }
 
-    let sizes: Vec<_> = files.iter().map(|file| thumbnails::probe_size(&file.path)).collect();
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
+    let sizes: Vec<_> = files
+        .iter()
+        .map(|file| thumbnails::probe_size(&file.path))
+        .collect();
     let tx = conn.transaction()?;
 
     tx.execute(
@@ -530,7 +534,10 @@ pub fn import_downloaded(
             data.pixiv_id,
             data.title,
             data.page_count.max(1),
-            files.first().map(|file| file.path.to_string_lossy().to_string())
+            files
+                .first()
+                .map(|file| stored.write(&file.path))
+                .transpose()?
         ],
     )?;
 
@@ -544,7 +551,7 @@ pub fn import_downloaded(
     if let Some(first) = files.first() {
         let _ = tx.execute(
             "UPDATE artworks SET local_path = COALESCE(local_path, ?1) WHERE id = ?2",
-            params![first.path.to_string_lossy().to_string(), artwork_id],
+            params![stored.write(&first.path)?, artwork_id],
         );
     }
 
@@ -559,7 +566,7 @@ pub fn import_downloaded(
             params![
                 artwork_id,
                 file.page,
-                file.path.to_string_lossy().to_string(),
+                stored.write(&file.path)?,
                 size.map(|value| value.0),
                 size.map(|value| value.1),
                 hash
@@ -604,7 +611,10 @@ pub fn queue_len(conn: &Connection) -> AppResult<usize> {
 /// 把作品加入下载队列（已存在则忽略）。
 pub fn enqueue(conn: &Connection, pixiv_id: i64) -> AppResult<()> {
     conn.execute(
+        crate::library::tasks::statement(conn,
         "INSERT OR IGNORE INTO download_queue (pixiv_id) VALUES (?1)",
+        "INSERT OR IGNORE INTO task_store.download_queue(owner,id,pixiv_id,status,attempts,created_at,updated_at)
+         VALUES((SELECT id FROM temp.task_context),(SELECT COALESCE(max(id),0)+1 FROM download_queue),?1,'pending',0,datetime('now'),datetime('now'))"),
         [pixiv_id],
     )?;
     Ok(())
@@ -632,7 +642,9 @@ pub fn pending_queue(conn: &Connection, limit: i64) -> AppResult<Vec<i64>> {
 
 /// 成功或确认已删除：移出队列。
 pub fn complete_queue_item(conn: &Connection, pixiv_id: i64) -> AppResult<()> {
-    conn.execute("DELETE FROM download_queue WHERE pixiv_id = ?1", [pixiv_id])?;
+    conn.execute(crate::library::tasks::statement(conn,
+        "DELETE FROM download_queue WHERE pixiv_id = ?1",
+        "DELETE FROM task_store.download_queue WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_id = ?1"), [pixiv_id])?;
     Ok(())
 }
 
@@ -640,6 +652,7 @@ pub fn complete_queue_item(conn: &Connection, pixiv_id: i64) -> AppResult<()> {
 pub fn fail_queue_item(conn: &Connection, pixiv_id: i64, error: &str) -> AppResult<()> {
     let message: String = error.chars().take(300).collect();
     conn.execute(
+        crate::library::tasks::statement(conn,
         "UPDATE download_queue SET
             status = 'failed',
             attempts = attempts + 1,
@@ -647,6 +660,13 @@ pub fn fail_queue_item(conn: &Connection, pixiv_id: i64, error: &str) -> AppResu
             updated_at = datetime('now'),
             next_retry_at = datetime('now', '+' || MIN(720, 5 * (1 << MIN(attempts, 4))) || ' minutes')
          WHERE pixiv_id = ?1",
+        "UPDATE task_store.download_queue SET
+            status = 'failed',
+            attempts = attempts + 1,
+            last_error = ?2,
+            updated_at = datetime('now'),
+            next_retry_at = datetime('now', '+' || MIN(720, 5 * (1 << MIN(attempts, 4))) || ' minutes')
+         WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_id = ?1"),
         params![pixiv_id, message],
     )?;
     Ok(())
@@ -825,7 +845,10 @@ pub fn regenerate_thumbnails(artwork_ids: Vec<i64>) -> AppResult<usize> {
         };
 
         let target = thumbnails_dir.join(thumbnails::thumbnail_name(pixiv_id));
-        let Some(file) = media.existing(Path::new(&source)) else {continue};
+        let source = crate::library::runtime::StoredPaths::new(&conn)?.read(&source)?;
+        let Some(file) = media.existing(Path::new(&source)) else {
+            continue;
+        };
         if thumbnails::replace_thumbnail(&file, &target).is_ok() {
             regenerated += 1;
         }

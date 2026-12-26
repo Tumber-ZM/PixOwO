@@ -27,6 +27,9 @@ pub(super) fn phase(id: i64, status: &'static str) {
 }
 
 pub(super) fn init(conn: &Connection) -> AppResult<()> {
+    if crate::library::tasks::scoped(conn) {
+        return Ok(());
+    }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS sub_downloads (
        pixiv_id INTEGER PRIMARY KEY, source_id INTEGER, source TEXT NOT NULL,
@@ -52,10 +55,15 @@ pub(super) fn enqueue(
     )?;
     download::enqueue(&tx, id)?;
     tx.execute(
+        crate::library::tasks::statement(&tx,
         "INSERT INTO sub_downloads(pixiv_id,source_id,source,title,status)
         VALUES(?1,?2,?3,?4,'waiting') ON CONFLICT(pixiv_id) DO UPDATE SET
         source_id=excluded.source_id,source=excluded.source,title=excluded.title,
         updated=datetime('now'),status='waiting',message='' WHERE NOT ?5",
+        "INSERT INTO task_store.sub_downloads(owner,updated,message,pixiv_id,source_id,source,title,status)
+        VALUES((SELECT id FROM temp.task_context),datetime('now'),'',?1,?2,?3,?4,'waiting') ON CONFLICT(owner,pixiv_id) DO UPDATE SET
+        source_id=excluded.source_id,source=excluded.source,title=excluded.title,
+        updated=datetime('now'),status='waiting',message='' WHERE NOT ?5"),
         params![id, source_id, source, title, pending],
     )?;
     tx.commit()?;
@@ -64,9 +72,13 @@ pub(super) fn enqueue(
 
 pub(super) fn finish(conn: &Connection, id: i64, status: &str, message: &str) -> AppResult<()> {
     conn.execute(
+        crate::library::tasks::statement(conn,
         "INSERT INTO sub_downloads(pixiv_id,source,title,status,message)
         VALUES(?1,'历史队列','',?2,?3) ON CONFLICT(pixiv_id) DO UPDATE SET
         status=excluded.status,message=excluded.message,updated=datetime('now')",
+        "INSERT INTO task_store.sub_downloads(owner,updated,pixiv_id,source,title,status,message)
+        VALUES((SELECT id FROM temp.task_context),datetime('now'),?1,'历史队列','',?2,?3) ON CONFLICT(owner,pixiv_id) DO UPDATE SET
+        status=excluded.status,message=excluded.message,updated=datetime('now')"),
         params![id, status, message.chars().take(300).collect::<String>()],
     )?;
     Ok(())
@@ -74,8 +86,11 @@ pub(super) fn finish(conn: &Connection, id: i64, status: &str, message: &str) ->
 
 fn clear(conn: &Connection) -> AppResult<()> {
     conn.execute(
+        crate::library::tasks::statement(conn,
         "DELETE FROM sub_downloads WHERE status <> 'waiting' AND NOT EXISTS
         (SELECT 1 FROM download_queue q WHERE q.pixiv_id=sub_downloads.pixiv_id)",
+        "DELETE FROM task_store.sub_downloads WHERE owner=(SELECT id FROM temp.task_context) AND status <> 'waiting' AND NOT EXISTS
+        (SELECT 1 FROM download_queue q WHERE q.pixiv_id=sub_downloads.pixiv_id)"),
         [],
     )?;
     Ok(())
@@ -151,7 +166,12 @@ fn list(
             cover: thumbnails::existing_cover(dir, id).map(|p| p.to_string_lossy().into_owned()),
         })
     })?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    let mut items = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
+    for item in &mut items {
+        stored.optional(&mut item.path)?;
+    }
+    Ok(items)
 }
 
 #[tauri::command]
@@ -189,6 +209,10 @@ async fn retry(id: i64, slot: &super::task::TaskSlot<'_>) -> AppResult<()> {
         return Err(AppError::invalid("图片目录不可用"));
     }
     let client = crate::net::pixiv::PixivClient::from_settings()?;
+    if crate::library::tasks::scoped(&conn) {
+        let (uid, _) = client.self_user().await?;
+        crate::library::tasks::verify_executor(&conn, uid)?;
+    }
     let cancel = slot.cancel();
     let _progress = Progress::start(id);
     let options = download::DownloadOptions {
@@ -239,6 +263,61 @@ async fn retry(id: i64, slot: &super::task::TaskSlot<'_>) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn portable_downloads_keep_account_history_and_queue_separate() {
+        use crate::{library::tasks, platform::paths::DevicePaths};
+        let tmp = tempfile::tempdir().unwrap();
+        let device = DevicePaths(tmp.path().join("device"));
+        let data = tmp.path().join(".pixowo");
+        std::fs::create_dir(&device.0).unwrap();
+        std::fs::create_dir(&data).unwrap();
+        let open = |uid| {
+            let db = Connection::open(data.join("library.db")).unwrap();
+            db.execute_batch(
+                "CREATE TABLE IF NOT EXISTS artworks(id INTEGER,pixiv_id INTEGER,title TEXT);
+                CREATE TABLE IF NOT EXISTS images(artwork_id INTEGER,page INTEGER,path TEXT);
+                CREATE TABLE IF NOT EXISTS tags(id INTEGER,name TEXT);
+                CREATE TABLE IF NOT EXISTS artwork_tags(artwork_id INTEGER,tag_id INTEGER);",
+            )
+            .unwrap();
+            tasks::attach(
+                &db,
+                &device,
+                uuid::Uuid::from_u128(7),
+                &tasks::Executor {
+                    account: "a1",
+                    user_id: uid,
+                },
+            )
+            .unwrap();
+            init(&db).unwrap();
+            db
+        };
+        let a = open(13);
+        let b = open(15);
+        a.execute_batch(
+            "INSERT INTO artworks VALUES(1,166,'test');
+            INSERT INTO images VALUES(1,0,'picture.png');",
+        )
+        .unwrap();
+        enqueue(&a, 166, 7, "first", "test").unwrap();
+        finish(&a, 166, "failed", "offline").unwrap();
+        enqueue(&a, 166, 8, "other", "test").unwrap();
+        enqueue(&b, 166, 9, "second", "test").unwrap();
+        let rows = list(&a, &data, "", 0).unwrap();
+        assert_eq!(rows[0].source, "first");
+        assert_eq!(
+            rows[0].path.as_deref(),
+            tmp.path().join("picture.png").to_str()
+        );
+        download::complete_queue_item(&a, 166).unwrap();
+        finish(&a, 166, "done", "ok").unwrap();
+        clear(&a).unwrap();
+        assert!(list(&a, &data, "", 0).unwrap().is_empty());
+        assert_eq!(list(&b, &data, "", 0).unwrap()[0].source, "second");
+        assert_eq!(download::queue_len(&b).unwrap(), 1);
+    }
+
     #[test]
     fn clearing_records_preserves_queue_and_original_source() {
         let db = Connection::open_in_memory().unwrap();

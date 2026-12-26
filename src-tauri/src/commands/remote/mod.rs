@@ -416,7 +416,9 @@ impl Remote {
                 return Err(AppError::invalid("请先扫描可用的图片目录"));
             }
             let conn = db::open(&path)?;
-            let lib = Library::load(&conn, root, paths::thumbnails_dir()?, &flag)?;
+            let mut lib = Library::load(&conn, root, paths::thumbnails_dir()?, &flag)?;
+            // Keep the device upgrade lock until the last in-flight request drops its snapshot.
+            lib.lease = Some(crate::library::runtime::hold_current()?);
             if lib.works.is_empty() {
                 return Err(AppError::invalid("当前图片目录没有已入库的作品"));
             }

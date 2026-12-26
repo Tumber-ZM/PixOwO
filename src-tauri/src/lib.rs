@@ -3,7 +3,7 @@ mod commands;
 mod ipc_contract;
 mod db;
 mod error;
-// M2.1a: no startup or IPC binding until migration and switching are ready.
+// Runtime reads an activated registry. Upgrade and switching IPC remain disabled.
 #[allow(dead_code)]
 mod library;
 pub mod logging;
@@ -247,7 +247,13 @@ fn allow_image_dir(app: &tauri::AppHandle) {
         let scope = app.asset_protocol_scope();
         let _ = scope.forbid_file(data.join(commands::settings::SETTINGS_FILE_NAME));
         for dir in ["thumbnails", "avatars", commands::online::CACHE_DIR_NAME] {
-            let path = data.join(dir);
+            let path = if dir == commands::online::CACHE_DIR_NAME {
+                data.join(dir)
+            } else if let Ok(library) = platform::paths::library_data_dir() {
+                library.join(dir)
+            } else {
+                continue;
+            };
             if library::probe::entry(&path).is_ok() {
                 let _ = scope.allow_directory(path, true);
             }

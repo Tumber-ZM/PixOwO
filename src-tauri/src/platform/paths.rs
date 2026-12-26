@@ -98,7 +98,10 @@ fn probe_writable(dir: &Path) -> std::io::Result<()> {
 /// Library-owned files. Until explicit activation, the existing installation
 /// keeps its legacy layout. Device preferences, credentials and logs stay separate.
 pub fn library_data_dir() -> AppResult<PathBuf> {
-    let dir = data_dir()?;
+    let dir = match crate::library::runtime::current()? {
+        Some(active) => active.root.join(".pixowo"),
+        None => data_dir()?,
+    };
     for name in ["thumbnails", "avatars", "metadata", "raw", DB_FILE_NAME] {
         crate::library::probe::entry(&dir.join(name))?;
     }

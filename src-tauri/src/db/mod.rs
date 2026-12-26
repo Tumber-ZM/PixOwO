@@ -19,7 +19,16 @@ pub fn open(path: &Path) -> AppResult<LibraryConnection> {
 }
 
 fn open_connection(path: &Path) -> AppResult<Connection> {
-    let conn = Connection::open(path)?;
+    let conn = if crate::library::runtime::portable(path) {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
+        db.prepare(
+            "SELECT a.id,i.path FROM artworks a JOIN images i ON i.artwork_id=a.id LIMIT 0",
+        )?;
+        db
+    } else {
+        Connection::open(path)?
+    };
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
          PRAGMA foreign_keys=ON;
@@ -41,6 +50,9 @@ pub fn init(path: &Path) -> AppResult<LibraryConnection> {
 /// 「校验图片」——旧索引曾把跨作品同图的图片行删掉，那些作品可能只剩空壳。
 pub fn ensure_ready(path: &Path) -> AppResult<(LibraryConnection, bool)> {
     let conn = open(path)?;
+    if crate::library::runtime::portable(path) {
+        return Ok((conn, false));
+    }
     // 必须在 drop_legacy_tables 之前判断
     let legacy = schema::has_legacy_sha256_index(&conn).unwrap_or(false);
     conn.execute_batch(schema::SCHEMA_SQL)?;
@@ -55,6 +67,9 @@ pub fn ensure_ready(path: &Path) -> AppResult<(LibraryConnection, bool)> {
 }
 
 fn init_connection(conn: &Connection, path: &Path) -> AppResult<()> {
+    if crate::library::runtime::portable(path) {
+        return Ok(());
+    }
     // 有副作用的迁移（加列 / 去重 / 建唯一索引）之前先留一份备份，
     // 出问题时可以直接把 library.db 换回去。
     if schema::needs_migration(conn).unwrap_or(false) {

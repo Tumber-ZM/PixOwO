@@ -115,7 +115,11 @@ impl Transfer {
 }
 
 fn parts_dir(id: i64) -> AppResult<PathBuf> {
-    let root = paths::data_dir()?.join("online_parts");
+    let mut root = paths::data_dir()?.join("online_parts");
+    crate::library::probe::entry(&root)?;
+    if let Some(active) = crate::library::runtime::current()? {
+        root.push(active.id.to_string());
+    }
     let dir = root.join(id.to_string());
     if root.is_symlink() || dir.is_symlink() {
         return Err(AppError::invalid("下载临时目录不能是符号链接"));
@@ -624,6 +628,7 @@ pub async fn online_download(
     attempt: u64,
     on_progress: Channel<OnlineDownloadProgress>,
 ) -> AppResult<OnlineDownloadReport> {
+    let _lease = crate::library::runtime::hold_current()?;
     let transfer = Arc::new(Transfer {
         id: illust_id, attempt, phase: Mutex::new(Phase::Running),
         stop: Arc::default(), wake: Notify::new(), channel: on_progress,
@@ -690,7 +695,7 @@ async fn run_download(state: &OnlineClient, transfer: &Transfer) -> AppResult<On
         return Err(AppError::not_found("作品已删除或非公开，无法下载"));
     }
 
-    let first_file = conn
+    let mut first_file = conn
         .query_row(
             "SELECT i.path FROM images i JOIN artworks a ON a.id = i.artwork_id
              WHERE a.pixiv_id = ?1 ORDER BY i.page LIMIT 1",
@@ -698,6 +703,7 @@ async fn run_download(state: &OnlineClient, transfer: &Transfer) -> AppResult<On
             |row| row.get::<_, String>(0),
         )
         .ok();
+    crate::library::runtime::StoredPaths::new(&conn)?.optional(&mut first_file)?;
     let directory = first_file
         .as_deref()
         .and_then(|path| Path::new(path).parent())

@@ -410,6 +410,7 @@ where
     media::MediaRoot::new(&options.root)?;
     let mut walk_errors = 0;
     let files = collect_files(options, &mut walk_errors);
+    let stored = crate::library::runtime::StoredPaths::new(conn)?;
     let total = files.len();
     let scanned = files.iter()
         .filter(|_| walk_errors == 0)
@@ -431,7 +432,7 @@ where
         // 关键性能点：先按路径查库，命中就完全不用读文件算哈希。
         // 旧项目也是按 (artwork_id, path) 判重的，所以重复扫描已入库目录很快；
         // 之前这里对每张图都读全文件算 SHA256，2000 张就是几十 GB 的读盘。
-        let display_path = path.to_string_lossy().to_string();
+        let display_path = stored.write(path)?;
         let known_path: bool = conn
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM images WHERE path = ?1)",

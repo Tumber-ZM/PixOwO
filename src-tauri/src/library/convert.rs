@@ -324,7 +324,11 @@ pub(super) fn from_snapshot(
         return Err(AppError::invalid("源库存在外键错误或未支持的触发器、视图"));
     }
     let mut dst = Connection::open(internal.join("library.db"))?;
-    dst.execute_batch("PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;")?;
+    // Match the live connection before sealing the rollback digest. Opening a
+    // DELETE-mode database in WAL mode would otherwise change its header.
+    dst.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;",
+    )?;
     let tx = dst.transaction()?;
     tx.execute_batch(schema::SCHEMA_SQL)?;
     tx.execute_batch("DROP TABLE muted_tags; DROP TABLE muted_users; DROP TABLE bookmark_subs; DROP TABLE download_queue;")?;

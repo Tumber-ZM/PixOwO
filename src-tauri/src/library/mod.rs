@@ -2,6 +2,7 @@ pub(crate) mod convert;
 pub(crate) mod media;
 pub(crate) mod probe;
 pub(crate) mod registry;
+pub(crate) mod runtime;
 pub(crate) mod tasks;
 pub(crate) mod upgrade;
 

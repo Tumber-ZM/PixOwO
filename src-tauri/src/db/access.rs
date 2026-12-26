@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, fs};
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
@@ -50,16 +50,19 @@ fn access(path: &Path) -> AppResult<Arc<RwLock<()>>> {
 
 pub struct LibraryConnection {
     connection: Connection,
+    _lease: Option<fs::File>,
     _access: OwnedRwLockReadGuard<()>,
 }
 
 impl LibraryConnection {
     pub(super) fn open(path: &Path) -> AppResult<Self> {
+        let lease = crate::library::runtime::connection_lease(path)?;
         let access = access(path)?
             .try_read_owned()
             .map_err(|_| AppError::new("DB_BUSY", "资料库正在导入，请稍后再试"))?;
         Ok(Self {
             connection: super::open_connection(path)?,
+            _lease: lease,
             _access: access,
         })
     }
@@ -82,16 +85,19 @@ impl DerefMut for LibraryConnection {
 /// 导入期间独占资料库，连接持有者（包括跨网络请求的长任务）结束之后才能导入。
 pub struct ExclusiveLibrary<'a> {
     path: &'a Path,
+    _lease: Option<fs::File>,
     _access: OwnedRwLockWriteGuard<()>,
 }
 
 impl<'a> ExclusiveLibrary<'a> {
     pub fn acquire(path: &'a Path) -> AppResult<Self> {
+        let lease = crate::library::runtime::connection_lease(path)?;
         let access = access(path)?
             .try_write_owned()
             .map_err(|_| AppError::new("DB_BUSY", "资料库正在使用，请等当前任务结束后重试导入"))?;
         Ok(Self {
             path,
+            _lease: lease,
             _access: access,
         })
     }

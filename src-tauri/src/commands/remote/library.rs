@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Library {
+    pub(super) lease: Option<std::fs::File>,
     pub root: PathBuf,
     pub works: Vec<Work>,
     thumbs: PathBuf,
@@ -48,12 +49,17 @@ impl Library {
                    i.path, i.id=(SELECT id FROM images WHERE artwork_id=a.id ORDER BY page,id LIMIT 1)
             FROM artworks a JOIN images i ON i.artwork_id=a.id
             LEFT JOIN tags_by_work t ON t.artwork_id=a.id ORDER BY a.id DESC,i.page,i.id")?;
+        let stored = crate::library::runtime::StoredPaths::new(conn)?;
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
             if cancel.load(std::sync::atomic::Ordering::Acquire) {
                 return Err(crate::error::AppError::invalid("已取消图库加载"));
             }
-            let path = PathBuf::from(row.get::<_, String>(5)?);
+            let raw: String = row.get(5)?;
+            let Ok(resolved) = stored.read(&raw) else {
+                continue;
+            };
+            let path = PathBuf::from(resolved);
             if mime(&path).is_none() || media.existing(&path).is_none() {
                 continue;
             }
@@ -78,6 +84,7 @@ impl Library {
             works.last_mut().unwrap().images.push(path);
         }
         Ok(Self {
+            lease: None,
             root,
             thumbs,
             works,

@@ -191,7 +191,8 @@ fn backup_relocate_reopen_and_switch_isolated_libraries() -> AppResult<()> {
         write_bundle(&data, &backup)?;
         assert!(original.prepare("SELECT 1 FROM muted_tags WHERE name='hidden'")?.exists([])?);
         assert!(original.prepare("SELECT 1 FROM muted_users WHERE pixiv_user_id=55")?.exists([])?);
-        let target = root.join(".pixowo");
+        // Restore and convert off-line before publishing the reserved live path.
+        let target = dir.path().join(format!("暂存 {name}"));
         read_bundle(&target, &backup, false)?;
         {
             let mut copy = db::open(&target.join("library.db"))?;
@@ -210,6 +211,7 @@ fn backup_relocate_reopen_and_switch_isolated_libraries() -> AppResult<()> {
             root.join(FILES[0]).to_str().unwrap()
         );
         drop(original);
+        fs::rename(&target, root.join(".pixowo"))?;
         fs::rename(&root, dir.path().join(name))?;
         // Restore the original absolute-path backup to another empty directory.
         let restore = dir.path().join(format!("恢复 {name}"));

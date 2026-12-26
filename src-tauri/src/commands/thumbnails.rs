@@ -150,6 +150,8 @@ pub fn dhash(path: &Path) -> Option<String> {
 /// 下载流程只投递路径，解码与编码在独立线程完成——否则大图解码会把下载热路径堵住。
 /// 单线程消费是为了避免多个大图同时解码把内存打满；缩略图晚几秒生成不影响浏览。
 struct ThumbnailJob {
+    _lease: std::fs::File,
+    db_path: PathBuf,
     source: PathBuf,
     /// 首页才有缩略图目标，其它页只算 phash
     thumb_target: Option<PathBuf>,
@@ -180,12 +182,10 @@ fn sender() -> &'static Mutex<Sender<ThumbnailJob>> {
 /// 跨作业存在；数据包导入要拿写守卫（`ExclusiveLibrary`）时就永远 DB_BUSY。
 /// 现在每个作业现开现关，导入期间开库失败就放弃这个作业（下次同步/下载会补）。
 fn process_job(job: &ThumbnailJob) {
-    let Some(db_path) = crate::platform::paths::db_path()
-        .ok()
-        .filter(|path| path.is_file())
-    else {
+    let db_path = &job.db_path;
+    if !db_path.is_file() {
         return;
-    };
+    }
 
     let hash = dhash(&job.source);
     let Ok(conn) = crate::db::open(&db_path) else {
@@ -206,9 +206,14 @@ fn process_job(job: &ThumbnailJob) {
 
 /// 队列里的行还属于这张源图吗？
 fn image_matches_source(conn: &Connection, image_id: i64, source: &Path) -> bool {
+    let Ok(stored) =
+        crate::library::runtime::StoredPaths::new(conn).and_then(|paths| paths.write(source))
+    else {
+        return false;
+    };
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM images WHERE id = ?1 AND path = ?2)",
-        params![image_id, source.to_string_lossy().to_string()],
+        params![image_id, stored],
         |row| row.get(0),
     )
     .unwrap_or(false)
@@ -221,16 +226,29 @@ fn write_phash(
     source: &Path,
     hash: &str,
 ) -> rusqlite::Result<usize> {
+    let Ok(stored) =
+        crate::library::runtime::StoredPaths::new(conn).and_then(|paths| paths.write(source))
+    else {
+        return Ok(0);
+    };
     conn.execute(
         "UPDATE images SET phash = ?1 WHERE id = ?2 AND path = ?3",
-        params![hash, image_id, source.to_string_lossy().to_string()],
+        params![hash, image_id, stored],
     )
 }
 
 /// 投递一张图片的后台任务（不阻塞调用方）。
 pub fn queue(source: PathBuf, thumb_target: Option<PathBuf>, image_id: i64) {
+    let Ok(lease) = crate::library::runtime::hold_current() else {
+        return;
+    };
+    let Ok(db_path) = crate::platform::paths::db_path() else {
+        return;
+    };
     if let Ok(sender) = sender().lock() {
         let _ = sender.send(ThumbnailJob {
+            _lease: lease,
+            db_path,
             source,
             thumb_target,
             image_id,

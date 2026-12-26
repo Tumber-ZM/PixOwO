@@ -12,6 +12,12 @@ use crate::models::{ArtworkCover, AuthorRow, BookmarkSub, ListQuery, Page, SubPr
 use crate::net::pixiv::{AuthShape, PixivClient};
 use crate::platform::paths;
 
+fn open_tasks() -> AppResult<db::LibraryConnection> {
+    let conn = open_library()?;
+    crate::library::tasks::bind(&conn)?;
+    Ok(conn)
+}
+
 fn open_library() -> AppResult<db::LibraryConnection> {
     let path = paths::db_path()?;
     if !path.is_file() {
@@ -277,16 +283,22 @@ pub fn add_sub_with(conn: &Connection, pixiv_user_id: i64, restrict: &str) -> Ap
     }
     // 已存在时不覆盖：用户可能手动改过自动下载开关
     conn.execute(
+        crate::library::tasks::statement(conn,
         "INSERT OR IGNORE INTO bookmark_subs (pixiv_user_id, auto_download, restrict)
          VALUES (?1, 1, ?2)",
+        "INSERT OR IGNORE INTO task_store.bookmark_subs (owner, created_at, pixiv_user_id, auto_download, restrict)
+         VALUES ((SELECT id FROM temp.task_context),datetime('now'),?1, 1, ?2)"),
         rusqlite::params![pixiv_user_id, restrict],
     )?;
     // 之前识别不出「自己」时可能是按 public 加的；现在确认是本账号就升级成 private，
     // 否则私密收藏永远拉不到。
     if restrict == "private" {
         let _ = conn.execute(
-            "UPDATE bookmark_subs SET restrict = 'private'
+            crate::library::tasks::statement(conn,
+        "UPDATE bookmark_subs SET restrict = 'private'
              WHERE pixiv_user_id = ?1 AND COALESCE(restrict, 'public') <> 'private'",
+        "UPDATE task_store.bookmark_subs SET restrict = 'private'
+             WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?1 AND COALESCE(restrict, 'public') <> 'private'"),
             [pixiv_user_id],
         );
     }
@@ -302,21 +314,30 @@ pub fn ensure_self_sub(conn: &Connection, pixiv_user_id: i64, name: Option<&str>
         return Ok(false);
     }
     let inserted = conn.execute(
+        crate::library::tasks::statement(conn,
         "INSERT OR IGNORE INTO bookmark_subs (pixiv_user_id, name, restrict, auto_download)
          VALUES (?1, ?2, 'private', 1)",
+        "INSERT OR IGNORE INTO task_store.bookmark_subs (owner, created_at, pixiv_user_id, name, restrict, auto_download)
+         VALUES ((SELECT id FROM temp.task_context),datetime('now'),?1, ?2, 'private', 1)"),
         rusqlite::params![pixiv_user_id, name],
     )?;
     if inserted == 0 {
         // 已存在：确保是 private（旧版本可能按 public 加过），并补上缺失的昵称。
         let _ = conn.execute(
-            "UPDATE bookmark_subs SET restrict = 'private'
+            crate::library::tasks::statement(conn,
+        "UPDATE bookmark_subs SET restrict = 'private'
              WHERE pixiv_user_id = ?1 AND COALESCE(restrict, 'public') <> 'private'",
+        "UPDATE task_store.bookmark_subs SET restrict = 'private'
+             WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?1 AND COALESCE(restrict, 'public') <> 'private'"),
             [pixiv_user_id],
         );
         if let Some(name) = name.map(str::trim).filter(|value| !value.is_empty()) {
             let _ = conn.execute(
-                "UPDATE bookmark_subs SET name = ?1
+                crate::library::tasks::statement(conn,
+        "UPDATE bookmark_subs SET name = ?1
                  WHERE pixiv_user_id = ?2 AND COALESCE(TRIM(name), '') = ''",
+        "UPDATE task_store.bookmark_subs SET name = ?1
+                 WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?2 AND COALESCE(TRIM(name), '') = ''"),
                 rusqlite::params![name, pixiv_user_id],
             );
         }
@@ -337,7 +358,8 @@ pub async fn ensure_self_subscription(
         Some(identity) => identity,
         None => PixivClient::from_settings()?.self_user().await?,
     };
-    let conn = open_library()?;
+    let conn = open_tasks()?;
+    crate::library::tasks::verify_executor(&conn, user_id)?;
     if ensure_self_sub(&conn, user_id, name.as_deref())? {
         let _ = app.emit("bookmark-subs-changed", ());
     }
@@ -367,7 +389,7 @@ pub async fn diagnose_bookmarks() -> AppResult<SelfBookmarkCheck> {
     let client = PixivClient::from_settings()?;
     let mut out = SelfBookmarkCheck::default();
 
-    if let Ok(conn) = open_library() {
+    if let Ok(conn) = open_tasks() {
         out.subs = list_subs_with(&conn).unwrap_or_default();
     }
 
@@ -399,7 +421,9 @@ pub async fn diagnose_bookmarks() -> AppResult<SelfBookmarkCheck> {
 pub fn remove_sub_with(conn: &Connection, pixiv_user_id: i64) -> AppResult<bool> {
     // 只删订阅记录，已下载的作品保留（01-范围与功能清单.md §8）
     let affected = conn.execute(
+        crate::library::tasks::statement(conn,
         "DELETE FROM bookmark_subs WHERE pixiv_user_id = ?1",
+        "DELETE FROM task_store.bookmark_subs WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?1"),
         [pixiv_user_id],
     )?;
     Ok(affected > 0)
@@ -407,7 +431,9 @@ pub fn remove_sub_with(conn: &Connection, pixiv_user_id: i64) -> AppResult<bool>
 
 pub fn toggle_sub_auto_with(conn: &Connection, pixiv_user_id: i64) -> AppResult<BookmarkSub> {
     conn.execute(
+        crate::library::tasks::statement(conn,
         "UPDATE bookmark_subs SET auto_download = 1 - COALESCE(auto_download, 1) WHERE pixiv_user_id = ?1",
+        "UPDATE task_store.bookmark_subs SET auto_download = 1 - COALESCE(auto_download, 1) WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?1"),
         [pixiv_user_id],
     )?;
     sub_of(conn, pixiv_user_id)
@@ -415,7 +441,9 @@ pub fn toggle_sub_auto_with(conn: &Connection, pixiv_user_id: i64) -> AppResult<
 
 fn store_sub_name(conn: &Connection, pixiv_user_id: i64, name: &str) {
     let _ = conn.execute(
+        crate::library::tasks::statement(conn,
         "UPDATE bookmark_subs SET name = ?1 WHERE pixiv_user_id = ?2",
+        "UPDATE task_store.bookmark_subs SET name = ?1 WHERE owner=(SELECT id FROM temp.task_context) AND pixiv_user_id = ?2"),
         rusqlite::params![name.trim(), pixiv_user_id],
     );
 }
@@ -450,7 +478,7 @@ fn needs_name(name: Option<&str>) -> bool {
 pub async fn list_bookmark_subs() -> AppResult<Vec<BookmarkSub>> {
     // 老数据（以及订阅时离线的情况）name 是空的：逐个补一次昵称，成功后写回库。
     let missing: Vec<i64> = {
-        let conn = open_library()?;
+        let conn = open_tasks()?;
         list_subs_with(&conn)?
             .into_iter()
             .filter(|sub| needs_name(sub.name.as_deref()))
@@ -473,7 +501,7 @@ pub async fn list_bookmark_subs() -> AppResult<Vec<BookmarkSub>> {
         }
     }
 
-    let conn = open_library()?;
+    let conn = open_tasks()?;
     let data_dir = paths::library_data_dir()?;
     let mut subs = list_subs_with(&conn)?;
     for sub in &mut subs {
@@ -491,7 +519,7 @@ async fn backfill_sub_names(ids: &[i64]) {
         let Ok(Some(name)) = client.user_name(*pixiv_user_id).await else {
             continue;
         };
-        if let Ok(conn) = open_library() {
+        if let Ok(conn) = open_tasks() {
             store_sub_name(&conn, *pixiv_user_id, &name);
         }
     }
@@ -511,32 +539,32 @@ pub async fn add_bookmark_sub(pixiv_user_id: i64, _check_now: bool) -> AppResult
     };
 
     {
-        let conn = open_library()?;
+        let conn = open_tasks()?;
         add_sub_with(&conn, pixiv_user_id, restrict)?;
     }
 
     // 订阅本身不依赖网络；能连上 Pixiv 就顺手把昵称补上
     if let Some(client) = client.as_ref() {
         if let Ok(Some(name)) = client.user_name(pixiv_user_id).await {
-            if let Ok(conn) = open_library() {
+            if let Ok(conn) = open_tasks() {
                 store_sub_name(&conn, pixiv_user_id, &name);
             }
         }
     }
 
-    let conn = open_library()?;
+    let conn = open_tasks()?;
     sub_of(&conn, pixiv_user_id)
 }
 
 #[tauri::command]
 pub fn remove_bookmark_sub(pixiv_user_id: i64) -> AppResult<bool> {
-    let conn = open_library()?;
+    let conn = open_tasks()?;
     remove_sub_with(&conn, pixiv_user_id)
 }
 
 #[tauri::command]
 pub fn toggle_bookmark_sub_auto(pixiv_user_id: i64) -> AppResult<BookmarkSub> {
-    let conn = open_library()?;
+    let conn = open_tasks()?;
     toggle_sub_auto_with(&conn, pixiv_user_id)
 }
 

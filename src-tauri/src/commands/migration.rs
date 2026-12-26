@@ -55,7 +55,7 @@ pub struct DataSizes {
 /// 设置页「数据迁移」顶部显示的当前数据大小。
 #[tauri::command]
 pub fn data_sizes() -> AppResult<DataSizes> {
-    Ok(data_sizes_at(&paths::data_dir()?))
+    Ok(data_sizes_at(&paths::library_data_dir()?))
 }
 
 fn data_sizes_at(data: &Path) -> DataSizes {
@@ -72,7 +72,7 @@ fn data_sizes_at(data: &Path) -> DataSizes {
 /// 把库 + 缩略图 + 元数据打包成 zip（旧项目「导出数据包」）。
 #[tauri::command]
 pub async fn export_data_bundle(dest_dir: String) -> AppResult<String> {
-    let data = paths::data_dir()?;
+    let data = paths::library_data_dir()?;
     let dest = PathBuf::from(dest_dir.trim());
     if !dest.is_dir() {
         return Err(AppError::invalid("导出目录不存在"));
@@ -91,7 +91,46 @@ pub async fn export_data_bundle(dest_dir: String) -> AppResult<String> {
     .map_err(|error| AppError::internal(format!("导出任务异常退出：{error}")))?
 }
 
-fn write_bundle(data: &Path, zip_path: &Path) -> AppResult<()> {
+fn bundle_id(data: &Path) -> AppResult<Option<uuid::Uuid>> {
+    if !crate::library::runtime::portable(&data.join(paths::DB_FILE_NAME)) {
+        return Ok(None);
+    }
+    let active =
+        crate::library::runtime::current()?.ok_or_else(|| AppError::invalid("未激活独立图库"))?;
+    if data != active.root.join(".pixowo") {
+        return Err(AppError::invalid("图库已变化，请重新选择备份"));
+    }
+    Ok(Some(active.id))
+}
+
+// Never install device tables, triggers or foreign path formats into an independent library.
+fn check_portable(conn: &Connection, data: &Path) -> AppResult<()> {
+    conn.execute_batch("PRAGMA trusted_schema=OFF;")?;
+    let expected = Connection::open_in_memory()?;
+    expected.execute_batch(crate::db::schema::SCHEMA_SQL)?;
+    expected.execute_batch("DROP TABLE muted_tags; DROP TABLE muted_users; DROP TABLE bookmark_subs; DROP TABLE download_queue;")?;
+    let schema = |db: &Connection| -> rusqlite::Result<Vec<(String, String)>> {
+        let mut stmt=db.prepare("SELECT name,sql FROM sqlite_schema WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' ORDER BY name")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    };
+    if schema(conn)? != schema(&expected)? || conn.prepare("PRAGMA foreign_key_check")?.exists([])?
+    {
+        return Err(AppError::invalid("备份的图库结构或关联无效"));
+    }
+    let root = crate::library::media::MediaRoot::new(
+        data.parent()
+            .ok_or_else(|| AppError::invalid("图库路径无效"))?,
+    )?;
+    let mut stmt=conn.prepare("SELECT path FROM images UNION SELECT local_path FROM artworks WHERE local_path IS NOT NULL")?;
+    for raw in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        root.resolve(Path::new(&raw?), true)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn write_bundle(data: &Path, zip_path: &Path) -> AppResult<()> {
+    let library_id = bundle_id(data)?;
     let db_path = data.join(paths::DB_FILE_NAME);
     if !db_path.is_file() {
         return Err(AppError::not_found(
@@ -107,6 +146,9 @@ fn write_bundle(data: &Path, zip_path: &Path) -> AppResult<()> {
     // the private snapshot, and checkpoint it before adding the main file.
     {
         let copy = Connection::open(&snapshot)?;
+        if library_id.is_some() {
+            check_portable(&copy, data)?;
+        }
         copy.execute_batch(
             "PRAGMA journal_mode=DELETE;
              PRAGMA secure_delete=ON;
@@ -120,16 +162,25 @@ fn write_bundle(data: &Path, zip_path: &Path) -> AppResult<()> {
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated);
 
-    add_file(&mut zip, options, &snapshot, "library.db")?;
+    let db_name = if library_id.is_some() {
+        "portable/library.db"
+    } else {
+        "library.db"
+    };
+    add_file(&mut zip, options, &snapshot, db_name)?;
     for dir in std::iter::once("thumbnails").chain(METADATA_DIRS) {
         add_dir(&mut zip, options, &data.join(dir), dir)?;
     }
 
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "version": 1,
         "created_at": stamp(),
         "app": "pixiv-archive-desktop",
     });
+    if let Some(id) = library_id {
+        manifest["version"] = serde_json::json!(2);
+        manifest["library_id"] = serde_json::json!(id);
+    }
     zip.start_file("manifest.json", options)?;
     zip.write_all(manifest.to_string().as_bytes())?;
     zip.finish()?;
@@ -190,6 +241,7 @@ pub struct RelinkReport {
 /// 同名多份时不动（宁可留缺失，也不猜错）。
 #[tauri::command]
 pub fn relink_images() -> AppResult<RelinkReport> {
+    crate::library::runtime::legacy_only()?;
     let source = relink_source()?;
     let mut conn = db::open(&paths::db_path()?)?;
     relink_with(&mut conn, &source)
@@ -286,7 +338,7 @@ pub struct BundleImportReport {
 /// 导入数据包：先解压到临时目录校验，再备份现有库、替换、合并缩略图/元数据。
 #[tauri::command]
 pub async fn import_data_bundle(zip_path: String, relink: bool) -> AppResult<BundleImportReport> {
-    let data = paths::data_dir()?;
+    let data = paths::library_data_dir()?;
     crate::preferences::open()?;
     let source = PathBuf::from(zip_path.trim());
     if !source.is_file() {
@@ -301,11 +353,26 @@ pub async fn import_data_bundle(zip_path: String, relink: bool) -> AppResult<Bun
         .map_err(|error| AppError::internal(format!("导入任务异常退出：{error}")))?
 }
 
+#[cfg(test)]
 fn unpack_bundle(zip_path: &Path, staging: &Path) -> AppResult<()> {
+    unpack_for(zip_path, staging, None)
+}
+
+fn unpack_for(zip_path: &Path, staging: &Path, id: Option<uuid::Uuid>) -> AppResult<()> {
     let file = std::fs::File::open(zip_path)?;
     let mut archive = zip::ZipArchive::new(file)
         .map_err(|error| AppError::invalid(format!("不是有效的数据包：{error}")))?;
 
+    if let Some(expected) = id {
+        let manifest = archive
+            .by_name("manifest.json")
+            .map_err(|_| AppError::invalid("缺少独立图库备份清单"))?;
+        let json: serde_json::Value = serde_json::from_reader(std::io::Read::take(manifest, 65536))
+            .map_err(|_| AppError::invalid("备份清单无效"))?;
+        if json["version"] != 2 || json["library_id"] != expected.to_string() {
+            return Err(AppError::invalid("只能恢复当前独立图库的备份"));
+        }
+    }
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index)?;
         if !entry.is_file() {
@@ -320,6 +387,18 @@ fn unpack_bundle(zip_path: &Path, staging: &Path) -> AppResult<()> {
         {
             continue;
         }
+        let relative = match (id, relative.as_path()) {
+            (Some(_), p) if p == Path::new("portable/library.db") => {
+                PathBuf::from(paths::DB_FILE_NAME)
+            }
+            (Some(_), p) if p == Path::new(paths::DB_FILE_NAME) => {
+                return Err(AppError::invalid("不能把旧版数据包覆盖到独立图库"))
+            }
+            (None, p) if p == Path::new("portable/library.db") => {
+                return Err(AppError::invalid("请在对应独立图库恢复此备份"))
+            }
+            _ => relative,
+        };
         let is_asset = std::iter::once("thumbnails")
             .chain(METADATA_DIRS)
             .any(|dir| {
@@ -343,10 +422,15 @@ fn unpack_bundle(zip_path: &Path, staging: &Path) -> AppResult<()> {
     Ok(())
 }
 
-fn read_bundle(data: &Path, zip_path: &Path, relink: bool) -> AppResult<BundleImportReport> {
+pub(crate) fn read_bundle(
+    data: &Path,
+    zip_path: &Path,
+    relink: bool,
+) -> AppResult<BundleImportReport> {
     std::fs::create_dir_all(data)?;
     let mut staging = BundleStaging::create(data)?;
-    unpack_bundle(zip_path, &staging.path)?;
+    let library_id = bundle_id(data)?;
+    unpack_for(zip_path, &staging.path, library_id)?;
 
     let staged_db = staging.path.join(paths::DB_FILE_NAME);
     if !staged_db.is_file() {
@@ -354,8 +438,11 @@ fn read_bundle(data: &Path, zip_path: &Path, relink: bool) -> AppResult<BundleIm
     }
     let (artworks, images, relinked) = {
         let mut conn = Connection::open(&staged_db)?;
+        if library_id.is_some() {
+            check_portable(&conn, data)?;
+        }
         let (artworks, images) = validate_database(&conn)?;
-        let relinked = if relink {
+        let relinked = if relink && library_id.is_none() {
             Some(relink_with(&mut conn, &relink_source()?)?)
         } else {
             None
@@ -618,6 +705,7 @@ pub async fn import_legacy(
     let source = legacy_dir
         .map(PathBuf::from)
         .unwrap_or_else(paths::legacy_dir);
+    crate::library::runtime::legacy_only()?;
     let data = paths::data_dir()?;
     tauri::async_runtime::spawn_blocking(move || {
         run_import(&source, &data, include_thumbs, include_metadata)

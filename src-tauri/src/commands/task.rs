@@ -184,6 +184,8 @@ impl TaskRegistry {
         message: impl Into<String>,
         app: Option<TaskEvents>,
     ) -> Option<TaskSlot<'_>> {
+        // Acquire before creating the slot, so upgrade cannot race task setup.
+        let lease = crate::library::runtime::hold_current().ok()?;
         let mut inner = self.inner.lock().ok()?;
         if inner.slots.contains_key(kind.slot()) {
             return None;
@@ -220,6 +222,7 @@ impl TaskRegistry {
 
         emit(app.as_ref(), &payload);
         Some(TaskSlot {
+            _lease: lease,
             registry: self,
             id,
             kind,
@@ -293,6 +296,7 @@ impl TaskRegistry {
 /// 正常返回、`?` 早退、panic 展开都会走到 Drop，槽位不会泄漏；
 /// 显式调用 `succeed` / `fail` / `cancelled` 时终态先写入，Drop 只负责释放槽位。
 pub struct TaskSlot<'a> {
+    _lease: std::fs::File,
     registry: &'a TaskRegistry,
     id: u64,
     kind: TaskKind,

@@ -48,7 +48,7 @@ pub(crate) fn entry(path: &Path) -> io::Result<Option<fs::Metadata>> {
 }
 
 pub(crate) fn inspect(root: &Path, expected: Option<Uuid>) -> Probe {
-    check(root, expected).unwrap_or_else(|e| Probe::Unreadable(e.kind()))
+    check(root, expected, false).unwrap_or_else(|e| Probe::Unreadable(e.kind()))
 }
 
 // The current image root lives in device settings, separate from library.db.
@@ -65,7 +65,11 @@ pub(crate) fn inspect_current(device: &DevicePaths, configured_root: &Path) -> P
     result
 }
 
-fn check(root: &Path, expected: Option<Uuid>) -> io::Result<Probe> {
+pub(super) fn live(root: &Path, id: Uuid) -> Probe {
+    check(root, Some(id), true).unwrap_or_else(|e| Probe::Unreadable(e.kind()))
+}
+
+fn check(root: &Path, expected: Option<Uuid>, live: bool) -> io::Result<Probe> {
     use Probe::*;
     let root = match root.canonicalize() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Offline),
@@ -118,14 +122,22 @@ fn check(root: &Path, expected: Option<Uuid>) -> io::Result<Probe> {
     }
     let context = LibraryContext { root, manifest };
     for suffix in ["-wal", "-shm", "-journal"] {
-        if entry(&dir.join(format!("{DB_FILE_NAME}{suffix}")))?.is_some() {
-            return Ok(PendingJournal);
+        if let Some(info) = entry(&dir.join(format!("{DB_FILE_NAME}{suffix}")))? {
+            if !info.is_file() {
+                return Ok(InvalidDatabase);
+            }
+            if !live {
+                return Ok(PendingJournal);
+            }
         }
     }
     match entry(&context.database())? {
         None => return Ok(MissingDatabase),
         Some(m) if !m.is_file() || m.len() == 0 => return Ok(InvalidDatabase),
         _ => {}
+    }
+    if live {
+        return Ok(Ready(context));
     }
     let Ok(db) = open_probe(&context.database()) else {
         return Ok(DatabaseUnavailable);
