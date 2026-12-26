@@ -19,6 +19,18 @@ use std::{
 use tempfile::TempDir;
 use uuid::Uuid;
 
+pub(super) fn init_portable(tx: &Connection) -> AppResult<()> {
+    tx.execute_batch(schema::SCHEMA_SQL)?;
+    tx.execute_batch("DROP TABLE muted_tags; DROP TABLE muted_users; DROP TABLE bookmark_subs; DROP TABLE download_queue;")?;
+    Ok(())
+}
+
+pub(super) fn write_manifest(internal: &Path, id: Uuid, name: &str) -> AppResult<()> {
+    let manifest = serde_json::json!({"format":"pixowo-library","format_version":1,"library_id":id,"name":name.trim()});
+    fs::write(internal.join("library.json"), manifest.to_string())?;
+    Ok(())
+}
+
 pub(super) const TABLES: [&str; 7] = [
     "authors",
     "artworks",
@@ -330,8 +342,7 @@ pub(super) fn from_snapshot(
         "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;",
     )?;
     let tx = dst.transaction()?;
-    tx.execute_batch(schema::SCHEMA_SQL)?;
-    tx.execute_batch("DROP TABLE muted_tags; DROP TABLE muted_users; DROP TABLE bookmark_subs; DROP TABLE download_queue;")?;
+    init_portable(&tx)?;
     for table in TABLES {
         stage
             .counts
@@ -369,8 +380,7 @@ pub(super) fn from_snapshot(
     if before.len() != after.len() || before.modified()? != after.modified()? {
         return Err(AppError::invalid("转换期间旧库发生变化"));
     }
-    let manifest = serde_json::json!({"format":"pixowo-library","format_version":1,"library_id":id,"name":name.trim()});
-    fs::write(internal.join("library.json"), manifest.to_string())?;
+    write_manifest(&internal, id, name)?;
     if !matches!(probe::inspect(stage.dir.path(), Some(id)), Probe::Ready(_)) {
         return Err(AppError::invalid("临时图库探测失败"));
     }

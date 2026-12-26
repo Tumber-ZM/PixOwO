@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useKeyboardLayer } from "../dialog/useKeyboardLayer";
-import { X, SlidersHorizontal, UsersRound, Images, HardDrive, Radio, Info, Settings2, Check, LoaderCircle } from "lucide-react";
+import { X, Database, SlidersHorizontal, UsersRound, Images, HardDrive, Radio, Info, Settings2, Check, LoaderCircle } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 import { Dialog } from "../dialog/Dialog";
@@ -26,6 +26,7 @@ import type {
 import { AboutSection } from "./sections/AboutSection";
 import { lazy, Suspense } from "react";
 import { BrowseSection } from "./sections/BrowseSection";
+import { LibrarySection } from "./sections/LibrarySection";
 import { GeneralSection } from "./sections/GeneralSection";
 import { NetworkSection } from "./sections/NetworkSection";
 import { StorageSection } from "./sections/StorageSection";
@@ -36,6 +37,7 @@ const TABS = [
   { key: "general", icon: SlidersHorizontal, label: "通用" },
   { key: "network", icon: UsersRound, label: "网络与账号" },
   { key: "browse", icon: Images, label: "浏览与内容" },
+  { key: "libraries", icon: Database, label: "图库管理" },
   { key: "storage", icon: HardDrive, label: "存储与备份" },
   { key: "remote", icon: Radio, label: "远程访问" },
   { key: "about", icon: Info, label: "关于" },
@@ -67,7 +69,7 @@ interface SettingsSnapshot {
 /**
  * 设置面板（`06-界面规格.md` §9）。
  *
- * 五个页签：通用 / 网络与账号 / 浏览与内容 / 存储与备份 / 关于。
+ * 通用 / 网络与账号 / 浏览与内容 / 图库管理 / 存储与备份 / 远程访问 / 关于。
  * 所有页签的字段统一在底部「保存」提交；有未保存修改时关闭会先确认。
  * 壳只持有状态、快照与 IPC 调用，展示全部下放到 sections/。
  */
@@ -84,6 +86,7 @@ export function SettingsPanel() {
     if (open && requestedSection) setTab(requestedSection);
   }, [open, requestedSection]);
   const [dir, setDir] = useState("");
+  const [legacyDirectory, setLegacyDirectory] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** 已保存的快照；为 null 表示还没加载完 */
@@ -237,6 +240,7 @@ export function SettingsPanel() {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
+    setLegacyDirectory(false);
     call<SettingsView>(CMD.getSettings)
       .then((view) => {
         if (cancelled) return;
@@ -248,6 +252,7 @@ export function SettingsPanel() {
         const mirrorValue = view.image_mirror ?? "";
         const delayValue = String(view.sync_delay_ms);
         const concurrencyValue = String(view.image_concurrency);
+        setLegacyDirectory(view.active_library_id === null);
         setDir(dirValue);
         setMode(modeValue);
         setProxy(proxyValue);
@@ -341,7 +346,7 @@ export function SettingsPanel() {
     const nextToken = token.trim();
     try {
       const input: SettingsInput = {
-        image_source_dir: nextDir,
+        ...(legacyDirectory ? { image_source_dir: nextDir } : {}),
         mode,
         proxy: proxy.trim(),
         image_mirror: mirror.trim(),
@@ -728,6 +733,8 @@ export function SettingsPanel() {
 
   const section = (() => {
     switch (tab) {
+      case "libraries":
+        return <LibrarySection />;
       case "general":
         return (
           <GeneralSection
@@ -735,6 +742,7 @@ export function SettingsPanel() {
             ffmpegDir={ffmpegDir}
             onFfmpegDirChange={setFfmpegDir}
             onUgoiraWebmChange={setUgoiraWebm}
+            legacyDirectory={legacyDirectory}
             dir={dir}
             onDirChange={setDir}
             onPickDirectory={() => void pick()}

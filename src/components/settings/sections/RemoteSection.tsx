@@ -112,7 +112,7 @@ export default function RemoteSection() {
       <Field label="启用局域网共享" description="关闭共享会断开所有设备。">
         <Switch label="启用局域网共享" checked={running} disabled={busy || (!running && !o.root)} onChange={() => toggle()} />
       </Field>
-      <Field label="共享目录" description="使用通用设置中已保存的图片目录。新增或移动作品后重新开启共享以刷新列表。">
+      <Field label="共享目录" description="使用当前图库的图片目录。新增或移动作品后重新开启共享以刷新列表。">
         <span className="max-w-[320px] break-all text-label text-text-2">{share?.root || o.root || "请先设置图片目录"}</span>
       </Field>
       {warning && <div role="alert" className="flex flex-wrap items-center gap-2 py-2">

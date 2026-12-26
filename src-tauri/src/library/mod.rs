@@ -1,3 +1,4 @@
+pub(crate) mod catalog;
 pub(crate) mod convert;
 pub(crate) mod media;
 pub(crate) mod probe;
@@ -12,7 +13,22 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use uuid::Uuid;
 
+use crate::error::{AppError, AppResult};
 use crate::platform::paths::DB_FILE_NAME;
+
+fn new_id() -> AppResult<Uuid> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| AppError::internal("无法生成图库编号"))?;
+    Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
+}
+
+async fn worker<T: Send + 'static>(
+    job: impl FnOnce() -> AppResult<T> + Send + 'static,
+) -> AppResult<T> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|_| AppError::internal("图库操作中断，请刷新后检查状态"))?
+}
 
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]

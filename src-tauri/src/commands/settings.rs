@@ -380,6 +380,7 @@ fn to_view(file: &SettingsFile) -> SettingsView {
             .map(|account| account.online_content_filters)
             .unwrap_or_default(),
         image_source_dir: file.image_source_dir.clone(),
+        active_library_id: None,
         mode: file.mode.clone().unwrap_or_else(|| "system".to_string()),
         proxy: file.proxy.clone(),
         sync_delay_ms: file.sync_delay_ms.unwrap_or(DEFAULT_SYNC_DELAY_MS),
@@ -816,6 +817,7 @@ pub async fn save_settings(app: tauri::AppHandle, input: SettingsInput) -> AppRe
 fn effective_view(file: &SettingsFile) -> AppResult<SettingsView> {
     let mut view = to_view(file);
     if let Some(active) = crate::library::runtime::current()? {
+        view.active_library_id = Some(active.id.to_string());
         view.image_source_dir = Some(active.root.to_string_lossy().into_owned());
     }
     Ok(view)

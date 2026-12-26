@@ -57,7 +57,7 @@ pub(crate) struct Registry {
 
 // Keep missing drives registered. Compare canonical components when online,
 // and the saved path when offline. Never rely on a string prefix alone.
-fn key(path: &Path) -> Result<PathBuf> {
+pub(super) fn key(path: &Path) -> Result<PathBuf> {
     if !path.is_absolute()
         || path
             .components()
@@ -215,8 +215,12 @@ impl Registry {
     }
 
     pub(crate) fn register(device: &DevicePaths, root: &Path) -> Result<Uuid> {
+        Self::register_expected(device, root, None)
+    }
+
+    pub(super) fn register_expected(device: &DevicePaths, root: &Path, expected: Option<Uuid>) -> Result<Uuid> {
         Self::update(device, |reg| {
-            let context = match probe::inspect(root, None) {
+            let context = match probe::inspect(root, expected) {
                 Probe::Ready(c) => c,
                 other => return Err(Error::Unavailable(other)),
             };

@@ -270,6 +270,7 @@ export interface SettingsView {
   /** 是否保存了网页会话（PHPSESSID），R18 发现要用 */
   has_web_session: boolean;
   image_source_dir: string | null;
+  active_library_id: string | null;
   mode: string;
   proxy: string | null;
   sync_delay_ms: number;

@@ -215,6 +215,9 @@ export function Sidebar() {
               <DropdownMenuItem disabled={subRunning} onSelect={()=>void runSubs()}><Bell/>订阅更新</DropdownMenuItem>
               <DropdownMenuItem disabled={repairRunning} onSelect={()=>void runRepair()}><Wrench/>校验图片</DropdownMenuItem>
               <DropdownMenuSeparator/>
+              <DropdownMenuItem onSelect={() => useUi.getState().setSettingsOpen(true, "libraries")}>
+                <FolderOpen/>图库管理
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => window.dispatchEvent(new Event("pixowo:library-upgrade"))}>
                 <Database/>图库升级与备份
               </DropdownMenuItem>

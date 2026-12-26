@@ -222,6 +222,11 @@ mod tests {
         assert!(legacy_only().is_err());
         let (conn, _) = db::ensure_ready(&db_path).unwrap();
         let other = db::open(&paths::db_path().unwrap()).unwrap();
+        let settings = crate::commands::settings::view().unwrap();
+        assert_eq!(settings.active_library_id, Some(id.to_string()));
+        assert_eq!(settings.image_source_dir.as_deref(),root.to_str());
+        crate::library::catalog::check_live_registration(&d, &folder, id);
+        assert_eq!(paths::db_path().unwrap(), db_path);
         assert!(upgrade::rollback(&d, &root, id, "demo").is_err());
         drop(other);
         drop(conn);

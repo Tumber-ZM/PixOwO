@@ -1,0 +1,382 @@
+//! Local catalog management. Registration never changes the active library.
+use super::{
+    convert,
+    media::MediaRoot,
+    probe::{self, Probe},
+    registry::{self, Registry},
+    runtime, LibraryContext,
+};
+use crate::{
+    commands::settings,
+    db::{self, access::open_probe, schema},
+    error::{AppError, AppResult},
+    platform::paths::{self, DevicePaths},
+};
+use rusqlite::Connection;
+use serde::Serialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+use uuid::Uuid;
+
+#[derive(Serialize)]
+pub(crate) struct Item {
+    id: Uuid,
+    root: PathBuf,
+    active: bool,
+    name: Option<String>,
+    counts: Option<Counts>,
+    error: Option<String>,
+}
+
+#[derive(Serialize, Debug, PartialEq)]
+struct Counts {
+    works: i64,
+    images: i64,
+    authors: i64,
+}
+
+fn counts(db: &Connection) -> AppResult<Counts> {
+    Ok(db.query_row("SELECT (SELECT count(*) FROM artworks),(SELECT count(*) FROM images),(SELECT count(*) FROM authors)",[],|r|Ok(Counts{works:r.get(0)?,images:r.get(1)?,authors:r.get(2)?}))?)
+}
+
+fn issue(p: Probe) -> AppError {
+    AppError::invalid(match p {
+        Probe::Offline => "目录未连接或已移动",
+        Probe::PendingJournal => "数据库仍有日志，请在原设备正常退出 PixOwO 后再添加",
+        Probe::Empty | Probe::Unmanaged | Probe::MissingManifest => {
+            "未找到图库，请选择包含 .pixowo 的图片目录"
+        }
+        Probe::Legacy => "旧版数据库需要先升级",
+        Probe::UnsupportedVersion => "图库格式版本不兼容",
+        Probe::IdentityMismatch => "目录中的图库编号与登记记录不符",
+        Probe::Unreadable(_) | Probe::DatabaseUnavailable => "无法读取图库，请检查权限和设备连接",
+        _ => "图库清单或数据库不完整",
+    })
+}
+
+fn registry_error(e: registry::Error) -> AppError {
+    match e {
+        registry::Error::Duplicate => AppError::invalid("该图库已登记，副本也使用相同的图库编号"),
+        registry::Error::Overlap => AppError::invalid("目录与已登记图库重叠"),
+        registry::Error::Unavailable(p) => issue(p),
+        other => AppError::invalid(format!("无法更新图库登记表，{other}")),
+    }
+}
+
+fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
+    let reg = Registry::load(d).map_err(registry_error)?;
+    let mut rows = vec![];
+    for (id, path) in reg.entries() {
+        let active = reg.active_id() == Some(id);
+        let mut row = Item {
+            id,
+            root: dunce::simplified(path).to_owned(),
+            active,
+            name: None,
+            counts: None,
+            error: None,
+        };
+        let result = (|| -> AppResult<Counts> {
+            let probe = if active {
+                probe::live(path, id)
+            } else {
+                probe::inspect(path, Some(id))
+            };
+            let ctx = match probe {
+                Probe::Ready(c) => c,
+                other => return Err(issue(other)),
+            };
+            row.name = Some(ctx.name().to_owned());
+            if active {
+                let conn = db::open(&row.root.join(".pixowo/library.db"))?;
+                counts(&conn)
+            } else {
+                counts(&open_probe(&ctx.database())?)
+            }
+        })();
+        match result {
+            Ok(c) => row.counts = Some(c),
+            Err(e) => row.error = Some(e.message),
+        }
+        rows.push(row);
+    }
+    rows.sort_by_key(|r| !r.active);
+    Ok(rows)
+}
+
+// Validate on disk before registering. Never attach a foreign DB to the running connection.
+fn validate(ctx: &LibraryContext) -> AppResult<()> {
+    let db = open_probe(&ctx.database())?;
+    let model = Connection::open_in_memory()?;
+    convert::init_portable(&model)?;
+    if db
+        .prepare("SELECT 1 FROM sqlite_schema WHERE type IN ('trigger','view') LIMIT 1")?
+        .exists([])?
+        || db.prepare("PRAGMA foreign_key_check")?.exists([])?
+    {
+        return Err(issue(Probe::InvalidDatabase));
+    }
+    let mut tables = db.prepare(
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'",
+    )?;
+    for table in tables.query_map([], |r| r.get::<_, String>(0))? {
+        if !convert::TABLES.contains(&table?.as_str()) {
+            return Err(issue(Probe::InvalidDatabase));
+        }
+    }
+    for table in convert::TABLES {
+        if schema::table_columns(&model, table)? != schema::table_columns(&db, table)? {
+            return Err(AppError::invalid("数据库结构与当前图库版本不兼容"));
+        }
+    }
+    for dir in [ctx.raw(), ctx.avatars(), ctx.thumbnails(), ctx.metadata()] {
+        if probe::entry(&dir)?.is_some_and(|m| !m.is_dir()) {
+            return Err(issue(Probe::InvalidLayout));
+        }
+    }
+    let media = MediaRoot::new(ctx.root())?;
+    let mut q=db.prepare("SELECT path FROM images UNION SELECT local_path FROM artworks WHERE local_path IS NOT NULL")?;
+    for path in q.query_map([], |r| r.get::<_, String>(0))? {
+        media.resolve(Path::new(&path?), true)?;
+    }
+    Ok(())
+}
+
+fn create(root: &Path, name: &str) -> AppResult<Uuid> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        return Err(AppError::invalid("图库名称应为 1 至 64 个可见字符"));
+    }
+    if fs::read_dir(root)?.next().transpose()?.is_some() {
+        return Err(AppError::invalid(
+            "新图库需要空目录，已有图库请使用「添加已有图库」",
+        ));
+    }
+    let id = super::new_id()?;
+    let stage = tempfile::Builder::new()
+        .prefix(".pixowo-stage-")
+        .tempdir_in(root)?;
+    let internal = stage.path().join(".pixowo");
+    fs::create_dir(&internal)?;
+    for dir in ["avatars", "raw", "thumbnails", "metadata"] {
+        fs::create_dir(internal.join(dir))?;
+    }
+    let db = Connection::open(internal.join("library.db"))?;
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;",
+    )?;
+    convert::init_portable(&db)?;
+    drop(db);
+    convert::write_manifest(&internal, id, name)?;
+    if !matches!(probe::inspect(stage.path(), Some(id)), Probe::Ready(_)) {
+        return Err(issue(Probe::InvalidDatabase));
+    }
+    for item in fs::read_dir(root)? {
+        if item?.path() != stage.path() {
+            return Err(AppError::invalid("目录内容已改变，请重新选择空目录"));
+        }
+    }
+    fs::rename(internal, root.join(".pixowo"))?;
+    Ok(id)
+}
+
+fn register(
+    d: &DevicePaths,
+    root: &Path,
+    name: Option<&str>,
+    legacy: Option<&Path>,
+) -> AppResult<Uuid> {
+    probe::entry(&d.0.join("catalog.lock"))?;
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(d.0.join("catalog.lock"))?;
+    lock.try_lock()
+        .map_err(|_| AppError::invalid("正在登记图库，请稍后重试"))?;
+    MediaRoot::new(root)?;
+    for part in root.ancestors() {
+        if !probe::entry(part)?.is_some_and(|m| m.is_dir()) {
+            return Err(issue(Probe::Offline));
+        }
+        if part != root && probe::entry(&part.join(".pixowo"))?.is_some() {
+            return Err(AppError::invalid("不能在其他图库内部登记图库"));
+        }
+    }
+    let reg = Registry::load(d).map_err(registry_error)?;
+    let key = registry::key(root).map_err(registry_error)?;
+    let device = registry::key(&d.0).map_err(registry_error)?;
+    if device.starts_with(&key) || key.starts_with(&device) {
+        return Err(AppError::invalid("图库目录不能与设备数据目录重叠"));
+    }
+    for other in reg.entries().map(|(_, path)| path).chain(legacy) {
+        let other = registry::key(other).map_err(registry_error)?;
+        if key.starts_with(&other) || other.starts_with(&key) {
+            return Err(registry_error(registry::Error::Overlap));
+        }
+    }
+    let expected = if let Some(name) = name {
+        Some(create(root, name)?)
+    } else {
+        None
+    };
+    let result = (|| {
+        let ctx = match probe::inspect(root, expected) {
+            Probe::Ready(c) => c,
+            p => return Err(issue(p)),
+        };
+        validate(&ctx)?;
+        Registry::register_expected(d, root, Some(ctx.id())).map_err(registry_error)
+    })();
+    result.map_err(|e| {
+        if expected.is_some() {
+            AppError::invalid(format!(
+                "图库已创建，登记失败。可用「添加已有图库」重试。{}",
+                e.message
+            ))
+        } else {
+            e
+        }
+    })
+}
+
+fn add(root: PathBuf, name: Option<String>) -> AppResult<Uuid> {
+    let _lease = runtime::hold_current()?;
+    let d = DevicePaths(paths::data_dir()?);
+    let legacy = if runtime::active(&d)?.is_none() {
+        settings::image_source_dir()?.map(PathBuf::from)
+    } else {
+        None
+    };
+    register(&d, &root, name.as_deref(), legacy.as_deref())
+}
+
+#[tauri::command]
+pub(crate) async fn library_list() -> AppResult<Vec<Item>> {
+    super::worker(|| list(&DevicePaths(paths::data_dir()?))).await
+}
+#[tauri::command]
+pub(crate) async fn library_add(root: PathBuf) -> AppResult<Uuid> {
+    super::worker(move || add(root, None)).await
+}
+#[tauri::command]
+pub(crate) async fn library_create(root: PathBuf, name: String) -> AppResult<Uuid> {
+    super::worker(move || add(root, Some(name))).await
+}
+
+#[cfg(test)]
+pub(super) fn check_live_registration(d: &DevicePaths, folder: &Path, id: Uuid) {
+    let root = folder.join("unused");
+    fs::create_dir(&root).unwrap();
+    let new_id = add(root, Some("unused".into())).unwrap();
+    let rows = list(d).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].id, id);
+    assert!(rows[0].active);
+    assert_eq!(rows[0].counts.as_ref().unwrap().works, 1);
+    assert_eq!(rows[1].id, new_id);
+    assert!(!rows[1].active);
+    assert_eq!(rows[1].counts.as_ref().unwrap().works, 0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn folder(base: &Path, name: &str) -> PathBuf {
+        let p = base.join(name);
+        fs::create_dir(&p).unwrap();
+        p
+    }
+    #[test]
+    fn create_add_and_list_without_activation() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path();
+        let d = DevicePaths(folder(base, "device"));
+        let a = folder(base, "图 A");
+        let id = register(&d, &a, Some("  第一库  "), None)?;
+        let rows = list(&d)?;
+        assert_eq!(rows[0].name.as_deref(), Some("第一库"));
+        assert_eq!(
+            rows[0].counts,
+            Some(Counts {
+                works: 0,
+                images: 0,
+                authors: 0
+            })
+        );
+        assert!(!rows[0].active);
+        assert!(!d.tasks().exists() && !d.legacy_db().exists());
+        let b = folder(base, "B");
+        let second = create(&b, "existing")?;
+        let file = b.join(".pixowo/library.db");
+        Connection::open(&file)?.execute_batch("INSERT INTO artworks(id,pixiv_id) VALUES(1,12345);INSERT INTO images(artwork_id,page,path) VALUES(1,0,'a.jpg')")?;
+        let before = convert::hash(&file)?;
+        assert_eq!(register(&d, &b, None, None)?, second);
+        assert_eq!(convert::hash(&file)?, before);
+        assert!(!file.with_file_name("library.db-wal").exists());
+        let rows = list(&d)?;
+        assert_eq!(
+            rows[1].counts,
+            Some(Counts {
+                works: 1,
+                images: 1,
+                authors: 0
+            })
+        );
+        assert!(rows.iter().all(|i| !i.active));
+        let copy = folder(base, "copy");
+        create(&copy, "copy")?;
+        convert::write_manifest(&copy.join(".pixowo"), id, "copy")?;
+        assert!(register(&d, &copy, None, None).is_err());
+        fs::rename(&a, base.join("moved"))?;
+        let rows = list(&d)?;
+        assert!(rows[0].error.is_some() && rows[1].error.is_none());
+        assert!(!a.exists());
+        Ok(())
+    }
+    #[test]
+    fn protect_current_and_reject_invalid_candidates() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path();
+        let d = DevicePaths(folder(base, "device"));
+        let a = folder(base, "A");
+        let id = create(&a, "active")?;
+        Registry::activate_upgrade(&d, &a, id).unwrap();
+        let b = folder(base, "B");
+        register(&d, &b, Some("B"), None)?;
+        let other = folder(base, "other");
+        create(&other, "existing")?;
+        register(&d, &other, None, None)?;
+        assert_eq!(runtime::active(&d)?.unwrap().id, id);
+        let before = fs::read(d.registry())?;
+        let nested = folder(&a, "nested");
+        let empty = folder(base, "empty");
+        for p in [&nested, &d.0, &b, base] {
+            assert!(register(&d, p, Some("no"), None).is_err());
+        }
+        assert!(register(&d, &empty, Some(" "), None).is_err());
+        assert!(register(&d, &empty, None, None).is_err());
+        assert!(register(&d, &empty, Some("no"), Some(&empty)).is_err());
+        assert!(!empty.join(".pixowo").exists() && !nested.join(".pixowo").exists());
+        fs::write(empty.join("original.jpg"), b"keep")?;
+        assert!(register(&d, &empty, Some("no"), None).is_err());
+        assert_eq!(fs::read(empty.join("original.jpg"))?, b"keep");
+        let pending = folder(base, "pending");
+        create(&pending, "pending")?;
+        let wal = pending.join(".pixowo/library.db-wal");
+        fs::write(&wal, b"keep")?;
+        assert!(register(&d, &pending, None, None).is_err());
+        assert_eq!(fs::read(&wal)?, b"keep");
+        let bad = folder(base, "bad");
+        create(&bad, "bad")?;
+        let file = bad.join(".pixowo/library.db");
+        Connection::open(&file)?.execute_batch(
+            "INSERT INTO artworks(id,pixiv_id,local_path) VALUES(1,12345,'../escape.jpg')",
+        )?;
+        assert!(register(&d, &bad, None, None).is_err());
+        assert_eq!(fs::read(d.registry())?, before);
+        Ok(())
+    }
+}

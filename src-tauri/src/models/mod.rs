@@ -221,6 +221,7 @@ pub struct SettingsView {
     /// 是否保存了网页会话（PHPSESSID）
     pub has_web_session: bool,
     pub image_source_dir: Option<String>,
+    pub active_library_id: Option<String>,
     pub mode: String,
     pub proxy: Option<String>,
     pub sync_delay_ms: u32,

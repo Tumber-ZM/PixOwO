@@ -1,10 +1,11 @@
 //! Desktop upgrade commands. Roots, recovery locations and account identities are resolved locally.
 use super::{
-    convert,
+    convert, new_id,
     probe::entry,
     runtime,
     tasks::{Executor, LegacyTask, Tasks},
     upgrade::{self, Phase},
+    worker,
 };
 use crate::{
     commands::settings,
@@ -50,11 +51,6 @@ fn device() -> AppResult<DevicePaths> {
 }
 fn changed() -> AppError {
     AppError::invalid("图库状态已改变，请重新打开升级向导")
-}
-fn new_id() -> AppResult<Uuid> {
-    let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).map_err(|_| AppError::internal("无法生成图库编号"))?;
-    Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
 }
 fn status(d: &DevicePaths) -> AppResult<Status> {
     let record = upgrade::progress(d)?
@@ -154,14 +150,6 @@ fn legacy_root(d: &DevicePaths) -> AppResult<PathBuf> {
     settings::image_source_dir()?
         .map(PathBuf::from)
         .ok_or_else(|| AppError::invalid("请先在设置中选择图片目录"))
-}
-
-async fn worker<T: Send + 'static>(
-    job: impl FnOnce() -> AppResult<T> + Send + 'static,
-) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(job)
-        .await
-        .map_err(|_| AppError::internal("升级任务中断，请重新检查进度"))?
 }
 
 #[tauri::command]

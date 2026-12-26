@@ -16,6 +16,7 @@ export interface GeneralSectionProps {
   ffmpegDir: string;
   onFfmpegDirChange: (value: string) => void;
   onUgoiraWebmChange: (value: boolean) => void;
+  legacyDirectory: boolean;
   dir: string;
   onDirChange: (value: string) => void;
   onPickDirectory: () => void;
@@ -104,6 +105,7 @@ export function GeneralSection({
   ffmpegDir,
   onFfmpegDirChange,
   onUgoiraWebmChange,
+  legacyDirectory,
   dir,
   onDirChange,
   onPickDirectory,
@@ -121,8 +123,8 @@ export function GeneralSection({
 
   return (
     <div className="flex flex-col gap-5">
-      <SectionCard title="图片目录">
-        <Field
+      <SectionCard title={legacyDirectory ? "图片目录与动图" : "动图设置"}>
+        {legacyDirectory && <Field
           label="本地图片位置"
           description="扫描图片时直接从这个目录读取；「收藏订阅」下载的图片也落到这里。文件名需包含 7–10 位 Pixiv 作品 ID，多图作品请用 123123_p0、123123_p1 这样的页码后缀命名，否则会被当作本地文件单独入库。"
         >
@@ -140,7 +142,7 @@ export function GeneralSection({
               浏览…
             </Button>
           </div>
-        </Field>
+        </Field>}
         <Field label="动图保存格式" description="用于新下载和收藏订阅中的 Pixiv 动图。">
           <SegmentedControl
             value={ugoiraWebm ? "webm" : "gif"}
