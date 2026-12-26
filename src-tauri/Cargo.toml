@@ -40,6 +40,7 @@ md-5 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 gif = "0.13"
 tempfile = "3"
+uuid = { version = "1", features = ["serde"] }
 zeroize = "1"
 # 只开启实际会遇到的图片格式，避免把整棵 codec 树都编译进来（编译时间会翻倍）
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }

@@ -10,6 +10,30 @@ pub const APP_DIR_NAME: &str = "pixiv_archive_desktop";
 /// 新库文件名。**不叫 `archive.db`**，见 `03-数据模型与旧库兼容.md`。
 pub const DB_FILE_NAME: &str = "library.db";
 
+/// Explicit base for device-local files. Constructing paths never creates them.
+#[derive(Debug, Clone)]
+pub(crate) struct DevicePaths(pub PathBuf);
+
+impl DevicePaths {
+    pub fn registry(&self) -> PathBuf {
+        self.0.join("libraries.json")
+    }
+
+    #[allow(dead_code)] // M2.1b
+    pub fn preferences(&self) -> PathBuf {
+        self.0.join("preferences.db")
+    }
+
+    #[allow(dead_code)] // M2.1c
+    pub fn tasks(&self) -> PathBuf {
+        self.0.join("tasks.db")
+    }
+
+    pub fn legacy_db(&self) -> PathBuf {
+        self.0.join(DB_FILE_NAME)
+    }
+}
+
 /// 旧项目目录的默认位置（只读来源）。
 pub const DEFAULT_LEGACY_DIR: &str = r"D:\Little Tool\Pixiv-Archive";
 

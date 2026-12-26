@@ -8,6 +8,21 @@ use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 use crate::error::{AppError, AppResult};
 
+/// Only for a quiescent database with no journal, WAL or SHM. Ordinary
+/// read-only SQLite can still create side files for WAL databases.
+pub(crate) fn open_probe(path: &Path) -> rusqlite::Result<Connection> {
+    use rusqlite::OpenFlags;
+    let mut uri = tauri::Url::from_file_path(path)
+        .map_err(|_| rusqlite::Error::InvalidPath(path.to_owned()))?;
+    uri.set_query(Some("immutable=1"));
+    let db = Connection::open_with_flags(
+        uri.as_str(),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA temp_store=MEMORY;")?;
+    Ok(db)
+}
+
 type AccessRegistry = HashMap<PathBuf, Weak<RwLock<()>>>;
 static ACCESS: LazyLock<Mutex<AccessRegistry>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 

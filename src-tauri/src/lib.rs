@@ -3,6 +3,9 @@ mod commands;
 mod ipc_contract;
 mod db;
 mod error;
+// M2.1a: no startup or IPC binding until migration and switching are ready.
+#[allow(dead_code)]
+mod library;
 pub mod logging;
 pub mod migration;
 mod models;

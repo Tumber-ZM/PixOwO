@@ -1,4 +1,4 @@
-mod access;
+pub(crate) mod access;
 #[cfg(test)]
 mod bench;
 pub mod query;
