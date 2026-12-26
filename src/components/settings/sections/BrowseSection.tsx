@@ -172,7 +172,7 @@ export function BrowseSection({
 
       <SectionCard
         title="屏蔽规则"
-        description="屏蔽只作用于在线模式：带这些标签或出自这些作者的作品不会出现在在线列表里，本地画廊不受影响（那是你自己的硬盘）。标签同时比对原名和译名，作者按 Pixiv 用户 ID 匹配。"
+        description="本机所有 Pixiv 账号共用这些规则。仅在在线列表中按标签原名或作者 Pixiv ID 屏蔽作品，不匹配标题和标签译名，也不影响本地画廊。"
       >
         <div className="flex flex-col gap-3 py-3">
           <p className="text-label text-text">屏蔽标签</p>

@@ -123,7 +123,7 @@ export function SettingsPanel() {
   const [cacheRevision, setCacheRevision] = useState(0);
   const [cacheBusy, setCacheBusy] = useState(false);
 
-  // 屏蔽：规则存在后端资料库里，这里只负责增删入口
+  // 屏蔽：规则由本机各图库共用，这里只负责增删入口
   const [tagDraft, setTagDraft] = useState("");
   const [userDraft, setUserDraft] = useState("");
   const [muteError, setMuteError] = useState<string | null>(null);

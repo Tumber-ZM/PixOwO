@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "check:ipc": "node scripts/check-ipc.mjs",
     "test:tasks": "node --experimental-strip-types scripts/test-task-timeline.mjs",
+    "test:device-mutes": "node scripts/test-device-mutes.mjs",
     "test:search": "node --experimental-strip-types scripts/test-online-search.mjs",
     "test:refresh": "node --experimental-strip-types scripts/test-refresh.mjs",
     "test:failed-tiles": "node --experimental-strip-types scripts/test-failed-tiles.mjs",

@@ -19,7 +19,6 @@ impl DevicePaths {
         self.0.join("libraries.json")
     }
 
-    #[allow(dead_code)] // M2.1b
     pub fn preferences(&self) -> PathBuf {
         self.0.join("preferences.db")
     }

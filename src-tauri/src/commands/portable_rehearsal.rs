@@ -151,8 +151,7 @@ fn verify(root: &Path, name: &str) -> AppResult<()> {
     for query in [
         "SELECT 1 FROM bookmark_subs WHERE last_pid=101 AND restrict='private'",
         "SELECT 1 FROM download_queue q JOIN sub_downloads s USING(pixiv_id) WHERE q.attempts=2 AND s.source_id=88",
-        "SELECT 1 FROM muted_tags WHERE name='hidden'",
-        "SELECT 1 FROM muted_users WHERE pixiv_user_id=55",
+        "SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name IN ('muted_tags','muted_users'))",
         "SELECT 1 FROM artworks WHERE pixiv_id=-3",
     ] {
         assert!(conn.prepare(query)?.exists([])?);
@@ -190,6 +189,8 @@ fn backup_relocate_reopen_and_switch_isolated_libraries() -> AppResult<()> {
             [],
         )?;
         write_bundle(&data, &backup)?;
+        assert!(original.prepare("SELECT 1 FROM muted_tags WHERE name='hidden'")?.exists([])?);
+        assert!(original.prepare("SELECT 1 FROM muted_users WHERE pixiv_user_id=55")?.exists([])?);
         let target = root.join(".pixowo");
         read_bundle(&target, &backup, false)?;
         {

@@ -3,7 +3,7 @@ import { useUi } from "../stores/ui";
 import type { MuteRules, OnlineIllust } from "../types/ipc";
 
 /**
- * 屏蔽规则：后端把标签/作者规则存进资料库，本地画廊在 SQL 里过滤，
+ * 屏蔽规则：设备数据目录共用标签和作者规则，本地画廊不参与过滤，
  * 在线列表在前端过滤（这样翻页游标和「还有没有下一页」不受影响）。
  */
 
@@ -13,7 +13,7 @@ function sameTag(left: string, right: string): boolean {
 }
 
 export function isOnlineIllustMuted(
-  item: OnlineIllust,
+  item: Pick<OnlineIllust, "tags" | "user_id">,
   tags: string[],
   users: { user_id: number }[],
 ): boolean {
@@ -28,7 +28,7 @@ export async function refreshMuteRules(): Promise<MuteRules> {
   return rules;
 }
 
-/** 屏蔽只影响在线列表：改完规则后靠 store 变化让列表重算，本地画廊不动。 */
+/** 仅重算在线列表，保留本地列表缓存及统计。 */
 function apply(rules: MuteRules) {
   useUi.getState().setMuteRules(rules);
 }

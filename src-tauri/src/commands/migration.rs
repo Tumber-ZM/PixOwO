@@ -102,6 +102,17 @@ fn write_bundle(data: &Path, zip_path: &Path) -> AppResult<()> {
     let source = db::open(&db_path)?;
     let snapshot = zip_path.with_extension("sqlite");
     snapshot_database(&source, &snapshot)?;
+    // Never ship the rollback copy of the device's old rules. Only touch
+    // the private snapshot, and checkpoint it before adding the main file.
+    {
+        let copy = Connection::open(&snapshot)?;
+        copy.execute_batch(
+            "PRAGMA journal_mode=DELETE;
+             PRAGMA secure_delete=ON;
+             DROP TABLE IF EXISTS muted_tags;
+             DROP TABLE IF EXISTS muted_users;"
+        )?;
+    }
 
     let file = std::fs::File::create(zip_path)?;
     let mut zip = zip::ZipWriter::new(file);
@@ -273,6 +284,7 @@ pub struct BundleImportReport {
 #[tauri::command]
 pub async fn import_data_bundle(zip_path: String, relink: bool) -> AppResult<BundleImportReport> {
     let data = paths::data_dir()?;
+    crate::preferences::open()?;
     let source = PathBuf::from(zip_path.trim());
     if !source.is_file() {
         return Err(AppError::not_found(format!(
@@ -408,6 +420,9 @@ mod tests {
         unpack_bundle(&zip, &unpacked).unwrap();
         let restored = Connection::open(unpacked.join(paths::DB_FILE_NAME)).unwrap();
         assert_eq!(ids(&restored), [100, 200]);
+        assert!(!restored.prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name IN ('muted_tags','muted_users')"
+        ).unwrap().exists([]).unwrap());
         assert_eq!(
             restored
                 .query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
@@ -596,6 +611,7 @@ pub async fn import_legacy(
     include_thumbs: bool,
     include_metadata: bool,
 ) -> AppResult<ImportReport> {
+    crate::preferences::open()?;
     let source = legacy_dir
         .map(PathBuf::from)
         .unwrap_or_else(paths::legacy_dir);

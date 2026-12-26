@@ -11,6 +11,7 @@ pub mod migration;
 mod models;
 mod net;
 mod platform;
+mod preferences;
 
 use tauri::Manager;
 
@@ -70,18 +71,27 @@ pub fn run() {
                 }
             }
 
-            // 老库升级：启动时补跑一次幂等迁移（只建表/补列/丢掉旧索引，
-            // 不做全库去重）。修掉旧索引时留个提示，让用户跑一次「校验图片」。
-            if let Ok(path) = platform::paths::db_path() {
-                if path.is_file() {
-                    if let Ok((_, legacy)) = db::ensure_ready(&path) {
-                        if legacy {
-                            if let Ok(mut guard) = app.state::<commands::StartupNotice>().0.lock() {
-                                *guard = Some(
-                                    "检测到旧版本数据库：已移除「按图片内容去重」的旧索引。\
-                                     旧版本曾因此丢掉跨作品共用的图片，建议运行一次「校验图片」补齐。"
-                                        .to_string(),
-                                );
+            // Import only this installation's pre-upgrade snapshot, before any bundle restore.
+            let prefs = platform::paths::data_dir()
+                .and_then(|root| preferences::initialize(&platform::paths::DevicePaths(root)));
+            if let Err(error) = prefs {
+                if let Ok(mut guard) = app.state::<commands::StartupNotice>().0.lock() {
+                    *guard = Some(format!("设备屏蔽规则初始化失败，已暂停图库导入。{}", error.message));
+                }
+            } else {
+                // 老库升级：启动时补跑一次幂等迁移（只建表/补列/丢掉旧索引，
+                // 不做全库去重）。修掉旧索引时留个提示，让用户跑一次「校验图片」。
+                if let Ok(path) = platform::paths::db_path() {
+                    if path.is_file() {
+                        if let Ok((_, legacy)) = db::ensure_ready(&path) {
+                            if legacy {
+                                if let Ok(mut guard) = app.state::<commands::StartupNotice>().0.lock() {
+                                    *guard = Some(
+                                        "检测到旧版本数据库：已移除「按图片内容去重」的旧索引。\
+                                         旧版本曾因此丢掉跨作品共用的图片，建议运行一次「校验图片」补齐。"
+                                            .to_string(),
+                                    );
+                                }
                             }
                         }
                     }
