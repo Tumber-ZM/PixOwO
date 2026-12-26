@@ -1,6 +1,8 @@
+pub(crate) mod convert;
 pub(crate) mod media;
 pub(crate) mod probe;
 pub(crate) mod registry;
+pub(crate) mod tasks;
 
 use std::path::{Path, PathBuf};
 
