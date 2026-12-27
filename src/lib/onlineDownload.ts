@@ -3,7 +3,7 @@ import { create } from "zustand";
 
 import { isOnlineDownloadActive, useUi } from "../stores/ui";
 import type { OnlineIllust, OnlineDownloadProgress, OnlineDownloadReport } from "../types/ipc";
-import { CMD, call, isAppError } from "./ipc";
+import { CMD, call, isAppError, switchSession, type Selection } from "./ipc";
 
 export function isOnlineIllustDownloaded(illustId: number) {
   return call<boolean>(CMD.onlineIsDownloaded, { illustId });
@@ -21,6 +21,18 @@ let active: Attempt | undefined;
 let upgrading = false;
 
 // The Rust lock protects running transfers. Waiting and paused items only exist here.
+export async function switchLibrary(expected: Selection, target: string, stopSharing = false) {
+  const release = freezeForUpgrade();
+  try {
+    await switchSession(expected, target, stopSharing);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  // Do not release the queue on success. The new document starts its own queue.
+  window.location.reload();
+}
+
 export function freezeForUpgrade() {
   const state = useUi.getState();
   if (upgrading || active || state.onlineSessionChanging || state.onlineDownloads.some(

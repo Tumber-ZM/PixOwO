@@ -66,6 +66,8 @@ struct Config {
     root: String,
     secret: Option<String>,
     open_confirmed: bool,
+    #[serde(default)]
+    activation: Option<uuid::Uuid>,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -76,15 +78,33 @@ impl Default for Config {
             root: String::new(),
             secret: None,
             open_confirmed: false,
+            activation: None,
         }
     }
 }
 impl Config {
+    fn current_activation() -> AppResult<Option<uuid::Uuid>> {
+        let d = paths::DevicePaths(paths::data_dir()?);
+        Ok(crate::library::switching::Selection::read(&d)?.activation)
+    }
+
+    fn restrict_to(mut self, activation: Option<uuid::Uuid>) -> Self {
+        if self.activation != activation {
+            self.startup = false;
+            self.open_confirmed = false;
+            self.root.clear();
+        }
+        self
+    }
+
     fn load() -> AppResult<Self> {
         let path = paths::data_dir()?.join("remote.json");
         match std::fs::read(path) {
-            Ok(data) => serde_json::from_slice(&data)
-                .map_err(|_| AppError::invalid("远程配置无效，请检查 remote.json")),
+            Ok(data) => {
+                let config: Self = serde_json::from_slice(&data)
+                    .map_err(|_| AppError::invalid("远程配置无效，请检查 remote.json"))?;
+                Ok(config.restrict_to(Self::current_activation()?))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
@@ -106,7 +126,8 @@ impl Config {
         if self.secret.is_none() && !self.open_confirmed {
             return Err(AppError::invalid("请先确认无密码共享范围"));
         }
-        if self.root.is_empty()
+        if self.activation != Self::current_activation()?
+            || self.root.is_empty()
             || super::settings::image_source_dir()?.as_deref() != Some(self.root.as_str())
         {
             return Err(AppError::invalid("请先保存图片目录，再重新打开远程访问"));
@@ -348,6 +369,37 @@ impl Remote {
     }
 }
 
+// Keep remote start serialized with activation, including the startup restore task.
+#[tauri::command]
+pub(crate) async fn library_switch(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Remote>,
+    expected: crate::library::switching::Selection,
+    target: uuid::Uuid,
+    token: String,
+    stop_sharing: bool,
+) -> AppResult<()> {
+    use crate::library::desktop::Desktop;
+    use tauri::Manager;
+    app.state::<Desktop>().check(Some(&token))?;
+    if stop_sharing {
+        state.stop(false).await;
+    }
+    let mut control = state.control.lock().await;
+    if control.running.is_some() || control.starting.is_some() {
+        return Err(AppError::new("SHARING_ACTIVE", "请先停止共享再切换图库"));
+    }
+    control.touched = true;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let d = paths::DevicePaths(paths::data_dir()?);
+        app.state::<Desktop>().switch(&d, &token, expected, target)
+    })
+    .await
+    .map_err(|_| AppError::internal("切换中断，请重新加载窗口"))?;
+    drop(control);
+    result
+}
+
 #[tauri::command]
 pub async fn stop_remote(state: tauri::State<'_, Remote>) -> AppResult<()> {
     state.stop(false).await;
@@ -385,6 +437,7 @@ pub async fn start_remote(
         startup,
         secret,
         open_confirmed: (old.open_confirmed && old.root == expected_root) || confirmed,
+        activation: Config::current_activation()?,
         root: expected_root,
     };
     state.start(Some(config), false).await

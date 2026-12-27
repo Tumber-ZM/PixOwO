@@ -109,6 +109,14 @@ fn preflight(ctx: &LibraryContext) -> AppResult<()> {
 }
 
 pub(crate) fn activate(d: &DevicePaths, expected: Selection, target: Uuid) -> AppResult<Selection> {
+    activate_with_root(d, expected, target).map(|(s, _)| s)
+}
+
+pub(super) fn activate_with_root(
+    d: &DevicePaths,
+    expected: Selection,
+    target: Uuid,
+) -> AppResult<(Selection, std::path::PathBuf)> {
     let _exclusive = upgrade::lock(d)?;
     let reg = Registry::load(d).map_err(catalog::registry_error)?;
     if reg.selection() != expected {
@@ -147,8 +155,10 @@ pub(crate) fn activate(d: &DevicePaths, expected: Selection, target: Uuid) -> Ap
         other => return Err(catalog::issue(other)),
     };
     preflight(&ctx)?;
-    Registry::select_registered(d, expected, &ctx, super::new_id()?)
-        .map_err(catalog::registry_error)
+    let root = dunce::simplified(ctx.root()).to_owned();
+    let selection = Registry::select_registered(d, expected, &ctx, super::new_id()?)
+        .map_err(catalog::registry_error)?;
+    Ok((selection, root))
 }
 
 #[cfg(test)]

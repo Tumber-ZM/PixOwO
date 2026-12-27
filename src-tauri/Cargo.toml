@@ -28,6 +28,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "def
 tokio = { version = "1", features = ["time", "fs", "sync", "net", "io-util"] }
 httparse = "1"
 http-range = "0.1"
+percent-encoding = "2"
 getrandom = "0.3"
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

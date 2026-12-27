@@ -1,5 +1,6 @@
 pub(crate) mod catalog;
 pub(crate) mod convert;
+pub(crate) mod desktop;
 pub(crate) mod media;
 pub(crate) mod probe;
 pub(crate) mod registry;

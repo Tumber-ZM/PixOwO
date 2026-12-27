@@ -1,4 +1,4 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { localMediaSrc as convertFileSrc } from "../../lib/ipc";
 import { UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 

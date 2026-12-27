@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { localMediaSrc as convertFileSrc } from "../../lib/ipc";
 
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { useUi } from "../../stores/ui";

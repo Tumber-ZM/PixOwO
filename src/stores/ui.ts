@@ -194,6 +194,8 @@ interface UiState {
   onlineAuthor: { id: number; name: string; source: OnlineViewKey } | null;
   /** 本次运行内的在线下载进度 */
   onlineDownloads: OnlineDownloadTask[];
+  downloadLibrary: string | null;
+  otherDownloads: Record<string, OnlineDownloadTask[]>;
   setMode: (mode: AppMode) => void;
   setOnlineView: (view: OnlineViewKey) => void;
   submitOnlineQuery: (query: SearchQuery) => void;
@@ -353,6 +355,8 @@ export const useUi = create<UiState>()(
       onlineSearchEnd: "",
       onlineAuthor: null,
       onlineDownloads: [],
+      downloadLibrary: null,
+      otherDownloads: {},
       pauseHistory: false,
       setPauseHistory: (pauseHistory) => set({ pauseHistory }),
       wheelPages: false,
@@ -627,6 +631,8 @@ export const useUi = create<UiState>()(
         onlineAuthorMatch: state.onlineAuthorMatch,
         onlineSearchTarget: state.onlineSearchTarget,
         onlineRankModes: state.onlineRankModes,
+        downloadLibrary: state.downloadLibrary,
+        otherDownloads: state.otherDownloads,
         onlineDownloads: state.onlineDownloads.map((task): OnlineDownloadTask => ({
           ...task,
           control: undefined,
@@ -637,3 +643,19 @@ export const useUi = create<UiState>()(
     },
   ),
 );
+
+// Restore only this library's rows before any download components mount.
+export function bindDownloadLibrary(id: string | null, upgraded = false) {
+  const key = id ?? "legacy";
+  const state = useUi.getState();
+  const prior = state.downloadLibrary;
+  if (prior === key) return;
+  if (!prior || (upgraded && prior === "legacy")) {
+    useUi.setState({ downloadLibrary: key, ...(prior ? { mode: "local" as const } : {}) });
+    return;
+  }
+  const otherDownloads = { ...state.otherDownloads, [prior]: state.onlineDownloads };
+  const onlineDownloads = otherDownloads[key] ?? [];
+  delete otherDownloads[key];
+  useUi.setState({ downloadLibrary: key, otherDownloads, onlineDownloads, mode: "local", view: "gallery" });
+}

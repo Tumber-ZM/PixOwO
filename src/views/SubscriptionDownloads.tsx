@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { localMediaSrc as convertFileSrc } from "../lib/ipc";
 import { Download, FolderOpen, Loader2, RotateCw, Trash2, Check, CircleAlert, Clock, CircleX } from "lucide-react";
 import { Button } from "../components/settings/Controls";
 import { Badge } from "../components/shadcn/badge";

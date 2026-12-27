@@ -1,9 +1,11 @@
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 
 import type { AppError } from "../types/ipc";
 
 /** command 名唯一真源。T08 用 scripts/check-ipc.mjs 与 Rust 侧求差。 */
 export const CMD = {
+  librarySession: "library_session",
+  librarySwitch: "library_switch",
   startRemote: "start_remote",
   remoteOptions: "remote_options",
   remoteStartup: "remote_startup",
@@ -129,18 +131,53 @@ export const EVENT = {
   trayNotice: "tray-notice",
 } as const;
 
+let token = "";
+let pending = 0;
+let switching = false;
+
+export async function initLibrarySession() {
+  if (!("__TAURI_INTERNALS__" in window)) return null;
+  const info = await invoke<{ token: string; selection: Selection | null }>(CMD.librarySession);
+  token = info.token;
+  return info.selection;
+}
+
+export function localMediaSrc(path: string) {
+  return convertFileSrc(path, "pixmedia") + "?session=" + token;
+}
+
+export type Selection = { id: string | null; activation: string | null };
+
+// One desktop webview owns all application calls. Stop accepting calls before
+// dispatching the switch and keep the old document frozen until it unloads.
+export async function switchSession(expected: Selection, target: string, stopSharing: boolean) {
+  if (!token || switching || pending) throw new Error("图库有操作尚未完成，请稍后重试");
+  switching = true;
+  try {
+    await invoke<void>(CMD.librarySwitch, { expected, target, token, stopSharing },
+      { headers: { "x-pixowo-session": token } });
+  } catch (error) {
+    switching = false;
+    throw error;
+  }
+}
+
 /**
  * `invoke` 抛出来的不是 `Error` 实例而是 `{ code, message }` 对象，
  * 这里统一归一，调用方只需要 catch `AppError`。
  */
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (switching) throw { code: "LIBRARY_BUSY", message: "正在切换图库" } satisfies AppError;
+  pending++;
   try {
-    return await invoke<T>(cmd, args);
+    return await invoke<T>(cmd, args, token ? { headers: { "x-pixowo-session": token } } : undefined);
   } catch (error) {
     if (error && typeof error === "object" && "code" in error) {
       throw error as AppError;
     }
     throw { code: "INTERNAL", message: String(error) } satisfies AppError;
+  } finally {
+    pending--;
   }
 }
 

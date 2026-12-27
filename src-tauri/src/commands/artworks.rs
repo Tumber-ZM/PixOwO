@@ -441,10 +441,10 @@ pub fn get_artwork(app: tauri::AppHandle, artwork_id: i64) -> AppResult<ArtworkD
     let conn = open_library()?;
     let detail = get_artwork_with(&conn, artwork_id)?;
     if let Ok(root) = MediaRoot::configured() {
-        let scope = app.asset_protocol_scope();
+        let scope = app.state::<crate::library::desktop::Desktop>();
         for path in detail.images.iter().map(|i| &i.path).chain(detail.local_path.iter()) {
             if let Some(file) = root.existing(Path::new(path)) {
-                let _ = scope.allow_file(file);
+                scope.grant(file);
             }
         }
     }
@@ -484,7 +484,7 @@ fn apply_thumbnail_paths(app: &tauri::AppHandle, page: &mut Page<ArtworkCard>) {
         if let Some(candidate) = super::thumbnails::existing_cover(&dir, card.pixiv_id) {
             card.cover_path = Some(candidate.to_string_lossy().to_string());
         } else if let Some(file) = card.cover_path.as_deref().and_then(|p| root.get_or_init(|| MediaRoot::configured().ok()).as_ref()?.existing(Path::new(p))) {
-            let _ = app.asset_protocol_scope().allow_file(file);
+            app.state::<crate::library::desktop::Desktop>().grant(file);
         } else {
             card.cover_path = None;
         }

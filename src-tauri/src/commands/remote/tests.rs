@@ -329,3 +329,11 @@ fn cancel_start_and_shutdown_prevent_late_restore() {
 fn unconfirmed_access_fails_before_loading() {
     assert!(Config::default().validate().is_err());
 }
+
+#[test]
+fn switch_invalidates_saved_share_even_on_return_to_same_folder(){
+    let original=Config{root:"A".into(),startup:true,open_confirmed:true,..Config::default()};
+    assert!(original.clone().restrict_to(None).startup);
+    let switched=original.restrict_to(Some(uuid::Uuid::from_u128(7)));
+    assert!(!switched.startup && !switched.open_confirmed && switched.root.is_empty());
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { localMediaSrc as convertFileSrc } from "../lib/ipc";
 import { Tag as TagIcon } from "lucide-react";
 
 import { CoverImage } from "../components/common/CoverImage";

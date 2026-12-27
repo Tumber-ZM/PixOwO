@@ -3,7 +3,7 @@ mod commands;
 mod ipc_contract;
 mod db;
 mod error;
-// Runtime reads an activated registry. Upgrade and switching IPC remain disabled.
+// Library registration, activation and desktop access controls.
 #[allow(dead_code)]
 mod library;
 pub mod logging;
@@ -50,6 +50,8 @@ pub fn run() {
                 )
                 .build(),
         )
+        .manage(library::desktop::Desktop::default())
+        .register_asynchronous_uri_scheme_protocol("pixmedia", library::desktop::protocol)
         .manage(commands::task::TaskRegistry::default())
         .manage(commands::remote::Remote::default())
         .manage(commands::StartupNotice::default())
@@ -126,7 +128,9 @@ pub fn run() {
             commands::tray::start_status_loop(app.handle());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(library::desktop::route(tauri::generate_handler![
+            library::desktop::library_session,
+            commands::remote::library_switch,
             commands::tray::take_tray_notices,
             commands::remote::start_remote,
             commands::remote::remote_options,
@@ -238,7 +242,7 @@ pub fn run() {
             commands::take_startup_notice,
             commands::subs::repair_incomplete_images,
             commands::update::check_update,
-        ])
+        ]))
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_app, event| {
@@ -258,20 +262,13 @@ pub(crate) fn allow_image_dir(app: &tauri::AppHandle) {
     if let Ok(data) = platform::paths::data_dir() {
         let scope = app.asset_protocol_scope();
         let _ = scope.forbid_file(data.join(commands::settings::SETTINGS_FILE_NAME));
-        for dir in ["thumbnails", "avatars", commands::online::CACHE_DIR_NAME] {
-            let path = if dir == commands::online::CACHE_DIR_NAME {
-                data.join(dir)
-            } else if let Ok(library) = platform::paths::library_data_dir() {
-                library.join(dir)
-            } else {
-                continue;
-            };
-            if library::probe::entry(&path).is_ok() {
-                let _ = scope.allow_directory(path, true);
-            }
+        // Only the device-wide online cache uses the permanent asset scope.
+        let path=data.join(commands::online::CACHE_DIR_NAME);
+        if library::probe::entry(&path).is_ok() {
+            let _ = scope.allow_directory(path,true);
         }
     }
-    // Original media is granted per validated file by commands::artworks.
+    app.state::<library::desktop::Desktop>().refresh();
 }
 
 /// 便携版首次导入旧配置时先加密凭据，避免在新目录中留下明文副本。

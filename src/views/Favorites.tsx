@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { localMediaSrc as convertFileSrc } from "../lib/ipc";
 import { Heart, Plus, Search } from "lucide-react";
 
 import { CoverImage } from "../components/common/CoverImage";
@@ -27,7 +27,6 @@ export function Favorites() {
   const setPageSearch = useUi((state) => state.setPageSearch);
   const active = useUi((state) => state.mode === "local" && state.view === "favorites");
   const refreshSignal = useUi((state) => state.viewActivate.favorites);
-  // 整库被替换（恢复备份等）后已访问收藏夹必须重取；普通写操作不再影响列表
   const libraryEpoch = useUi((state) => state.libraryEpoch);
   const [rows, setRows] = useState<FavoriteRow[]>([]);
   const [covers, setCovers] = useState<Record<number, ArtworkCover[]>>({});
@@ -35,8 +34,6 @@ export function Favorites() {
   const [error, setError] = useState<string | null>(null);
   const [current, setCurrent] = useState<CurrentFavorite | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [requestKey, setRequestKey] = useState<string | null>(null);
-  const loadedKey = useRef<string | null>(null);
   const lastRefresh = useRef(refreshSignal);
   const rememberScroll = useSubpageScroll(current !== null);
   const scrollToTop = useScrollToTop();
@@ -74,45 +71,38 @@ export function Favorites() {
     setRefreshKey((key) => key + 1);
   }, [current, refreshSignal, scrollToTop]);
 
-  const listKey = `${refreshKey}|${libraryEpoch}`;
-
-  // 回到前台且查询变了才排加载；离开页面前的请求继续结算，回来不重发
+  // 页面会保留挂载，其他页面也能修改收藏。每次回到列表时更新，保留旧卡片和滚动位置。
+  const listVisible = active && current === null && !pendingFavorite;
   useEffect(() => {
-    if (!active || current !== null || loadedKey.current === listKey) return;
-    loadedKey.current = listKey;
-    setRequestKey(listKey);
-  }, [active, current, listKey]);
-
-  // 请求对应的查询仍是当前查询时执行；查询变化会先 cleanup 作废旧请求
-  useEffect(() => {
-    if (!requestKey || requestKey !== listKey) return undefined;
-    let cancelled = false;
     setLoading(true);
+  }, [libraryEpoch]);
+
+  useEffect(() => {
+    if (!listVisible) return;
+    let cancelled = false;
 
     call<FavoriteRow[]>(CMD.listFavorites)
       .then(async (favorites) => {
         if (cancelled) return;
-        setRows(favorites);
-        setError(null);
-
-        // 封面单独拉，收藏夹数量很少，逐个取 4 张可接受
+        const nextCovers: Record<number, ArtworkCover[]> = {};
         for (const favorite of favorites) {
+          if (!favorite.artwork_count) continue;
           const page = await call<Page<ArtworkCard>>(CMD.listArtworks, {
             query: { favorite_id: favorite.id, page_size: 4 },
           }).catch(() => null);
-          if (cancelled || !page) continue;
-          setCovers((previous) => ({
-            ...previous,
-            [favorite.id]: page.items.flatMap(({ cover_path, is_r18 }) =>
-              cover_path ? [{ path: cover_path, is_r18 }] : [],
-            ),
-          }));
+          if (cancelled) return;
+          if (!page) continue;
+          nextCovers[favorite.id] = page.items.flatMap(({ cover_path, is_r18 }) =>
+            cover_path ? [{ path: cover_path, is_r18 }] : [],
+          );
         }
+        // 数量与封面一同替换，清空或删除收藏夹后不再沿用旧封面。
+        setRows(favorites);
+        setCovers(nextCovers);
+        setError(null);
       })
       .catch((reason: unknown) => {
-        if (cancelled) return;
-        setError(isAppError(reason) ? reason.message : String(reason));
-        // 失败后不自动重试：重新点侧栏项或做一次收藏夹操作才会再取
+        if (!cancelled) setError(isAppError(reason) ? reason.message : String(reason));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -121,7 +111,7 @@ export function Favorites() {
     return () => {
       cancelled = true;
     };
-  }, [requestKey, listKey]);
+  }, [listVisible, refreshKey, libraryEpoch]);
 
   const create = async () => {
     setBusy(true);

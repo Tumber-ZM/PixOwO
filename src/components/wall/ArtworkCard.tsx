@@ -1,4 +1,4 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { localMediaSrc as convertFileSrc } from "../../lib/ipc";
 import { Star, Trash2 } from "lucide-react";
 import { memo, type MouseEvent } from "react";
 
