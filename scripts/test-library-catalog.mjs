@@ -14,6 +14,7 @@ const find=s=>document.querySelector(s);
 const text=t=>document.body.innerText.includes(t);
 const rows=[{id:"a",name:"主图库",root:"D:/A",active:true,counts:{works:94,images:145,authors:74}},
   {id:"x",root:"E:/archive/"+"long".repeat(45),active:false,error:"目录未连接或已移动"}];
+let opened;
 const attempts=[],selection={id:"a",activation:"first"};
 let chosen="D:/B", writes=0, duplicate=true;
 window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
@@ -25,6 +26,10 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
     throw {code:"BUSY",message:"图库忙碌"};
   }
   if(cmd==="pick_directory")return chosen;
+  if(cmd==="open_in_folder"){opened=args.path;return;}
+  if(cmd==="library_rename"){rows.find(r=>r.id===args.id).name=args.name;return;}
+  if(cmd==="library_relocate"){rows.find(r=>r.id===args.id).root=args.root;return;}
+  if(cmd==="library_detach"){rows.splice(rows.findIndex(r=>r.id===args.id),1);return;}
   if(cmd==="library_create"){
     check(args.name==="第二图库"&&args.root==="D:/B","创建参数错误");
     rows.push({id:"b",root:args.root,name:args.name,active:false});
@@ -89,6 +94,43 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
  await until(()=>text("图库忙碌"));
  check(attempts.length===3 && attempts[2].stopSharing && attempts.every(a=>a.target==="b" && a.expected.activation==="first"),"共享确认参数错误");
  check(switches()[0].getAttribute("aria-checked")==="true" && !target().disabled,"切换失败未保留当前库");
+ const menu=name=>find('button[aria-label="管理图库 '+name+'"]');
+ const action=(name,label)=>{
+   menu(name).click();
+   const item=[...document.getElementById(menu(name).getAttribute("popovertarget")).querySelectorAll("button")].find(b=>b.textContent===label);
+   check(!item.disabled,"不应禁用 "+label);
+   item.click();
+ };
+ menu("主图库").click();
+ check(document.querySelector(".action-menu:popover-open [data-danger=true]").disabled,"允许移除当前图库");
+ menu("主图库").click();
+ action("第二图库","打开图库目录");
+ await until(()=>opened==="D:/B" && !text("图库忙碌") && !target().disabled);
+ action("第二图库","重命名");
+ await until(()=>button("保存名称"));
+ const field=find('input[aria-label="图库显示名称"]');
+ check(button("保存名称").disabled,"未修改名称时允许提交");
+ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(field," 新名称 ");
+ field.dispatchEvent(new Event("input",{bubbles:true}));
+ await until(()=>!button("保存名称").disabled);
+ button("保存名称").click();
+ await until(()=>menu("新名称") && !target().disabled);
+ chosen="F:/Moved";
+ action("新名称","重新定位");
+ await until(()=>button("确认定位"));
+ check(text("D:/B") && text(chosen),"没有同时显示新旧位置");
+ button("确认定位").click();
+ await until(()=>!button("确认定位") && text(chosen) && !target().disabled);
+ action("新名称","移除图库");
+ await until(()=>button("确认移除"));
+ button("取消").click();
+ await until(()=>!button("确认移除"));
+ check(rows.length===4,"取消后仍移除了图库");
+ action("新名称","移除图库");
+ await until(()=>button("确认移除"));
+ button("确认移除").click();
+ await until(()=>text("已登记图库 · 3") && !menu("新名称"));
+ check(rows[0].active && !rows.some(row=>row.id==="b"),"移除目标错误");
  const general=legacy=><GeneralSection legacyDirectory={legacy} dir="D:/A" onDirChange={()=>{}} ugoiraWebm={false} ffmpegDir=""/>;
  view.render(general(true));
  await until(()=>find('[aria-label="本地图片位置"]'));

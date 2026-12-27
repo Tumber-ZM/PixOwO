@@ -47,7 +47,7 @@ pub(crate) fn active(device: &DevicePaths) -> AppResult<Option<Active>> {
     Ok(Some(Active {
         root,
         id,
-        name: context.name().to_owned(),
+        name: registry.display_name(id).unwrap_or(context.name()).to_owned(),
     }))
 }
 

@@ -378,6 +378,7 @@ pub(crate) async fn library_switch(
     target: uuid::Uuid,
     token: String,
     stop_sharing: bool,
+    relocation: Option<std::path::PathBuf>,
 ) -> AppResult<()> {
     use crate::library::desktop::Desktop;
     use tauri::Manager;
@@ -392,7 +393,7 @@ pub(crate) async fn library_switch(
     control.touched = true;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let d = paths::DevicePaths(paths::data_dir()?);
-        app.state::<Desktop>().switch(&d, &token, expected, target)
+        app.state::<Desktop>().switch(&d, &token, expected, target, relocation.as_deref())
     })
     .await
     .map_err(|_| AppError::internal("切换中断，请重新加载窗口"))?;

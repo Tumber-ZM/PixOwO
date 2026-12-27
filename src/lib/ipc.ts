@@ -43,6 +43,9 @@ export const CMD = {
   defaultScanRoot: "default_scan_root",
   pickFile: "pick_file",
   libraryList: "library_list",
+  libraryRename: "library_rename",
+  libraryDetach: "library_detach",
+  libraryRelocate: "library_relocate",
   libraryCreate: "library_create",
   libraryAdd: "library_add",
   libraryUpgradeStatus: "library_upgrade_status",
@@ -150,11 +153,11 @@ export type Selection = { id: string | null; activation: string | null };
 
 // One desktop webview owns all application calls. Stop accepting calls before
 // dispatching the switch and keep the old document frozen until it unloads.
-export async function switchSession(expected: Selection, target: string, stopSharing: boolean) {
+export async function switchSession(expected: Selection, target: string, stopSharing: boolean, relocation?: string) {
   if (!token || switching || pending) throw new Error("图库有操作尚未完成，请稍后重试");
   switching = true;
   try {
-    await invoke<void>(CMD.librarySwitch, { expected, target, token, stopSharing },
+    await invoke<void>(CMD.librarySwitch, { expected, target, token, stopSharing, relocation },
       { headers: { "x-pixowo-session": token } });
   } catch (error) {
     switching = false;

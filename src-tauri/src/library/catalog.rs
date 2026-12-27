@@ -76,7 +76,7 @@ fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
             root: dunce::simplified(path).to_owned(),
             active,
             selection: reg.selection(),
-            name: None,
+            name: reg.display_name(id).map(str::to_owned),
             counts: None,
             error: None,
         };
@@ -90,7 +90,7 @@ fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
                 Probe::Ready(c) => c,
                 other => return Err(issue(other)),
             };
-            row.name = Some(ctx.name().to_owned());
+            row.name.get_or_insert_with(|| ctx.name().to_owned());
             if active {
                 let conn = db::open(&row.root.join(".pixowo/library.db"))?;
                 counts(&conn)
@@ -146,11 +146,16 @@ pub(super) fn validate(ctx: &LibraryContext) -> AppResult<()> {
     Ok(())
 }
 
-pub(super) fn create(root: &Path, name: &str) -> AppResult<Uuid> {
+fn checked_name(name: &str) -> AppResult<&str> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
         return Err(AppError::invalid("图库名称应为 1 至 64 个可见字符"));
     }
+    Ok(name)
+}
+
+pub(super) fn create(root: &Path, name: &str) -> AppResult<Uuid> {
+    let name = checked_name(name)?;
     if fs::read_dir(root)?.next().transpose()?.is_some() {
         return Err(AppError::invalid(
             "新图库需要空目录，已有图库请使用「添加已有图库」",
@@ -190,6 +195,12 @@ fn register(
     name: Option<&str>,
     legacy: Option<&Path>,
 ) -> AppResult<Uuid> {
+    let _lock = catalog_lock(d)?;
+    check_root(d, root, legacy, None)?;
+    register_checked(d, root, name)
+}
+
+fn catalog_lock(d: &DevicePaths) -> AppResult<fs::File> {
     probe::entry(&d.0.join("catalog.lock"))?;
     let lock = fs::File::options()
         .create(true)
@@ -198,6 +209,15 @@ fn register(
         .open(d.0.join("catalog.lock"))?;
     lock.try_lock()
         .map_err(|_| AppError::invalid("正在登记图库，请稍后重试"))?;
+    Ok(lock)
+}
+
+pub(super) fn check_root(
+    d: &DevicePaths,
+    root: &Path,
+    legacy: Option<&Path>,
+    replacing: Option<Uuid>,
+) -> AppResult<()> {
     MediaRoot::new(root)?;
     for part in root.ancestors() {
         if !probe::entry(part)?.is_some_and(|m| m.is_dir()) {
@@ -213,12 +233,21 @@ fn register(
     if device.starts_with(&key) || key.starts_with(&device) {
         return Err(AppError::invalid("图库目录不能与设备数据目录重叠"));
     }
-    for other in reg.entries().map(|(_, path)| path).chain(legacy) {
+    for other in reg
+        .entries()
+        .filter(|(id, _)| Some(*id) != replacing)
+        .map(|(_, path)| path)
+        .chain(legacy)
+    {
         let other = registry::key(other).map_err(registry_error)?;
         if key.starts_with(&other) || other.starts_with(&key) {
             return Err(registry_error(registry::Error::Overlap));
         }
     }
+    Ok(())
+}
+
+fn register_checked(d: &DevicePaths, root: &Path, name: Option<&str>) -> AppResult<Uuid> {
     let expected = if let Some(name) = name {
         Some(create(root, name)?)
     } else {
@@ -244,15 +273,59 @@ fn register(
     })
 }
 
+fn legacy_root(d: &DevicePaths) -> AppResult<Option<PathBuf>> {
+    if runtime::active(d)?.is_none() {
+        return Ok(settings::image_source_dir()?.map(PathBuf::from));
+    }
+    Ok(None)
+}
+
 fn add(root: PathBuf, name: Option<String>) -> AppResult<Uuid> {
     let _lease = runtime::hold_current()?;
     let d = DevicePaths(paths::data_dir()?);
-    let legacy = if runtime::active(&d)?.is_none() {
-        settings::image_source_dir()?.map(PathBuf::from)
-    } else {
-        None
-    };
+    let legacy = legacy_root(&d)?;
     register(&d, &root, name.as_deref(), legacy.as_deref())
+}
+
+fn relocate(d: &DevicePaths, id: Uuid, root: &Path, legacy: Option<&Path>) -> AppResult<()> {
+    let _lock = catalog_lock(d)?;
+    check_root(d, root, legacy, Some(id))?;
+    let ctx = match probe::inspect(root, Some(id)) {
+        Probe::Ready(ctx) => ctx,
+        other => return Err(issue(other)),
+    };
+    validate(&ctx)?;
+    Registry::relocate(d, id, root).map_err(registry_error)
+}
+
+#[tauri::command]
+pub(crate) async fn library_relocate(id: Uuid, root: PathBuf) -> AppResult<()> {
+    super::worker(move || {
+        let _lease = runtime::hold_current()?;
+        let d = DevicePaths(paths::data_dir()?);
+        relocate(&d, id, &root, legacy_root(&d)?.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn library_rename(id: Uuid, name: String) -> AppResult<()> {
+    super::worker(move || {
+        let _lease = runtime::hold_current()?;
+        let d = DevicePaths(paths::data_dir()?);
+        Registry::rename(&d, id, checked_name(&name)?.to_owned()).map_err(registry_error)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn library_detach(id: Uuid) -> AppResult<()> {
+    super::worker(move || {
+        let _lease = runtime::hold_current()?;
+        let d = DevicePaths(paths::data_dir()?);
+        Registry::detach(&d, id).map_err(registry_error)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -292,6 +365,48 @@ mod tests {
         fs::create_dir(&p).unwrap();
         p
     }
+    #[test]
+    fn maintain_libraries_without_moving_or_deleting_files() -> AppResult<()> {
+        use super::super::switching::{activate, activate_with_root};
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path();
+        let d = DevicePaths(folder(base, "device"));
+        let a = folder(base, "A");
+        let b = folder(base, "B");
+        let first = register(&d, &a, Some("A"), None)?;
+        let second = register(&d, &b, Some("B"), None)?;
+        let selected = activate(&d, list(&d)?[0].selection, first)?;
+        assert!(Registry::detach(&d, first).is_err());
+        assert!(checked_name("  ").is_err());
+        Registry::rename(&d, first, "Custom".into()).unwrap();
+        assert_eq!(runtime::active(&d)?.unwrap().name, "Custom");
+        let before = fs::read(d.registry())?;
+        assert!(relocate(&d, second, &a, None).is_err());
+        let wrong = folder(base, "wrong");
+        create(&wrong, "wrong")?;
+        assert!(relocate(&d, second, &wrong, None).is_err());
+        assert!(activate_with_root(&d, selected, first, Some(&wrong)).is_err());
+        assert_eq!(fs::read(d.registry())?, before);
+        let moved = base.join("moved");
+        fs::rename(a, &moved)?;
+        assert!(relocate(&d, first, &moved, None).is_err());
+        let (next, _) = activate_with_root(&d, selected, first, Some(&moved))?;
+        assert_ne!(next, selected);
+        assert_eq!(runtime::active(&d)?.unwrap().name, "Custom");
+        let moved_b = base.join("moved-b");
+        fs::rename(b, &moved_b)?;
+        relocate(&d, second, &moved_b, None)?;
+        let manifest = moved_b.join(".pixowo/library.json");
+        let original = fs::read(&manifest)?;
+        Registry::rename(&d, second, "Local".into()).unwrap();
+        assert_eq!(list(&d)?[1].name.as_deref(), Some("Local"));
+        Registry::detach(&d, second).unwrap();
+        assert_eq!(fs::read(manifest)?, original);
+        assert_eq!(register(&d, &moved_b, None, None)?, second);
+        assert_eq!(list(&d)?[1].name.as_deref(), Some("B"));
+        Ok(())
+    }
+
     #[test]
     fn activation_keeps_registration_order() -> AppResult<()> {
         let tmp = tempfile::tempdir()?;

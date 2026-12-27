@@ -618,7 +618,22 @@ fn apply_web_login(
 
 #[tauri::command]
 pub fn get_settings() -> AppResult<SettingsView> {
-    view()
+    // Allow the settings UI to repair a moved active library. Never fall back
+    // to the legacy directory or grant any media access from this snapshot.
+    view().or_else(|error| {
+        let device = paths::DevicePaths(paths::data_dir()?);
+        let Ok(registry) = crate::library::registry::Registry::load(&device) else {
+            return Err(error);
+        };
+        let Some(id) = registry.active_id() else {
+            return Err(error);
+        };
+        let _guard = lock_settings_io();
+        let mut snapshot = to_view(&read_file()?);
+        snapshot.active_library_id = Some(id.to_string());
+        snapshot.image_source_dir = None;
+        Ok(snapshot)
+    })
 }
 
 fn apply_online_content_filters(

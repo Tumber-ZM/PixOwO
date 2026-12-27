@@ -15,7 +15,7 @@ use crate::{
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::{fs, path::Path};
 use uuid::Uuid;
 
 /// The activation changes even on a round trip A -> B -> A. Pre-switch
@@ -109,13 +109,14 @@ fn preflight(ctx: &LibraryContext) -> AppResult<()> {
 }
 
 pub(crate) fn activate(d: &DevicePaths, expected: Selection, target: Uuid) -> AppResult<Selection> {
-    activate_with_root(d, expected, target).map(|(s, _)| s)
+    activate_with_root(d, expected, target, None).map(|(s, _)| s)
 }
 
 pub(super) fn activate_with_root(
     d: &DevicePaths,
     expected: Selection,
     target: Uuid,
+    relocation: Option<&Path>,
 ) -> AppResult<(Selection, std::path::PathBuf)> {
     let _exclusive = upgrade::lock(d)?;
     let reg = Registry::load(d).map_err(catalog::registry_error)?;
@@ -136,7 +137,7 @@ pub(super) fn activate_with_root(
         }
         require_empty_legacy(d)?;
     }
-    if expected.id == Some(target) {
+    if expected.id == Some(target) && relocation.is_none() {
         return Err(AppError::invalid("该图库已经启用"));
     }
     let registered = reg
@@ -144,20 +145,31 @@ pub(super) fn activate_with_root(
         .find(|(id, _)| *id == target)
         .map(|(_, p)| p)
         .ok_or_else(|| AppError::invalid("目标图库未登记，请重新加载列表"))?;
+    if let Some(root) = relocation {
+        if expected.id != Some(target) {
+            return Err(stale());
+        }
+        catalog::check_root(d, root, None, Some(target))?;
+    }
     // A root could have been replaced with a junction since registration.
-    for part in registered.ancestors() {
+    for part in relocation.unwrap_or(registered).ancestors() {
         if !probe::entry(part)?.is_some_and(|m| m.is_dir()) {
             return Err(catalog::issue(Probe::Offline));
         }
     }
-    let ctx = match reg.status(target).map_err(catalog::registry_error)? {
+    let status = match relocation {
+        Some(root) => probe::inspect(root, Some(target)),
+        None => reg.status(target).map_err(catalog::registry_error)?,
+    };
+    let ctx = match status {
         Probe::Ready(ctx) => ctx,
         other => return Err(catalog::issue(other)),
     };
     preflight(&ctx)?;
     let root = dunce::simplified(ctx.root()).to_owned();
-    let selection = Registry::select_registered(d, expected, &ctx, super::new_id()?)
-        .map_err(catalog::registry_error)?;
+    let selection =
+        Registry::select_registered(d, expected, &ctx, super::new_id()?, relocation.is_some())
+            .map_err(catalog::registry_error)?;
     Ok((selection, root))
 }
 

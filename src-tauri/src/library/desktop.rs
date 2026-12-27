@@ -65,13 +65,14 @@ impl Desktop {
         token: &str,
         expected: Selection,
         target: Uuid,
+        relocation: Option<&Path>,
     ) -> AppResult<()> {
         let mut state = self.0.try_write().map_err(|_| busy())?;
         if state.token.is_empty() || state.token != token {
             return Err(stale());
         }
         let next = super::new_id()?.to_string();
-        let (_, root) = switching::activate_with_root(d, expected, target)?;
+        let (_, root) = switching::activate_with_root(d, expected, target, relocation)?;
         // No fallible work after the atomic registry replacement.
         *state = Access {
             token: next,
@@ -274,7 +275,7 @@ mod tests {
         let access = Desktop::default();
         access.0.write().unwrap().token = "initial".into();
         let token = || access.0.read().unwrap().token.clone();
-        let select = |id| access.switch(&d, &token(), Selection::read(&d).unwrap(), id);
+        let select = |id| access.switch(&d, &token(), Selection::read(&d).unwrap(), id, None);
         let allowed = |file: &Path, key: &str| serve(&access, request(file, key, None)).is_some();
         select(a)?;
         let first = token();

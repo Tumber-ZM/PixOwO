@@ -26,7 +26,9 @@ pub(crate) enum Error {
     Overlap,
     #[error("图库选择已变化，请刷新后再试")]
     Stale,
-    #[error("unknown library ID")]
+    #[error("当前图库不能移除，请先切换到其他图库")]
+    Active,
+    #[error("图库未登记，请刷新后重试")]
     Unknown,
     #[error("library unavailable: {0:?}")]
     Unavailable(Probe),
@@ -46,6 +48,8 @@ struct Entry {
     id: Uuid,
     #[serde(rename = "type")]
     kind: Kind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    display_name: Option<String>,
     root: PathBuf,
 }
 
@@ -108,12 +112,19 @@ impl Registry {
         expected: super::switching::Selection,
         target: &super::LibraryContext,
         activation: Uuid,
+        relocate: bool,
     ) -> Result<super::switching::Selection> {
         Self::update(device, |reg| {
             if reg.selection() != expected {
                 return Err(Error::Stale);
             }
             let id = target.id();
+            if relocate {
+                if expected.id != Some(id) {
+                    return Err(Error::Stale);
+                }
+                reg.entry_mut(id)?.root = target.root().to_owned();
+            }
             match reg.status(id)? {
                 Probe::Ready(c) if &c == target => {}
                 Probe::Ready(_) => return Err(Error::Stale),
@@ -233,6 +244,7 @@ impl Registry {
                 reg.libraries.push(Entry {
                     id,
                     kind: Kind::Local,
+                    display_name: None,
                     root: context.root,
                 });
             }
@@ -274,19 +286,41 @@ impl Registry {
             reg.libraries.push(Entry {
                 id,
                 kind: Kind::Local,
+                display_name: None,
                 root: context.root,
             });
             Ok(id)
         })
     }
 
+    fn entry_mut(&mut self, id: Uuid) -> Result<&mut Entry> {
+        self.libraries
+            .iter_mut()
+            .find(|e| e.id == id)
+            .ok_or(Error::Unknown)
+    }
+
+    pub(super) fn display_name(&self, id: Uuid) -> Option<&str> {
+        self.libraries
+            .iter()
+            .find(|e| e.id == id)?
+            .display_name
+            .as_deref()
+    }
+
+    pub(super) fn rename(device: &DevicePaths, id: Uuid, name: String) -> Result<()> {
+        Self::update(device, |reg| {
+            reg.entry_mut(id)?.display_name = Some(name);
+            Ok(())
+        })
+    }
+
     pub(crate) fn relocate(device: &DevicePaths, id: Uuid, root: &Path) -> Result<()> {
         Self::update(device, |reg| {
-            let entry = reg
-                .libraries
-                .iter_mut()
-                .find(|e| e.id == id)
-                .ok_or(Error::Unknown)?;
+            if reg.active_id() == Some(id) {
+                return Err(Error::Stale);
+            }
+            let entry = reg.entry_mut(id)?;
             match probe::inspect(root, Some(id)) {
                 Probe::Ready(c) => entry.root = c.root,
                 other => return Err(Error::Unavailable(other)),
@@ -302,10 +336,10 @@ impl Registry {
                 .iter()
                 .position(|e| e.id == id)
                 .ok_or(Error::Unknown)?;
-            reg.libraries.remove(i);
             if reg.active_library_id == Some(id) {
-                reg.active_library_id = None;
+                return Err(Error::Active);
             }
+            reg.libraries.remove(i);
             Ok(())
         })
     }

@@ -140,15 +140,10 @@ fn offline_relocation_checks_identity_and_detach_preserves_data() {
     make(&other, 2);
     Registry::register(&d, &root).unwrap();
     Registry::register(&d, &other).unwrap();
-    Registry::update(&d, |reg| {
-        reg.active_library_id = Some(id);
-        Ok(())
-    })
-    .unwrap();
     fs::rename(&root, &moved).unwrap();
     let reg = Registry::load(&d).unwrap();
     assert_eq!(reg.status(id).unwrap(), Probe::Offline);
-    assert_eq!(reg.active_library_id, Some(id));
+    assert_eq!(reg.active_library_id, None);
     assert!(matches!(
         Registry::relocate(&d, id, &other),
         Err(Error::Unavailable(Probe::IdentityMismatch))

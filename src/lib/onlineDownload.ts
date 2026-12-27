@@ -21,10 +21,10 @@ let active: Attempt | undefined;
 let upgrading = false;
 
 // The Rust lock protects running transfers. Waiting and paused items only exist here.
-export async function switchLibrary(expected: Selection, target: string, stopSharing = false) {
+export async function switchLibrary(expected: Selection, target: string, stopSharing = false, relocation?: string) {
   const release = freezeForUpgrade();
   try {
-    await switchSession(expected, target, stopSharing);
+    await switchSession(expected, target, stopSharing, relocation);
   } catch (error) {
     release();
     throw error;
