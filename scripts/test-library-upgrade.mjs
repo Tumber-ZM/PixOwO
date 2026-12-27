@@ -64,7 +64,17 @@ window.__TAURI_INTERNALS__={
  await until(()=>button("开始升级"));
  check(document.body.innerText.includes("无法自动回退"),"缺少单向升级提示");
  check(button("开始升级").disabled,"未确认异常即放行");
- find('[role="switch"]').click();
+ const box=find(".upgrade-approval .checkbox-box");
+ const input=find('.upgrade-approval input[type="checkbox"]');
+ check(input && !input.checked && box.offsetWidth>=16 && box.offsetHeight>=16,"缺少可见确认框");
+ check(document.body.innerText.includes("请勾选确认后再开始升级"),"没有解释如何启用升级");
+ check(document.body.innerText.includes("缺失原图的作品") && document.body.innerText.includes("未归属资源会留在原处"),"异常处理说明不全");
+ box.click();
+ await until(()=>input.checked && !button("开始升级").disabled && box.querySelector("svg"));
+ find(".upgrade-approval strong").click();
+ await until(()=>!input.checked && button("开始升级").disabled);
+ check(!writes,"勾选操作触发了升级");
+ find(".upgrade-approval .checkbox-label span").click();
  await until(()=>!button("开始升级").disabled);
  button("开始升级").click();
  await until(()=>find("progress"));

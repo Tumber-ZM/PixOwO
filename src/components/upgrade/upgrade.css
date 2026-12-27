@@ -13,5 +13,11 @@
 .upgrade-body ul{max-height:174px;overflow:auto;overscroll-behavior:contain;border:1px solid var(--color-border);border-radius:8px;margin-top:5px}
 .upgrade-body li{justify-content:space-between;font-size:13px;padding:7px 10px}
 .upgrade-body li+li{border-top:1px solid var(--color-border)}
+.upgrade-approval .checkbox{display:flex;align-items:flex-start;gap:10px;padding:12px;border:1px solid var(--color-border);border-radius:10px;background:var(--color-surface-2)}
+.upgrade-approval .checkbox-box{margin-top:2px;border-color:var(--color-text-2)}
+.upgrade-approval .checkbox-label{display:grid;gap:3px;font-size:13px;line-height:20px;color:var(--color-text-2)}
+.upgrade-approval .checkbox-label strong{font-size:14px;font-weight:600}
+.upgrade-approval .checkbox:hover,.upgrade-approval .checkbox:focus-within{border-color:var(--color-accent-text)}
+.upgrade-approval .checkbox:has(input:checked){background:var(--color-accent-soft)}
 .upgrade-busy{display:grid;justify-items:center;gap:14px;padding:28px 0}
 .upgrade-busy progress{width:75%;height:6px;accent-color:var(--color-primary)}

@@ -7,7 +7,7 @@ import type { AccountView } from "../../types/ipc";
 import { Dialog } from "../dialog/Dialog";
 import { Input } from "../shadcn/input";
 import { Button } from "../shadcn/button";
-import { Switch } from "../shadcn/switch";
+import { Checkbox } from "../ui/Checkbox";
 import "./upgrade.css";
 
 const phases = {
@@ -182,10 +182,13 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
             <p>收藏订阅 {review.subscriptions} 条 · 下载记录 {review.downloads} 条。旧任务会暂停，升级后可指定执行账号。</p>
             <Files title="缺失的原图" files={review.missing}/>
             <Files title="未归属资源" files={review.unassigned}/>
-            {hasIssues && <label className="upgrade-line">
-              <Switch checked={approved} onCheckedChange={setApproved} aria-label="确认保留缺图记录和跳过未归属资源"/>
-              保留缺图记录，未归属资源留在原处，不复制进新图库。
-            </label>}
+            {hasIssues && <div className="upgrade-approval">
+              <Checkbox checked={approved} onChange={setApproved} label={<>
+                <strong>{approved ? "已确认处理方式" : "请勾选确认后再开始升级"}</strong>
+                {review.missing.length > 0 && <span>缺失原图的作品仍会保留记录。</span>}
+                {review.unassigned.length > 0 && <span>未归属资源会留在原处，不会复制到新图库。</span>}
+              </>}/>
+            </div>}
           </>}
           {active && data.recovery && <p className="text-xs break-all">升级前的数据库备份<br/>{data.recovery}</p>}
           {active && data.pending.length>0 && <>
