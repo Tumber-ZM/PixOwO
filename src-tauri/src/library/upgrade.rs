@@ -577,7 +577,7 @@ mod tests {
     const ID: Uuid = Uuid::from_u128(1337);
     const NAME: &str = "测试图库";
     fn fixture() -> (tempfile::TempDir, DevicePaths, PathBuf) {
-        let t = tempfile::tempdir().unwrap();
+        let t = crate::library::library_tempdir().unwrap();
         let d = DevicePaths(t.path().join("device"));
         let root = t.path().join("图片");
         fs::create_dir(&d.0).unwrap();

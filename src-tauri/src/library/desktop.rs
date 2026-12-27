@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn rotate_only_on_commit_and_never_reuse_old_grants() -> AppResult<()> {
-        let temp = tempfile::tempdir()?;
+        let temp = crate::library::library_tempdir()?;
         let d = DevicePaths(temp.path().join("device"));
         fs::create_dir(&d.0)?;
         let make = |name: &str| -> AppResult<_> {

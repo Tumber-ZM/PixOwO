@@ -170,7 +170,7 @@ mod tests {
     fn upgraded_gallery_runtime() {
         // Separate process because the device path is pinned on first access.
         let Some(folder) = std::env::var_os("PIXOWO_RUNTIME_FIXTURE") else {
-            let tmp = tempfile::tempdir().unwrap();
+            let tmp = crate::library::library_tempdir().unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",

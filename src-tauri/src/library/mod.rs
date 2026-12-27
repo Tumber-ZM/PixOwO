@@ -18,6 +18,14 @@ use uuid::Uuid;
 use crate::error::{AppError, AppResult};
 use crate::platform::paths::DB_FILE_NAME;
 
+#[cfg(test)]
+fn library_tempdir() -> std::io::Result<tempfile::TempDir> {
+    // Windows CI may supply an 8.3 TEMP alias. Match the registry's long paths
+    // before deriving fixture paths or passing them to child processes.
+    let base = std::env::temp_dir().canonicalize()?;
+    tempfile::tempdir_in(dunce::simplified(&base))
+}
+
 fn new_id() -> AppResult<Uuid> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| AppError::internal("无法生成图库编号"))?;

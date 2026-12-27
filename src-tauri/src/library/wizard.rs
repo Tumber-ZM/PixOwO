@@ -336,7 +336,7 @@ mod tests {
     fn restart_wizard_after_publication_and_archive() -> AppResult<()> {
         const KEY: &str = "PIXOWO_WIZARD_RESTART";
         let Some(step) = std::env::var_os(KEY) else {
-            let temp = tempfile::tempdir()?;
+            let temp = crate::library::library_tempdir()?;
             let folder = temp.path().join("device");
             fs::create_dir(&folder)?;
             for stage in ["publish", "resume", "active", "independent"] {
@@ -414,7 +414,7 @@ mod tests {
 
     #[test]
     fn review_binds_acknowledgement_to_source_and_issues() -> AppResult<()> {
-        let temp = tempfile::tempdir()?;
+        let temp = crate::library::library_tempdir()?;
         let d = DevicePaths(temp.path().join("device"));
         let root = temp.path().join("pictures");
         fs::create_dir_all(d.0.join("raw"))?;
