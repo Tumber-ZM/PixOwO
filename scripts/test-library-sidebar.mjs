@@ -24,11 +24,14 @@ const rows = [
   { id: "b", name: "测试图库", root: "E:/B", counts: { works: 3 } },
   { id: "c", root: "F:/C", error: "目录未连接或已移动" },
 ];
-let reads = 0, fail = false;
+let reads = 0, fail = false, finishStats;
 const switches = [];
 window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
   if (cmd === "library_session") return { token: "token", selection };
-  if (cmd === "get_stats") return { artworks: 92, images: 94, authors: 8 };
+  if (cmd === "get_stats") {
+    await new Promise(resolve => { finishStats = resolve; });
+    return { artworks: 92, images: 94, authors: 8 };
+  }
   if (cmd === "library_list") {
     if (args?.activeOnly) return rows.filter(row => row.active);
     reads++;
@@ -67,7 +70,12 @@ window.__TAURI_INTERNALS__ = { invoke: async (cmd, args) => {
   const [active, next, offline] = items();
   check(active.ariaCurrent === "true" && active.disabled && active.innerText.includes("92 件"), "当前库标记或数量错误");
   check(offline.disabled && offline.innerText.includes("离线"), "离线库可选");
+  // The picker can be ready before startup statistics finish on a large library.
   next.click();
+  await new Promise(resolve => setTimeout(resolve, 50));
+  check(switches.length === 0, "读取完成前切换了图库");
+  finishStats();
+  check(!useUi.getState().toasts.some(t => t.title === "切换图库失败"), "短暂的统计读取导致切换被拒绝");
   await until(() => button("停止共享并切换"));
   button("取消").click();
   await until(() => !button("取消"));

@@ -15,6 +15,7 @@ const categories: [CacheKind, string][] = [
 ];
 
 export interface StorageSectionProps {
+  legacyDirectory: boolean;
   sizes: DataSizes | null;
   cacheStats: OnlineCacheStats | null;
   cacheLimit: string;
@@ -33,6 +34,7 @@ export interface StorageSectionProps {
 
 /** 存储与备份：占用、缓存与数据包迁移。 */
 export function StorageSection({
+  legacyDirectory,
   sizes,
   cacheStats,
   cacheLimit,
@@ -101,7 +103,7 @@ export function StorageSection({
       <SectionCard title="备份与迁移">
         <Field
           label="导出数据包"
-          description="把数据库、缩略图、元数据打成一个 zip，换机器时导入即可还原。"
+          description="ZIP 包含数据库、缩略图和元数据。请另行备份原图。"
         >
           <Button
             className="shrink-0"
@@ -113,7 +115,9 @@ export function StorageSection({
         </Field>
         <Field
           label="导入数据包"
-          description="导入前会自动备份现有库；缩略图/元数据按同名合并覆盖。"
+          description={legacyDirectory
+            ? "导入旧版数据包前会备份当前数据库。"
+            : "仅可恢复当前图库的备份。导入前会备份当前数据库。"}
         >
           <Button
             variant="danger"
@@ -124,27 +128,33 @@ export function StorageSection({
             选择数据包…
           </Button>
         </Field>
-        <Field label="重新关联图片路径" description="图片搬家后按新位置重新关联">
-          <Button
-            className="shrink-0"
-            disabled={migrating}
-            onClick={onRelink}
+        {legacyDirectory ? <>
+          <Field label="重新关联图片路径" description="图片搬家后按新位置重新关联">
+            <Button
+              className="shrink-0"
+              disabled={migrating}
+              onClick={onRelink}
+            >
+              重新关联…
+            </Button>
+          </Field>
+          <Field
+            label="导入旧项目数据"
+            description="先选择旧项目所在目录，再复制其中的 archive.db、缩略图与元数据（旧目录只读）。"
           >
-            重新关联…
-          </Button>
-        </Field>
-        <Field
-          label="导入旧项目数据"
-          description="先选择旧项目所在目录，再复制其中的 archive.db、缩略图与元数据（旧目录只读）。"
-        >
-          <Button
-            className="shrink-0"
-            disabled={migrating}
-            onClick={onPickLegacySource}
-          >
-            选择目录…
-          </Button>
-        </Field>
+            <Button
+              className="shrink-0"
+              disabled={migrating}
+              onClick={onPickLegacySource}
+            >
+              选择目录…
+            </Button>
+          </Field>
+        </> : (
+          <p className="mt-2 text-label text-text-2">
+            搬迁时请先退出软件，完整复制包含 .pixowo 的图库目录。在本机用「图库管理 → 重新定位」，换电脑后用「添加已有图库」。
+          </p>
+        )}
 
         {migrating && <p className="mt-2 text-micro text-text-2">处理中…</p>}
         {migrationError && (

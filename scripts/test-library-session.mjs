@@ -11,12 +11,13 @@ async function blocked(job){
   throw Error("操作未被拒绝");
 }
 const first={id:"A",activation:null};
-let switches=0,complete;
+let switches=0,complete,finishRead;
 window.__TAURI_INTERNALS__={
  convertFileSrc:(file,scheme)=>"http://"+scheme+".localhost/"+encodeURIComponent(file),
  invoke:async(cmd,args,options)=>{
    if(cmd==="library_session")return {token:"first",selection:first};
    check(options.headers["x-pixowo-session"]==="first","缺少会话标识");
+   if(cmd==="get_stats")return new Promise(resolve=>finishRead=resolve);
    if(cmd==="pending")return new Promise(resolve=>complete=resolve);
    if(cmd==="library_switch"){
      check(args.target==="B"&&args.expected.id==="A"&&args.token==="first","切换参数错误");
@@ -38,10 +39,21 @@ window.__TAURI_INTERNALS__={
    await blocked(()=>switchLibrary(first,"B"));
  }
  useUi.setState({onlineDownloads:[row]});
+ const read=call("get_stats");
  const pending=call("pending");
  await blocked(()=>switchLibrary(first,"B"));
  check(switches===0,"队列或在途请求未阻止切换");
  complete(1); await pending;
+ const timedOut=switchLibrary(first,"B");
+ await blocked(()=>call("pending"));
+ await blocked(()=>switchSession(first,"B",true));
+ const timeoutError=await timedOut.then(()=>null,e=>e);
+ check(timeoutError?.message.includes("仍在读取"),"未区分短暂读取和其他任务");
+ check(switches===0,"读取超时后不应自动切换");
+ finishRead(1); await read;
+ check(switches===0,"迟到的读取重新触发了切换");
+ const probe=call("pending");
+ complete(1); await probe;
  await blocked(()=>switchLibrary(first,"B"));
  check(switches===1,"共享检查未执行");
  freezeForUpgrade()();

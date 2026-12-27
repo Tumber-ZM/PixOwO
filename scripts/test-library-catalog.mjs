@@ -4,6 +4,7 @@ await runBrowserTest("library-catalog", `
 import {createUiRoot} from "./src/uiRoot";
 import {GeneralSection} from "./src/components/settings/sections/GeneralSection";
 import {initLibrarySession} from "./src/lib/ipc";
+import {StorageSection} from "./src/components/settings/sections/StorageSection";
 import {LibrarySection} from "./src/components/settings/sections/LibrarySection";
 import "./src/styles/ui-two.css";
 const send=data=>fetch("/result",{method:"POST",body:JSON.stringify(data)});
@@ -137,6 +138,16 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
  view.render(general(false));
  await until(()=>text("动图设置"));
  check(!find('[aria-label="本地图片位置"]')&&text("动图保存格式"),"独立图库仍可修改目录或动图设置缺失");
- send("图库管理、按钮样式和新旧图库目录入口测试通过");
+ const storage=legacy=><StorageSection legacyDirectory={legacy} sizes={null} cacheStats={null} cacheLimit="512"/>;
+ view.render(storage(true));
+ await until(()=>text("重新关联图片路径") && text("导入旧项目数据"));
+ view.render(storage(false));
+ await until(()=>text("重新定位"));
+ check(!text("重新关联图片路径") && !text("导入旧项目数据"),"独立图库迁移入口错误");
+ find('[aria-label="导入数据包说明"]').focus();
+ await until(()=>text("仅可恢复当前图库的备份"));
+ find('[aria-label="导出数据包说明"]').focus();
+ await until(()=>text("另行备份原图"));
+ send("图库管理、新旧图库目录与备份迁移入口测试通过");
 })().catch(e=>send({error:String(e)}));
 `);

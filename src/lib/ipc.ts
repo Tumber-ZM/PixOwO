@@ -135,7 +135,27 @@ export const EVENT = {
 } as const;
 
 let token = "";
+// Only these short reads may finish during a switch request. Unknown commands,
+// writes, dialogs and long-running jobs must still reject it immediately.
+const startupReads = new Set<string>([
+  CMD.getStats, CMD.libraryList, CMD.listArtworks, CMD.getSettings, CMD.taskSnapshot,
+]);
 let pending = 0;
+let blocking = 0;
+let onIdle: (() => void) | undefined;
+
+function waitForStartupReads() {
+  return new Promise<void>(resolve => {
+    const finish = () => {
+      clearTimeout(timer);
+      onIdle = undefined;
+      resolve();
+    };
+    const timer = window.setTimeout(finish, 1000);
+    onIdle = finish;
+  });
+}
+
 let switching = false;
 
 export async function initLibrarySession() {
@@ -154,9 +174,11 @@ export type Selection = { id: string | null; activation: string | null };
 // One desktop webview owns all application calls. Stop accepting calls before
 // dispatching the switch and keep the old document frozen until it unloads.
 export async function switchSession(expected: Selection, target: string, stopSharing: boolean, relocation?: string) {
-  if (!token || switching || pending) throw new Error("图库有操作尚未完成，请稍后重试");
+  if (!token || switching || blocking) throw new Error("图库有操作尚未完成，请稍后重试");
   switching = true;
   try {
+    if (pending) await waitForStartupReads();
+    if (pending) throw new Error("图库仍在读取中，请稍后重试");
     await invoke<void>(CMD.librarySwitch, { expected, target, token, stopSharing, relocation },
       { headers: { "x-pixowo-session": token } });
   } catch (error) {
@@ -171,6 +193,8 @@ export async function switchSession(expected: Selection, target: string, stopSha
  */
 export async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   if (switching) throw { code: "LIBRARY_BUSY", message: "正在切换图库" } satisfies AppError;
+  const blocksSwitch = !startupReads.has(cmd);
+  if (blocksSwitch) blocking++;
   pending++;
   try {
     return await invoke<T>(cmd, args, token ? { headers: { "x-pixowo-session": token } } : undefined);
@@ -180,7 +204,9 @@ export async function call<T>(cmd: string, args?: Record<string, unknown>): Prom
     }
     throw { code: "INTERNAL", message: String(error) } satisfies AppError;
   } finally {
+    if (blocksSwitch) blocking--;
     pending--;
+    if (!pending) onIdle?.();
   }
 }
 

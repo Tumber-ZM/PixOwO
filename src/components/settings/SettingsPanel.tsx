@@ -812,6 +812,7 @@ export function SettingsPanel() {
       case "storage":
         return (
           <StorageSection
+            legacyDirectory={legacyDirectory}
             sizes={sizes}
             cacheStats={cacheStats}
             cacheLimit={cacheLimit}
@@ -911,7 +912,7 @@ export function SettingsPanel() {
         </p>
         <p className="mt-2 break-all text-micro text-text-3">{pendingZip}</p>
         <p className="mt-2 text-micro text-text-2">
-          现有库会先自动备份为 library.db.bak-*，不会丢数据。
+          导入前会自动备份当前数据库。请确认已单独备份原图。
         </p>
       </Dialog>
 
