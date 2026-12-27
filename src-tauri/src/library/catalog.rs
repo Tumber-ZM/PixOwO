@@ -75,7 +75,7 @@ fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
             id,
             root: dunce::simplified(path).to_owned(),
             active,
-            selection:reg.selection(),
+            selection: reg.selection(),
             name: None,
             counts: None,
             error: None,
@@ -104,7 +104,7 @@ fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
         }
         rows.push(row);
     }
-    rows.sort_by_key(|r| !r.active);
+    // Keep switches in registration order across activations.
     Ok(rows)
 }
 
@@ -292,6 +292,21 @@ mod tests {
         fs::create_dir(&p).unwrap();
         p
     }
+    #[test]
+    fn activation_keeps_registration_order() -> AppResult<()> {
+        let tmp = tempfile::tempdir()?;
+        let base = tmp.path();
+        let d = DevicePaths(folder(base, "device"));
+        let a = register(&d, &folder(base, "A"), Some("A"), None)?;
+        let b = register(&d, &folder(base, "B"), Some("B"), None)?;
+        let selected = super::super::switching::activate(&d, list(&d)?[1].selection, b)?;
+        let rows = list(&d)?;
+        assert_eq!((rows[0].id, rows[1].id), (a, b));
+        assert!(!rows[0].active && rows[1].active);
+        assert!(rows.iter().all(|row| row.selection == selected));
+        Ok(())
+    }
+
     #[test]
     fn create_add_and_list_without_activation() -> AppResult<()> {
         let tmp = tempfile::tempdir()?;

@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { Database, FolderOpen, Plus, RefreshCw, TriangleAlert } from "lucide-react";
-import { call, CMD, isAppError } from "../../../lib/ipc";
+import { call, CMD, isAppError, type Selection } from "../../../lib/ipc";
+import { switchLibrary } from "../../../lib/onlineDownload";
+import { Dialog } from "../../dialog/Dialog";
 import { Input } from "../../shadcn/input";
-import { Button, SectionCard } from "../Controls";
+import { Button, SectionCard, Switch } from "../Controls";
 
 type Library = {
   id: string;
   name: string | null;
   root: string;
   active: boolean;
+  selection: Selection;
   counts: { works: number; images: number; authors: number } | null;
   error: string | null;
 };
@@ -16,7 +19,8 @@ type Library = {
 type Mode = "create" | "add";
 const message = (e: unknown) => isAppError(e) || e instanceof Error ? e.message : String(e);
 
-export function LibrarySection() {
+export function LibrarySection({ dirty = false, saving = false }: { dirty?: boolean; saving?: boolean }) {
+  const [confirmStop, setConfirmStop] = useState<Library>();
   const [rows, setRows] = useState<Library[]>();
   const [mode, setMode] = useState<Mode>();
   const [name, setName] = useState("");
@@ -53,6 +57,22 @@ export function LibrarySection() {
     void refresh();
     return () => { serial.current++; };
   }, []);
+
+  function activate(item: Library, stopSharing = false) {
+    if (busy || saving || dirty || mode || item.active || item.error) return;
+    void run("正在切换图库…", async () => {
+      const ticket = serial.current;
+      try {
+        await switchLibrary(item.selection, item.id, stopSharing);
+      } catch (e) {
+        if (!stopSharing && isAppError(e) && e.code === "SHARING_ACTIVE") {
+          if (ticket === serial.current) setConfirmStop(item);
+          return;
+        }
+        throw e;
+      }
+    });
+  }
 
   function edit(next?: Mode) {
     setMode(next);
@@ -115,6 +135,9 @@ export function LibrarySection() {
     </SectionCard>
 
     {rows && <SectionCard title={"已登记图库 · " + rows.length}>
+      {dirty
+        ? <p className="py-3 text-label text-danger-text" role="status">请先保存或放弃设置修改，再切换图库。</p>
+        : <p className="py-3 text-label text-text-2">一次只能启用一个图库。切换成功后将重新加载窗口。</p>}
       {!rows.some(item => item.active) && <p className="py-3 text-label text-text-2">当前未启用独立图库。新登记的图库默认未启用。</p>}
       {rows.map(item => <div key={item.id} className="field flex items-start gap-3">
         {item.error ? <TriangleAlert className="shrink-0 text-danger-text" size={18}/> : <Database className="shrink-0 text-text-2" size={18}/>}
@@ -129,7 +152,19 @@ export function LibrarySection() {
         <span className={"shrink-0 rounded-md px-2 py-1 text-label " + (item.active ? "bg-accent-soft text-accent-text" : "text-text-2")}>
           {item.active ? "已启用" : "未启用"}
         </span>
+        <Switch label={"启用图库 " + (item.name || item.root)} checked={item.active}
+          disabled={item.active || !!item.error || !!busy || !!mode || saving || dirty || !!confirmStop}
+          onChange={checked => { if (checked) activate(item); }}/>
       </div>)}
     </SectionCard>}
+    <Dialog open={!!confirmStop} title="停止共享并切换图库？" confirmLabel="停止共享并切换"
+      busy={!!busy || saving || dirty} onCancel={() => setConfirmStop(undefined)}
+      onConfirm={() => {
+        if (!confirmStop) return;
+        setConfirmStop(undefined);
+        activate(confirmStop, true);
+      }}>
+      <p className="break-all">切换到「{confirmStop?.name}」前会停止局域网共享，已连接的设备将断开。切换后需手动重新开启共享。</p>
+    </Dialog>
   </div>;
 }

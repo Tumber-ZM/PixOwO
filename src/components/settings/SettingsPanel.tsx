@@ -734,7 +734,7 @@ export function SettingsPanel() {
   const section = (() => {
     switch (tab) {
       case "libraries":
-        return <LibrarySection />;
+        return <LibrarySection dirty={dirty} saving={busy || !snapshot} />;
       case "general":
         return (
           <GeneralSection

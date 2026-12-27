@@ -3,6 +3,7 @@ import { runBrowserTest } from "./browser-test.mjs";
 await runBrowserTest("library-catalog", `
 import {createUiRoot} from "./src/uiRoot";
 import {GeneralSection} from "./src/components/settings/sections/GeneralSection";
+import {initLibrarySession} from "./src/lib/ipc";
 import {LibrarySection} from "./src/components/settings/sections/LibrarySection";
 import "./src/styles/ui-two.css";
 const send=data=>fetch("/result",{method:"POST",body:JSON.stringify(data)});
@@ -13,9 +14,16 @@ const find=s=>document.querySelector(s);
 const text=t=>document.body.innerText.includes(t);
 const rows=[{id:"a",name:"主图库",root:"D:/A",active:true,counts:{works:94,images:145,authors:74}},
   {id:"x",root:"E:/archive/"+"long".repeat(45),active:false,error:"目录未连接或已移动"}];
+const attempts=[],selection={id:"a",activation:"first"};
 let chosen="D:/B", writes=0, duplicate=true;
 window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
-  if(cmd==="library_list")return rows.slice();
+  if(cmd==="library_session")return {token:"session",selection};
+  if(cmd==="library_list")return rows.map(row=>({...row,selection}));
+  if(cmd==="library_switch"){
+    attempts.push(args);
+    if(!args.stopSharing)throw {code:"SHARING_ACTIVE",message:"正在共享"};
+    throw {code:"BUSY",message:"图库忙碌"};
+  }
   if(cmd==="pick_directory")return chosen;
   if(cmd==="library_create"){
     check(args.name==="第二图库"&&args.root==="D:/B","创建参数错误");
@@ -31,6 +39,7 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
   throw Error(cmd);
 }};
 (async()=>{
+ await initLibrarySession();
  const view=createUiRoot(find(".view-scroll"));
  view.render(<div className="ui-two" style={{width:540}}><div className="settings-body"><LibrarySection/></div></div>);
  await until(()=>text("94 件作品")&&text("目录未连接"));
@@ -61,6 +70,25 @@ window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
  button("确认添加").click();
  await until(()=>text("已登记图库 · 4"));
  check(writes===2&&text("已有图库 C")&&text("主图库")&&document.body.innerText.split("已启用").length===2,"启用状态不符");
+ const switches=()=>[...document.querySelectorAll('[role="switch"]')];
+ const target=()=>switches()[2];
+ check(switches()[0].disabled && switches()[0].getAttribute("aria-checked")==="true" && switches()[1].disabled,"允许关闭当前库或启用离线库");
+ const render=dirty=>view.render(<LibrarySection dirty={dirty}/>);
+ render(true);
+ await until(()=>target()?.disabled && text("请先保存"));
+ render(false);
+ await until(()=>target() && !target().disabled);
+ target().click();
+ await until(()=>button("停止共享并切换"));
+ button("取消").click();
+ await until(()=>!button("停止共享并切换") && !target().disabled);
+ check(attempts.length===1 && !attempts[0].stopSharing,"取消时停止了共享");
+ target().click();
+ await until(()=>button("停止共享并切换"));
+ button("停止共享并切换").click();
+ await until(()=>text("图库忙碌"));
+ check(attempts.length===3 && attempts[2].stopSharing && attempts.every(a=>a.target==="b" && a.expected.activation==="first"),"共享确认参数错误");
+ check(switches()[0].getAttribute("aria-checked")==="true" && !target().disabled,"切换失败未保留当前库");
  const general=legacy=><GeneralSection legacyDirectory={legacy} dir="D:/A" onDirChange={()=>{}} ugoiraWebm={false} ffmpegDir=""/>;
  view.render(general(true));
  await until(()=>find('[aria-label="本地图片位置"]'));
