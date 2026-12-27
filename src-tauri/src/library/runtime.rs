@@ -81,7 +81,7 @@ pub(crate) fn lease(device: &DevicePaths, path: &Path) -> AppResult<fs::File> {
         .write(true)
         .open(lock)?;
     file.try_lock_shared()
-        .map_err(|_| AppError::invalid("正在升级图库，请稍后重试"))?;
+        .map_err(|_| AppError::invalid("正在升级或切换图库，请稍后重试"))?;
     let expected = active(device)?
         .map(|a| a.root.join(".pixowo").join(DB_FILE_NAME))
         .unwrap_or_else(|| device.legacy_db());
@@ -224,8 +224,11 @@ mod tests {
         let other = db::open(&paths::db_path().unwrap()).unwrap();
         let settings = crate::commands::settings::view().unwrap();
         assert_eq!(settings.active_library_id, Some(id.to_string()));
-        assert_eq!(settings.image_source_dir.as_deref(),root.to_str());
-        crate::library::catalog::check_live_registration(&d, &folder, id);
+        assert_eq!(settings.image_source_dir.as_deref(), root.to_str());
+        use crate::library::switching::{activate, Selection};
+        let inactive = crate::library::catalog::check_live_registration(&d, &folder, id);
+        let first = Selection::read(&d).unwrap();
+        assert!(activate(&d, first, inactive).is_err());
         assert_eq!(paths::db_path().unwrap(), db_path);
         assert!(upgrade::rollback(&d, &root, id, "demo").is_err());
         drop(other);
@@ -330,6 +333,55 @@ mod tests {
                 )
                 .unwrap(),
             0
+        );
+        drop(restored);
+
+        // Open B with exactly the same account and file name. The old connection
+        // path must be unusable, and the queue must be scoped to this library.
+        let selected = activate(&d, first, inactive).unwrap();
+        let b_root = folder.join("unused");
+        let b_db = paths::db_path().unwrap();
+        assert_eq!(b_db, b_root.join(".pixowo/library.db"));
+        assert_eq!(
+            crate::commands::settings::image_source_dir()
+                .unwrap()
+                .as_deref(),
+            b_root.to_str()
+        );
+        assert!(db::open(&db_path).is_err());
+        let b = db::open(&b_db).unwrap();
+        let same_user = tasks::Executor {
+            account: "a1",
+            user_id: 18,
+        };
+        tasks::attach(&b, &d, inactive, &same_user).unwrap();
+        assert!(browse::list_subs_with(&b).unwrap().is_empty());
+        assert_eq!(download::queue_len(&b).unwrap(), 0);
+        download::enqueue(&b, 77).unwrap();
+        let b_file = b_root.join("12345678_p0.png");
+        write(&b_file, 9);
+        b.execute_batch(
+            "INSERT INTO artworks(id,pixiv_id,local_path) VALUES(1,12345678,'12345678_p0.png');
+            INSERT INTO images(artwork_id,page,path) VALUES(1,0,'12345678_p0.png');",
+        )
+        .unwrap();
+        let page = artworks::list_page_with(&b, &ListQuery::default()).unwrap();
+        assert_eq!(page.items[0].source_path.as_deref(), b_file.to_str());
+        assert!(activate(&d, selected, id).is_err());
+        drop(b);
+        let returned = activate(&d, selected, id).unwrap();
+        assert_ne!(returned, first);
+        assert!(first.hold(&d).is_err());
+        let restored = db::open(&paths::db_path().unwrap()).unwrap();
+        tasks::attach(&restored, &d, id, &same_user).unwrap();
+        assert_eq!(download::pending_queue(&restored, 10).unwrap(), vec![42]);
+        assert_eq!(browse::list_subs_with(&restored).unwrap().len(), 1);
+        assert_eq!(
+            artworks::get_artwork_with(&restored, card.id)
+                .unwrap()
+                .images[0]
+                .path,
+            path.to_str().unwrap()
         );
         drop(restored);
         fs::rename(&root, folder.join("offline")).unwrap();

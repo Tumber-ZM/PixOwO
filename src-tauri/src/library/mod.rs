@@ -4,6 +4,7 @@ pub(crate) mod media;
 pub(crate) mod probe;
 pub(crate) mod registry;
 pub(crate) mod runtime;
+pub(crate) mod switching;
 pub(crate) mod tasks;
 pub(crate) mod upgrade;
 pub(crate) mod wizard;

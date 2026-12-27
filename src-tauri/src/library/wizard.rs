@@ -103,7 +103,7 @@ fn status(d: &DevicePaths) -> AppResult<Status> {
     }
     let conn = db::open(&paths::db_path()?)?;
     (s.works,s.images,s.authors)=conn.query_row("SELECT (SELECT count(*) FROM artworks),(SELECT count(*) FROM images),(SELECT count(*) FROM authors)",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-    s.available = s.phase.is_some() || s.works > 0;
+    s.available = s.phase.is_some() || s.works > 0 || super::switching::has_legacy_data(&conn)?;
     Ok(s)
 }
 

@@ -24,6 +24,8 @@ pub(crate) enum Error {
     Duplicate,
     #[error("overlapping library roots")]
     Overlap,
+    #[error("图库选择已变化，请刷新后再试")]
+    Stale,
     #[error("unknown library ID")]
     Unknown,
     #[error("library unavailable: {0:?}")]
@@ -52,6 +54,8 @@ struct Entry {
 pub(crate) struct Registry {
     version: u32,
     active_library_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    activation: Option<Uuid>,
     libraries: Vec<Entry>,
 }
 
@@ -90,6 +94,37 @@ pub(super) fn key(path: &Path) -> Result<PathBuf> {
 }
 
 impl Registry {
+    pub(super) fn selection(&self) -> super::switching::Selection {
+        super::switching::Selection {
+            id: self.active_library_id,
+            activation: self.activation,
+        }
+    }
+
+    // The caller holds the exclusive device lease. Check identity again inside the
+    // registry transaction, including the registered path and the prior activation.
+    pub(super) fn select_registered(
+        device: &DevicePaths,
+        expected: super::switching::Selection,
+        target: &super::LibraryContext,
+        activation: Uuid,
+    ) -> Result<super::switching::Selection> {
+        Self::update(device, |reg| {
+            if reg.selection() != expected {
+                return Err(Error::Stale);
+            }
+            let id = target.id();
+            match reg.status(id)? {
+                Probe::Ready(c) if &c == target => {}
+                Probe::Ready(_) => return Err(Error::Stale),
+                other => return Err(Error::Unavailable(other)),
+            }
+            reg.active_library_id = Some(id);
+            reg.activation = Some(activation);
+            Ok(reg.selection())
+        })
+    }
+
     pub(crate) fn active_id(&self) -> Option<Uuid> {
         self.active_library_id
     }
@@ -105,6 +140,7 @@ impl Registry {
                 return Ok(Self {
                     version: 1,
                     active_library_id: None,
+                    activation: None,
                     libraries: vec![],
                 });
             }
@@ -156,6 +192,7 @@ impl Registry {
 
     // Serialize the entire read/modify/replace sequence across app instances.
     fn update<T>(device: &DevicePaths, change: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        probe::entry(&device.0.join("libraries.lock"))?;
         let lock = fs::File::options()
             .create(true)
             .truncate(false)
@@ -188,11 +225,16 @@ impl Registry {
                 return Err(Error::Invalid);
             }
             if let Some(existing) = reg.libraries.iter().find(|e| e.id == id) {
-                if key(&existing.root)? != key(context.root())? || reg.active_library_id != Some(id) {
+                if key(&existing.root)? != key(context.root())? || reg.active_library_id != Some(id)
+                {
                     return Err(Error::Duplicate);
                 }
             } else {
-                reg.libraries.push(Entry { id, kind: Kind::Local, root: context.root });
+                reg.libraries.push(Entry {
+                    id,
+                    kind: Kind::Local,
+                    root: context.root,
+                });
             }
             reg.active_library_id = Some(id);
             Ok(())
@@ -218,7 +260,11 @@ impl Registry {
         Self::register_expected(device, root, None)
     }
 
-    pub(super) fn register_expected(device: &DevicePaths, root: &Path, expected: Option<Uuid>) -> Result<Uuid> {
+    pub(super) fn register_expected(
+        device: &DevicePaths,
+        root: &Path,
+        expected: Option<Uuid>,
+    ) -> Result<Uuid> {
         Self::update(device, |reg| {
             let context = match probe::inspect(root, expected) {
                 Probe::Ready(c) => c,

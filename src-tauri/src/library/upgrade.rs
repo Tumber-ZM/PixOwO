@@ -645,6 +645,9 @@ mod tests {
             let (_temp, d, root) = fixture();
             let before = hash(&d.legacy_db()).unwrap();
             interrupt(&d, &root, at);
+            let expected = Registry::load(&d).unwrap().selection();
+            let err = super::super::switching::activate(&d, expected, ID).unwrap_err();
+            assert!(err.message.contains("升级尚未结束"));
             if at != Phase::Active {
                 assert_eq!(Registry::load(&d).unwrap().active_id(), None);
             }
@@ -702,11 +705,9 @@ mod tests {
         upgrade(&d, &root, ID, NAME).unwrap();
         upgrade(&other, &second, next, "second").unwrap();
         Registry::register(&d, &second).unwrap();
-        // Simulate the persisted result of selecting B in the future switcher.
-        let mut registry = super::super::read_json(&d.registry()).unwrap();
-        registry["active_library_id"] = serde_json::json!(next);
-        fs::write(d.registry(), serde_json::to_vec(&registry).unwrap()).unwrap();
+        let expected = Registry::load(&d).unwrap().selection();
         fs::rename(&root, root.with_file_name("offline")).unwrap();
+        super::super::switching::activate(&d, expected, next).unwrap();
         let active = super::super::runtime::active(&d).unwrap().unwrap();
         assert_eq!(active.id, next);
         assert_eq!(active.name, "second");

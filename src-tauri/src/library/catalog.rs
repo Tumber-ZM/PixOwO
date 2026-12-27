@@ -41,7 +41,7 @@ fn counts(db: &Connection) -> AppResult<Counts> {
     Ok(db.query_row("SELECT (SELECT count(*) FROM artworks),(SELECT count(*) FROM images),(SELECT count(*) FROM authors)",[],|r|Ok(Counts{works:r.get(0)?,images:r.get(1)?,authors:r.get(2)?}))?)
 }
 
-fn issue(p: Probe) -> AppError {
+pub(super) fn issue(p: Probe) -> AppError {
     AppError::invalid(match p {
         Probe::Offline => "目录未连接或已移动",
         Probe::PendingJournal => "数据库仍有日志，请在原设备正常退出 PixOwO 后再添加",
@@ -56,7 +56,7 @@ fn issue(p: Probe) -> AppError {
     })
 }
 
-fn registry_error(e: registry::Error) -> AppError {
+pub(super) fn registry_error(e: registry::Error) -> AppError {
     match e {
         registry::Error::Duplicate => AppError::invalid("该图库已登记，副本也使用相同的图库编号"),
         registry::Error::Overlap => AppError::invalid("目录与已登记图库重叠"),
@@ -107,7 +107,7 @@ fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
 }
 
 // Validate on disk before registering. Never attach a foreign DB to the running connection.
-fn validate(ctx: &LibraryContext) -> AppResult<()> {
+pub(super) fn validate(ctx: &LibraryContext) -> AppResult<()> {
     let db = open_probe(&ctx.database())?;
     let model = Connection::open_in_memory()?;
     convert::init_portable(&model)?;
@@ -144,7 +144,7 @@ fn validate(ctx: &LibraryContext) -> AppResult<()> {
     Ok(())
 }
 
-fn create(root: &Path, name: &str) -> AppResult<Uuid> {
+pub(super) fn create(root: &Path, name: &str) -> AppResult<Uuid> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
         return Err(AppError::invalid("图库名称应为 1 至 64 个可见字符"));
@@ -267,7 +267,7 @@ pub(crate) async fn library_create(root: PathBuf, name: String) -> AppResult<Uui
 }
 
 #[cfg(test)]
-pub(super) fn check_live_registration(d: &DevicePaths, folder: &Path, id: Uuid) {
+pub(super) fn check_live_registration(d: &DevicePaths, folder: &Path, id: Uuid) -> Uuid {
     let root = folder.join("unused");
     fs::create_dir(&root).unwrap();
     let new_id = add(root, Some("unused".into())).unwrap();
@@ -279,6 +279,7 @@ pub(super) fn check_live_registration(d: &DevicePaths, folder: &Path, id: Uuid) 
     assert_eq!(rows[1].id, new_id);
     assert!(!rows[1].active);
     assert_eq!(rows[1].counts.as_ref().unwrap().works, 0);
+    new_id
 }
 
 #[cfg(test)]
