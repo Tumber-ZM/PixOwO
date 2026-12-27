@@ -1,21 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Database, FolderOpen, Plus, RefreshCw, TriangleAlert } from "lucide-react";
-import { call, CMD, isAppError, type Selection } from "../../../lib/ipc";
-import { switchLibrary } from "../../../lib/onlineDownload";
+import { call, CMD, isAppError } from "../../../lib/ipc";
+import { useLibrarySwitch, type Library } from "../../common/LibrarySwitch";
 import { ActionMenu } from "../../ui/ActionMenu";
 import { Dialog } from "../../dialog/Dialog";
 import { Input } from "../../shadcn/input";
 import { Button, SectionCard, Switch } from "../Controls";
-
-type Library = {
-  id: string;
-  name: string | null;
-  root: string;
-  active: boolean;
-  selection: Selection;
-  counts: { works: number; images: number; authors: number } | null;
-  error: string | null;
-};
 
 type Maintenance =
   | { type: "rename"; item: Library; name: string }
@@ -26,7 +16,6 @@ type Mode = "create" | "add";
 const message = (e: unknown) => isAppError(e) || e instanceof Error ? e.message : String(e);
 
 export function LibrarySection({ dirty = false, saving = false }: { dirty?: boolean; saving?: boolean }) {
-  const [confirmStop, setConfirmStop] = useState<{ item: Library; relocation?: string }>();
   const [action, setAction] = useState<Maintenance>();
   const [rows, setRows] = useState<Library[]>();
   const [mode, setMode] = useState<Mode>();
@@ -65,21 +54,9 @@ export function LibrarySection({ dirty = false, saving = false }: { dirty?: bool
     return () => { serial.current++; };
   }, []);
 
-  function activate(item: Library, stopSharing = false, relocation?: string) {
-    if (busy || saving || dirty || mode || (!relocation && (item.active || item.error))) return;
-    void run("正在切换图库…", async () => {
-      const ticket = serial.current;
-      try {
-        await switchLibrary(item.selection, item.id, stopSharing, relocation);
-      } catch (e) {
-        if (!stopSharing && isAppError(e) && e.code === "SHARING_ACTIVE") {
-          if (ticket === serial.current) setConfirmStop({ item, relocation });
-          return;
-        }
-        throw e;
-      }
-    });
-  }
+  const { activate, confirming, confirmation } = useLibrarySwitch(
+    !!busy || saving || dirty || !!mode, job => void run("正在切换图库…", job),
+  );
 
   function chooseLocation(item: Library) {
     void run("正在选择目录…", async () => {
@@ -142,7 +119,7 @@ export function LibrarySection({ dirty = false, saving = false }: { dirty?: bool
     });
   }
 
-  const locked = !!busy || !!mode || !!confirmStop || !!action;
+  const locked = !!busy || !!mode || confirming || !!action;
   return <div className="flex flex-col gap-4">
     <SectionCard title="本地图库" description="登记信息保存在此设备。创建和添加会立即生效，当前图库保持不变。">
       <div className="flex flex-wrap items-center gap-2 py-3">
@@ -192,7 +169,7 @@ export function LibrarySection({ dirty = false, saving = false }: { dirty?: bool
           {item.active ? "已启用" : "未启用"}
         </span>
         <Switch label={"启用图库 " + (item.name || item.root)} checked={item.active}
-          disabled={item.active || !!item.error || !!busy || !!mode || saving || dirty || !!confirmStop}
+          disabled={item.active || !!item.error || !!busy || !!mode || saving || dirty || confirming}
           onChange={checked => { if (checked) activate(item); }}/>
         <ActionMenu label={"管理图库 " + (item.name || item.root)} items={[
           { label: "打开图库目录", disabled: locked || !!item.error, onSelect: () =>
@@ -227,14 +204,6 @@ export function LibrarySection({ dirty = false, saving = false }: { dirty?: bool
         </>}
       </div>}
     </Dialog>
-    <Dialog open={!!confirmStop} title="停止共享并切换图库？" confirmLabel="停止共享并切换"
-      busy={!!busy || saving || dirty} onCancel={() => setConfirmStop(undefined)}
-      onConfirm={() => {
-        if (!confirmStop) return;
-        setConfirmStop(undefined);
-        activate(confirmStop.item, true, confirmStop.relocation);
-      }}>
-      <p className="break-all">{confirmStop?.relocation ? "重新定位当前图库" : "切换到「" + confirmStop?.item.name + "」"}前会停止局域网共享，已连接的设备将断开。切换后需手动重新开启共享。</p>
-    </Dialog>
+    {confirmation}
   </div>;
 }

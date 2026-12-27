@@ -63,6 +63,23 @@
 .app-rail[data-collapsed=true] .rail-link:after{display:none}
 .app-rail[data-collapsed=true] .rail-settings .rail-link{flex:none}
 .px-library{width:235px}
+.rail-switch-wrap{padding:0 12px 5px}
+.app-rail[data-collapsed=false] .rail-switch{height:54px;gap:9px;border:1px solid var(--color-line);background:var(--color-surface-2)}
+.app-rail[data-collapsed=false] .rail-switch:is(:hover,[aria-expanded=true]){background:var(--color-surface-3);color:var(--color-text)}
+.rail-switch strong,.library-picker strong{color:var(--color-text);font-size:14px;font-weight:550;line-height:20px}
+.rail-switch span span,.library-picker span span{font-size:12px;font-weight:400;line-height:17px;color:var(--color-text-2);font-variant-numeric:tabular-nums}
+.library-picker[data-slot=popover-content]{display:flex;flex-direction:column;padding:6px;width:min(276px,calc(100vw - 24px));overflow:hidden}
+.library-picker .rail-library-choices{min-height:0;max-height:300px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.library-picker button[data-slot=button]{display:flex;width:100%;justify-content:flex-start;padding:0 10px;gap:10px;height:50px;color:var(--color-text-2);border-radius:7px}
+.library-picker button[data-slot=button]:enabled:hover{background:var(--color-surface-2);color:var(--color-text)}
+.library-picker button[aria-current=true]{opacity:1;color:var(--color-accent-text);background:var(--color-accent-soft)}
+.library-picker button[aria-current=true] :is(strong,span){color:inherit}
+.library-picker button[data-slot=button]:focus-visible{outline:2px solid var(--color-focus);outline-offset:-2px}
+.library-picker-footer{margin-top:5px;border-top:1px solid var(--color-line);padding-top:5px}
+.library-picker-footer button[data-slot=button]{height:36px}
+.library-search{position:relative;margin:2px 4px 7px}
+.library-search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--color-text-3)}
+.library-search input{padding-left:32px;border-color:var(--color-line);font-size:13px}
 .px-stat{padding:6px 9px}
 .px-segments[data-slot]{display:flex;gap:2px;background:var(--well);border-radius:9px;padding:3px}
 .px-segments [data-slot=toggle-group-item]{height:30px;min-width:0;flex:1;border-radius:6px;gap:6px;padding:0 9px;color:var(--color-text-2);font-size:13px;white-space:nowrap}

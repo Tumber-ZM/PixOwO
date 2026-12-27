@@ -190,7 +190,7 @@ export function UpgradeWizard({noticeOpen}: {noticeOpen:boolean}) {
           {active && data.recovery && <p className="text-xs break-all">升级前的数据库备份<br/>{data.recovery}</p>}
           {active && data.pending.length>0 && <>
             <strong>待确认的本机任务 · {data.pending.length}</strong>
-            <p>选择执行账号后，逐项点击分配。未分配的任务保持暂停，可稍后从「管理资料库」回来处理。</p>
+            <p>选择执行账号后，逐项点击分配。未分配的任务保持暂停，可稍后从「图库工具 → 图库升级与备份」回来处理。</p>
             <select aria-label="执行账号" value={account} onChange={e=>setAccount(e.target.value)}>
               <option value="">暂不分配</option>
               {accounts.map(a=><option key={a.id} value={a.id}>{a.name} · {a.pixiv_user_id}</option>)}

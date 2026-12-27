@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   Bell,
   Bookmark,
+  SlidersHorizontal,
   FolderOpen,
   Heart,
   Images,
@@ -14,6 +15,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+import { LibrarySwitcher } from "./LibrarySwitcher";
 import { Dialog } from "../dialog/Dialog";
 import { CMD, call, isAppError } from "../../lib/ipc";
 import { taskIpc } from "../../lib/ipcTyped";
@@ -183,7 +185,7 @@ export function Sidebar() {
 
   return (
     <>
-      <SidebarFrame>
+      <SidebarFrame switcher={<LibrarySwitcher legacyCount={stats?.artworks} importEpoch={statsImport} />}>
         <nav aria-label="本地导航" className="rail-items">
           {NAV.map(({ key, label, Icon }) => (
             <SidebarItem
@@ -204,8 +206,8 @@ export function Sidebar() {
         <div className="rail-library">
           <DropdownMenu modal={false}>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" className="rail-link" title="管理资料库" aria-label="管理资料库">
-                <Database/>{!collapsed&&<><span>管理资料库</span><ChevronRight className="ml-auto"/></>}
+              <Button variant="ghost" className="rail-link" title="图库工具" aria-label="图库工具">
+                <SlidersHorizontal/>{!collapsed&&<><span>图库工具</span><ChevronRight className="ml-auto"/></>}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="right" align="start" className="px-library">
@@ -215,9 +217,6 @@ export function Sidebar() {
               <DropdownMenuItem disabled={subRunning} onSelect={()=>void runSubs()}><Bell/>订阅更新</DropdownMenuItem>
               <DropdownMenuItem disabled={repairRunning} onSelect={()=>void runRepair()}><Wrench/>校验图片</DropdownMenuItem>
               <DropdownMenuSeparator/>
-              <DropdownMenuItem onSelect={() => useUi.getState().setSettingsOpen(true, "libraries")}>
-                <FolderOpen/>图库管理
-              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => window.dispatchEvent(new Event("pixowo:library-upgrade"))}>
                 <Database/>图库升级与备份
               </DropdownMenuItem>

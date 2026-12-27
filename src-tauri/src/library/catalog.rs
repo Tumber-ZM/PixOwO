@@ -67,10 +67,17 @@ pub(super) fn registry_error(e: registry::Error) -> AppError {
 }
 
 fn list(d: &DevicePaths) -> AppResult<Vec<Item>> {
+    list_items(d, false)
+}
+
+fn list_items(d: &DevicePaths, active_only: bool) -> AppResult<Vec<Item>> {
     let reg = Registry::load(d).map_err(registry_error)?;
     let mut rows = vec![];
     for (id, path) in reg.entries() {
         let active = reg.active_id() == Some(id);
+        if active_only && !active {
+            continue;
+        }
         let mut row = Item {
             id,
             root: dunce::simplified(path).to_owned(),
@@ -329,8 +336,9 @@ pub(crate) async fn library_detach(id: Uuid) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub(crate) async fn library_list() -> AppResult<Vec<Item>> {
-    super::worker(|| list(&DevicePaths(paths::data_dir()?))).await
+pub(crate) async fn library_list(active_only: Option<bool>) -> AppResult<Vec<Item>> {
+    super::worker(move || list_items(&DevicePaths(paths::data_dir()?), active_only.unwrap_or(false)))
+        .await
 }
 #[tauri::command]
 pub(crate) async fn library_add(root: PathBuf) -> AppResult<Uuid> {
@@ -416,6 +424,9 @@ mod tests {
         let b = register(&d, &folder(base, "B"), Some("B"), None)?;
         let selected = super::super::switching::activate(&d, list(&d)?[1].selection, b)?;
         let rows = list(&d)?;
+        let current = list_items(&d, true)?;
+        assert_eq!(current.len(), 1);
+        assert_eq!(current[0].id, b);
         assert_eq!((rows[0].id, rows[1].id), (a, b));
         assert!(!rows[0].active && rows[1].active);
         assert!(rows.iter().all(|row| row.selection == selected));

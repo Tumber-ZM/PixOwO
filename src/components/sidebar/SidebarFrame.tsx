@@ -38,9 +38,10 @@ export function SidebarItem({ label, icon: Icon, active, title = label, classNam
     <TooltipContent side="right">{title}</TooltipContent></Tooltip> : body;
 }
 
-export function SidebarFrame({ online = false, status, children }: {
+export function SidebarFrame({ online = false, status, switcher, children }: {
   online?: boolean;
   status?: ReactNode;
+  switcher?: ReactNode;
   children: ReactNode;
 }) {
   const collapsed = useUi((state) => state.sidebarCollapsed);
@@ -75,6 +76,7 @@ export function SidebarFrame({ online = false, status, children }: {
           </ToggleGroup>
         )}
       </div>
+      {!online && switcher}
       <div className="rail-navigation">{!collapsed && <h2>{online?"在线浏览":"资料库"}</h2>}{children}</div>
       <div className="rail-footer"><Separator/>
         {!collapsed && status && <p className="rail-status">{status}</p>}
