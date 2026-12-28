@@ -816,10 +816,57 @@ a {
   background: var(--color-surface-2);
 }
 
-/* 安全模式按浏览偏好模糊全部图片或仅标记为 R18 的作品图。 */
-[data-safe-mode="all"] :is(img, video):not([data-viewer-preview="true"]),
-[data-safe-mode="r18"] :is(img, video)[data-r18="true"]:not([data-viewer-preview="true"]) {
+/* 只处理明确标记的作品。保留原媒体节点，避免切换时重新加载。 */
+:root {
+  --safe-image: url("../assets/PixOwO-safe-mode.svg");
+  --safe-fill: #f3f2ff;
+}
+
+:root[data-theme="dark"] {
+  --safe-image: url("../assets/PixOwO-safe-mode-dark.svg");
+  --safe-fill: #252331;
+}
+
+[data-safe-mode="all"]:not([data-safe-display="replace"]) [data-artwork]:not([data-viewer-preview]),
+[data-safe-mode="r18"]:not([data-safe-display="replace"]) [data-artwork][data-r18="true"]:not([data-viewer-preview]) {
   filter: blur(24px);
+}
+
+[data-safe-mode="all"][data-safe-display="replace"] img[data-artwork]:not(.viewer-primary-image),
+[data-safe-mode="r18"][data-safe-display="replace"] img[data-artwork][data-r18="true"]:not(.viewer-primary-image) {
+  content: var(--safe-image);
+  background-color: var(--safe-fill);
+  object-fit: contain !important; /* 覆盖作品墙的内联裁切设置 */
+}
+
+/* 主图和 WebM 共用固定遮挡层，缩放、平移原图时替换图保持居中。 */
+.viewer-stage[data-replaced] .viewer-primary-image {
+  opacity: 0;
+}
+
+.viewer-stage[data-replaced] {
+  background-color: var(--safe-fill);
+}
+
+.viewer-stage[data-replaced]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--safe-image) center / contain no-repeat;
+}
+
+.viewer-stage[data-replaced]:has(.viewer-safety-notice)::before {
+  bottom: 52px;
+}
+
+.viewer-stage[data-replaced] .viewer-stage-status {
+  bottom: var(--s-4);
+}
+
+.viewer-stage[data-replaced] .viewer-safety-notice {
+  min-width: 0;
+  padding: var(--s-2) var(--s-3);
 }
 
 /* 页码按钮：当前页 accent 文字 + 1px accent 边框 */

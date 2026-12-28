@@ -48,7 +48,7 @@ function OnlineThumbnail({ src, r18, style, onLoad, onError, onStatus }: {
       key={attempt.index}
       ref={image}
       src={attempt.url}
-      data-r18={r18 || undefined}
+      data-artwork="" data-r18={r18 || undefined}
       alt=""
       loading="eager"
       decoding="async"
@@ -109,7 +109,7 @@ export function WallCard({
           <OnlineThumbnail key={src} src={src} r18={badges.r18} style={imageStyle}
             onLoad={onImageLoad} onError={onImageError} onStatus={onImageStatus} />
         ) : (
-          <img src={src} data-r18={badges.r18 || undefined} alt="" loading="lazy" decoding="async"
+          <img src={src} data-artwork="" data-r18={badges.r18 || undefined} alt="" loading="lazy" decoding="async"
             onError={() => setFailedSrc(src)} style={imageStyle} />
         )
       ) : onRetryImage ? (

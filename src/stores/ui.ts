@@ -38,6 +38,7 @@ export const ARTWORK_FILTER_DEFAULTS: ArtworkFilters = {
 export type SortKey = "first_seen" | "create_date" | "title" | "pixiv_id" | "random";
 /** 画廊布局：固定网格（1:1 裁切 + 图下信息）/ 瀑布流（原比例 + 悬停浮出标题） */
 export type Layout = "grid" | "masonry";
+export type SafeModeDisplay = "blur" | "replace";
 export type SafeModePolicy = "all" | "r18";
 
 /** 查看器使用来源列表的分页与重试入口。 */
@@ -224,6 +225,8 @@ interface UiState {
   setWheelPages: (enabled: boolean) => void;
   safeMode: boolean;
   safeModePolicy: SafeModePolicy;
+  safeModeDisplay: SafeModeDisplay;
+  setSafeModeDisplay: (display: SafeModeDisplay) => void;
   setSafeModePolicy: (policy: SafeModePolicy) => void;
   showSpacePreviewHint: boolean;
   setShowSpacePreviewHint: (visible: boolean) => void;
@@ -363,6 +366,7 @@ export const useUi = create<UiState>()(
       setWheelPages: (wheelPages) => set({ wheelPages }),
       safeMode: false,
       safeModePolicy: "all",
+      safeModeDisplay: "blur",
       showSpacePreviewHint: true,
       autoDownloadOnBookmark: false,
       settingsOpen: false,
@@ -527,6 +531,7 @@ export const useUi = create<UiState>()(
           theme: s.theme === "light" ? "dark" : s.theme === "dark" ? "system" : "light",
         })),
       toggleSafeMode: () => set((s) => ({ safeMode: !s.safeMode })),
+      setSafeModeDisplay: (safeModeDisplay) => set({ safeModeDisplay }),
       setSafeModePolicy: (safeModePolicy) => set({ safeModePolicy }),
       setShowSpacePreviewHint: (showSpacePreviewHint) => set({ showSpacePreviewHint }),
       setAutoDownloadOnBookmark: (autoDownloadOnBookmark) => set({ autoDownloadOnBookmark }),
@@ -620,6 +625,7 @@ export const useUi = create<UiState>()(
         wheelPages: state.wheelPages,
         safeMode: state.safeMode,
         safeModePolicy: state.safeModePolicy,
+        safeModeDisplay: state.safeModeDisplay,
         showSpacePreviewHint: state.showSpacePreviewHint,
         layout: state.layout,
         onlineLayout: state.onlineLayout,

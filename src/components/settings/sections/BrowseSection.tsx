@@ -5,8 +5,8 @@ import { Button, Field, IconButton, SectionCard, SegmentedControl, Switch } from
 import { useUi } from "../../../stores/ui";
 
 const SAFE_MODE_OPTIONS = [
-  { value: "all", label: "模糊全部" },
-  { value: "r18", label: "只模糊 R18" },
+  { value: "all", label: "全部作品" },
+  { value: "r18", label: "仅 R18" },
 ];
 
 const PREVIEW_QUALITY_OPTIONS = [
@@ -91,6 +91,8 @@ export function BrowseSection({
   const setWheelPages = useUi((state) => state.setWheelPages);
   const safeMode = useUi((state) => state.safeMode);
   const toggleSafeMode = useUi((state) => state.toggleSafeMode);
+  const safeModeDisplay = useUi((state) => state.safeModeDisplay);
+  const setSafeModeDisplay = useUi((state) => state.setSafeModeDisplay);
   const safeModePolicy = useUi((state) => state.safeModePolicy);
   const setSafeModePolicy = useUi((state) => state.setSafeModePolicy);
   const showPreviewHint = useUi((state) => state.showSpacePreviewHint);
@@ -143,15 +145,23 @@ export function BrowseSection({
         <Field label="安全模式" description="可在侧栏或作品查看器里快速切换。">
           <Switch checked={safeMode} onChange={toggleSafeMode} label="安全模式" />
         </Field>
-        <Field label="安全模式策略" description="开启安全模式时生效，适用于本地和在线模式。">
+        <Field label="保护范围" description="仅处理本地和在线作品，头像和评论表情保持清晰。">
           <SegmentedControl
             value={safeModePolicy}
             options={SAFE_MODE_OPTIONS}
             onChange={(value) => setSafeModePolicy(value === "r18" ? "r18" : "all")}
-            ariaLabel="安全模式策略"
+            ariaLabel="保护范围"
           />
         </Field>
-        <Field label="显示 C 键预览提示" description="在模糊图片上显示操作提示。按住 C 临时预览，松开后恢复模糊。">
+        <Field label="遮挡方式" description="替换图会随浅色或深色主题切换。">
+          <SegmentedControl
+            value={safeModeDisplay}
+            options={[{ value: "blur", label: "模糊" }, { value: "replace", label: "图像替换" }]}
+            onChange={(value) => setSafeModeDisplay(value === "replace" ? "replace" : "blur")}
+            ariaLabel="遮挡方式"
+          />
+        </Field>
+        <Field label="显示 C 键预览提示" description="在查看器中按住 C 临时预览，松开后恢复遮挡。">
           <Switch
             checked={showPreviewHint}
             onChange={setShowPreviewHint}

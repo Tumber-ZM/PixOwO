@@ -2,6 +2,8 @@ import { runBrowserTest } from "./browser-test.mjs";
 
 await runBrowserTest("viewer", `
 import { createUiRoot } from "./src/uiRoot";
+import { AuthorCard } from "./src/components/common/AuthorCard";
+import { CoverImage } from "./src/components/common/CoverImage";
 import { OnlineViewer } from "./src/components/online/OnlineViewer";
 import { useUi } from "./src/stores/ui";
 import "./src/lib/contextMenu";
@@ -84,6 +86,46 @@ const jump = page => {
   await until(() => showing("1p1") && requests.includes("1p4") && document.querySelectorAll(".viewer-thumbnail img").length === 5, "首屏");
   check(requests.length === 9 && !requests.includes("1p5"), "首屏仅取五张小图和四张大图");
   const stage = find(".viewer-stage");
+  const root = document.documentElement.dataset;
+  const sample = document.createElement("div");
+  document.body.append(sample);
+  const src = image().src;
+  createUiRoot(sample).render(<>
+    <img src={src} alt="图标" /><img src={src} alt="表情" />
+    <AuthorCard name="A" userId={1} avatar={src} covers={[<CoverImage src={src} isR18 />]} />
+  </>);
+  await until(() => sample.querySelector(".author-avatar img"), "作者头像");
+  const cover = sample.querySelector(".author-cover img");
+  const untouched = () => [...sample.querySelectorAll("img")].filter(el => el !== cover)
+    .every(el => getComputedStyle(el).filter === "none" && getComputedStyle(el).content === "normal");
+  const thumb = find(".viewer-thumbnail img");
+  root.safeMode = "all";
+  check(untouched() && getComputedStyle(cover).filter.includes("blur") &&
+    getComputedStyle(image()).filter.includes("blur"), "全部作品模糊，头像、图标和表情保持清晰");
+  root.safeDisplay = "replace";
+  root.safeMode = "r18";
+  check(untouched() && getComputedStyle(cover).content.startsWith("url(") &&
+    getComputedStyle(thumb).content === "normal", "仅替换 R18 封面");
+  root.safeMode = "all";
+  useUi.setState({ safeMode: true, safeModePolicy: "all", safeModeDisplay: "replace" });
+  await until(() => getComputedStyle(image()).opacity === "0", "查看器隐藏原图");
+  const replacement = () => getComputedStyle(stage, "::before").backgroundImage;
+  const light = replacement();
+  check(light.startsWith("url(") && getComputedStyle(thumb).content === light && untouched(), "浅色替换图");
+  root.theme = "dark";
+  check(replacement() !== light && getComputedStyle(thumb).content === replacement(), "深色替换图");
+  check(JSON.parse(localStorage.getItem("pixiv-archive-ui")).state.safeModeDisplay === "replace", "保存遮挡方式");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+  await until(() => getComputedStyle(image()).opacity === "1" && replacement() === "none", "按住 C 临时预览");
+  check(getComputedStyle(thumb).content.startsWith("url("), "仅预览主图");
+  document.dispatchEvent(new KeyboardEvent("keyup", { key: "c", bubbles: true }));
+  await until(() => getComputedStyle(image()).opacity === "0", "松开 C 恢复替换");
+  useUi.setState({ safeMode: false, safeModeDisplay: "blur" });
+  delete root.safeDisplay;
+  delete root.safeMode;
+  delete root.theme;
+  sample.remove();
+  await until(() => getComputedStyle(image()).opacity === "1", "关闭安全模式");
   const before = image().getBoundingClientRect();
   const x = Math.round(before.left + before.width * 0.7);
   const y = Math.round(before.top + before.height * 0.3);

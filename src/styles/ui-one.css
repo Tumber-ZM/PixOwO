@@ -35,7 +35,7 @@
 [data-slot=dropdown-menu-item] small,.px-stat{font-size:12px;color:var(--color-text-3)}
 .app-rail{background:var(--rail);font-size:14px}
 .rail-brand{display:flex;align-items:center;padding:17px 14px 14px 20px;gap:9px}
-.rail-brand img{width:29px;height:29px;object-fit:contain}
+.rail-brand img{width:29px;height:29px;object-fit:contain;transform:scale(1.4)}
 .rail-brand strong{font:700 19px/1.25 "Segoe UI",sans-serif;letter-spacing:-.55px}
 .rail-brand button{margin-left:auto}
 .rail-brand button,.rail-footer button[data-size=icon]{color:var(--color-text-2);width:32px;height:32px}

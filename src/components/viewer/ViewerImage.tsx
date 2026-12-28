@@ -289,16 +289,18 @@ export function ViewerImage({
     transition: settling ? "transform var(--dur-overlay) var(--ease)" : "none",
     cursor: scale === 1 ? (webm ? "pointer" : "default") : "grab",
   };
+  const display = useUi((state) => state.safeModeDisplay);
+  const replaced = display === "replace" && Boolean(src && blocked && !previewing);
   const showSafetyNotice = showPreviewHint && Boolean(src && blocked && !previewing);
 
   return (
     <div className="viewer-media">
-      <div ref={stageRef} tabIndex={0} role="region" aria-label="作品预览" className="viewer-stage"
+      <div ref={stageRef} tabIndex={0} role="region" aria-label="作品预览" className="viewer-stage" data-replaced={replaced || undefined}
         style={{ gridTemplate: "minmax(0, 1fr) / minmax(0, 1fr)" }} onPointerDown={onPointerDown}
         onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp} onDoubleClick={reset}>
         {src && webm ? (
           <video key={src} ref={videoRef} autoPlay loop muted playsInline
-            data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
+            data-artwork="" data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
             className="viewer-primary-image select-none" style={mediaStyle}
             onLoadedMetadata={() => { metricsRef.current = measure(); }}
             onError={onError} aria-label="WebM 动图，点击暂停或播放"
@@ -310,7 +312,7 @@ export function ViewerImage({
               } else currentTarget.pause();
             }} />
         ) : src ? (
-          <img key={src} ref={imgRef} src={src} data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
+          <img key={src} ref={imgRef} src={src} data-artwork="" data-r18={isR18 || undefined} data-viewer-preview={previewing || undefined}
             alt="" draggable={false} onError={onError} onLoad={() => { metricsRef.current = measure(); }}
             className="viewer-primary-image select-none"
             style={mediaStyle} />
@@ -326,14 +328,14 @@ export function ViewerImage({
           <div className="viewer-stage-status">
             {showSafetyNotice && (
               <div className="viewer-safety-notice" role="status">
-                <strong>安全模式已开启</strong>
-                <span>按住 <kbd>C</kbd> 临时预览，松开恢复模糊</span>
+                {!replaced && <strong>安全模式已开启</strong>}
+                <span>按住 <kbd>C</kbd> 临时预览，松开恢复遮挡</span>
               </div>
             )}
             {loadingIndicator}
           </div>
         )}
-        {showPreviewHint && previewing && <p className="viewer-preview-notice" role="status">松开 C 键恢复模糊</p>}
+        {showPreviewHint && previewing && <p className="viewer-preview-notice" role="status">松开 C 键恢复遮挡</p>}
 
         <Control variant="ghost" size="icon" type="button" className="viewer-nav absolute left-5 top-1/2 -translate-y-1/2"
           onClick={onPrevArtwork} disabled={!canPrevArtwork} aria-label="上一个作品" title="上一个作品">

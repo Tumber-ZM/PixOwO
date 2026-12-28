@@ -1,8 +1,9 @@
 import { useState } from "react";
 
-export function CoverImage({ src, isR18, onLoad, onError }: {
+export function CoverImage({ src, isR18, avatar = false, onLoad, onError }: {
   src?: string | null;
   isR18?: boolean;
+  avatar?: boolean;
   onLoad?: () => void;
   onError?: () => void;
 }) {
@@ -18,6 +19,7 @@ export function CoverImage({ src, isR18, onLoad, onError }: {
       src={src}
       onLoad={onLoad}
       alt=""
+      data-artwork={avatar ? undefined : ""}
       data-r18={isR18 || undefined}
       loading="lazy"
       decoding="async"

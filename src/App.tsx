@@ -27,6 +27,7 @@ interface TrayNoticePayload {
 export default function App() {
   const theme = useUi((state) => state.theme);
   const safeMode = useUi((state) => state.safeMode);
+  const safeModeDisplay = useUi((state) => state.safeModeDisplay);
   const safeModePolicy = useUi((state) => state.safeModePolicy);
   const upsertTask = useUi((state) => state.upsertTask);
 
@@ -38,7 +39,8 @@ export default function App() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.safeMode = safeMode ? safeModePolicy : "off";
-  }, [safeMode, safeModePolicy]);
+    document.documentElement.dataset.safeDisplay = safeModeDisplay;
+  }, [safeMode, safeModePolicy, safeModeDisplay]);
 
   // 托盘菜单的提示：需要时打开对应设置页或弹出 toast（主窗口隐藏时也照常送达）。
   useEffect(() => {

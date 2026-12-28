@@ -23,7 +23,7 @@ export function AuthorCard({ name, userId, avatar, avatarLoad, avatarError, cove
       <div className="author-card-details">
         <span className="author-avatar" aria-hidden="true">
           <span>{Array.from(displayName)[0]?.toUpperCase()}</span>
-          <CoverImage src={avatar} onLoad={avatarLoad} onError={avatarError} />
+          <CoverImage avatar src={avatar} onLoad={avatarLoad} onError={avatarError} />
         </span>
         <div className="min-w-0 flex-1">
           <p className="truncate-1 text-body text-text">{displayName}</p>

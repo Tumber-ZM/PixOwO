@@ -59,7 +59,7 @@ function RelatedTile({
       onClick={() => onOpen(item)}
     >
       <div className="h-24 w-24 overflow-hidden rounded bg-surface-2">
-        {image.src && <img src={image.src} data-r18={item.is_r18 || undefined} alt="" className="h-full w-full object-cover" />}
+        {image.src && <img src={image.src} data-artwork="" data-r18={item.is_r18 || undefined} alt="" className="h-full w-full object-cover" />}
       </div>
       <p className="mt-1 truncate text-micro" style={{ color: "var(--viewer-text-2)" }}>
         {item.title}
@@ -104,7 +104,7 @@ function RelatedCard({
         }
         style={{ aspectRatio: String(layout.ratio) }}
       >
-        {image.src && <img src={image.src} data-r18={item.is_r18 || undefined} alt="" className="h-full w-full" />}
+        {image.src && <img src={image.src} data-artwork="" data-r18={item.is_r18 || undefined} alt="" className="h-full w-full" />}
         <div className="wall-tile-title viewer-related-caption">
           <span className="viewer-related-title">{item.title}</span>
           <span className="viewer-related-author">{item.user_name}</span>

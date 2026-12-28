@@ -207,7 +207,7 @@ export function ThumbnailStrip({ sheetOpen, start, page, count, thumbnail, onBro
       {preview && preview.index >= start && preview.index < start + visible && (
         <div className="viewer-thumbnail-preview" aria-hidden="true"
           style={{ left: preview.left, width: preview.width }}>
-          <img key={preview.src} src={preview.src} data-r18={preview.r18} alt="" />
+          <img key={preview.src} src={preview.src} data-artwork="" data-r18={preview.r18} alt="" />
         </div>
       )}
       {max > 0 && (
